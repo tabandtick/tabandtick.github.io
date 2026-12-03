@@ -2056,7 +2056,11 @@ dialog input:focus {
   }
 }
 
-/* In Tab & Tick's iPhone and Android app (see inApp in auth.js): no Chrome Web Store */
-.in-app a[href*="chromewebstore.google.com"] {
+/* In Tab & Tick's iPhone and Android app (see inApp in auth.js): no Chrome Web Store,
+   and no links to the app itself */
+.in-app a[href*="chromewebstore.google.com"],
+.in-app .actions a[href*="apps.apple.com"],
+.in-app .actions a[href*="play.google.com"],
+.in-app .get-app {
   display: none;
 }

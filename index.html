@@ -19,6 +19,8 @@
     <meta property="og:image:alt" content="Tab &amp; Tick: a to-do list as fast as you can type, beside a picture of the app.">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="stylesheet" href="site.css">
+    <!-- In Safari on an iPhone or iPad: a banner offering the app -->
+    <meta name="apple-itunes-app" content="app-id=6841678687">
     <script>
       // Not logged in on this browser: show the home page (#home) from the start, rather
       // than the app and then the home page. See showHome() in tasks.js.
@@ -56,7 +58,7 @@
         <h1>A to-do list as fast as you can type</h1>
         <p class="lead">Press Enter for the next task, Backspace to join two, and tick things off. Works with Google Tasks, so your list is the same everywhere.</p>
         <p class="invite" hidden>Log in to open the list that was shared with you.</p>
-        <p class="actions"><button type="button" class="button log-in-button">Log in with Google</button> <a class="button secondary" href="https://chromewebstore.google.com/detail/tab-tick/amidicalcieolbecimlogomhnokopigp">Add to Chrome</a></p>
+        <p class="actions"><button type="button" class="button log-in-button">Log in with Google</button> <a class="button secondary" href="https://chromewebstore.google.com/detail/tab-tick/amidicalcieolbecimlogomhnokopigp">Add to Chrome</a> <a class="button secondary" href="https://apps.apple.com/app/id6841678687">iPhone app</a> <a class="button secondary" href="https://play.google.com/store/apps/details?id=com.tabandtick.app">Android app</a></p>
 
         <!-- Light or dark to match, playing unless motion is reduced. Loaded only when shown. -->
         <div class="demo">
@@ -75,7 +77,8 @@
           <li><strong>Find anything.</strong> Press / and type to search every list, notes included.</li>
           <li><strong>Shared lists.</strong> Share a list with anyone with a Google account, such as a household&rsquo;s shopping, and see each other&rsquo;s changes as they&rsquo;re made. It&rsquo;s in everyone&rsquo;s Google Tasks too.</li>
           <li><strong>All your accounts.</strong> Add your work and personal Google accounts and switch between them in a click.</li>
-          <li><strong>On your phone too.</strong> Add this website to your home screen and it opens like an app. Hold a task to pick it, then tick or delete several at once.</li>
+          <li class="get-app"><strong>On your phone too.</strong> Get the app for <a href="https://apps.apple.com/app/id6841678687">iPhone and iPad</a> or <a href="https://play.google.com/store/apps/details?id=com.tabandtick.app">Android</a>, and share a link or text to it from any app to add a task. Hold a task to pick it, then tick or delete several at once.</li>
+          <li><strong>Add by voice.</strong> Say &ldquo;Hey Siri, add a task in Tab &amp; Tick&rdquo; on an iPhone, or &ldquo;Hey Google, add a task&rdquo; on Android.</li>
           <li><strong>Always up to date.</strong> Come back to the tab and changes made elsewhere are there.</li>
           <li><strong>Your tasks stay yours.</strong> They go straight between your browser and Google. Only lists you share are kept on Tab &amp; Tick&rsquo;s server, to share them.</li>
         </ul>
