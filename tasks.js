@@ -1408,6 +1408,48 @@ function sortDone(card) {
   updateDoneCount();
 }
 
+// ---- Completed tasks moved to another list (see moveToList)
+
+// What a completed task's row shows, to make it again in the other list
+function doneValues(todo) {
+  var now = current(todo);
+  return { title: now.title, notes: now.notes, due: now.due, status: 'completed', completed: todo[0].completedAt };
+}
+
+// Counted in or out of a list's Completed at once, until Google's count, asked
+// for when ask is set, has them.
+function countMovedDone(card, ids, done, ask) {
+  if (!card.length) return;
+  $.each(ids, function(i, id) {
+    expectDone(card, id, done);
+    settledDone(card, id, true);
+  });
+  if (ask) countDone(card);
+}
+
+// One has arrived, with its subtasks: shown in the list's Completed if that has
+// been loaded, and counted. result is { id, kids } there.
+function arriveDone(card, values, result) {
+  if (!card.length) return;
+  if (card[0].doneShown) {
+    var tasks = [$.extend({ id: result.id }, values.task)].concat($.map(values.kids, function(kid, i) {
+      return $.extend({ id: result.kids[i], parent: result.id }, kid);
+    }));
+    card.find('.done-list').append(rows(card, $.grep(tasks, function(task) { return !document.getElementById(task.id); })));
+    sortDone(card);
+  }
+  countMovedDone(card, [result.id].concat(result.kids), true, true);
+}
+
+// And gone again, when the move is undone
+function leaveDone(card, result) {
+  if (!card.length) return;
+  var ids = [result.id].concat(result.kids);
+  card.find('.done-list .todo').filter(function() { return ids.indexOf(this.id) >= 0; }).parent().remove();
+  sortDone(card);
+  countMovedDone(card, ids, false, true);
+}
+
 // Tick or untick. The row moves between the lists once Google agrees, except that
 // a ticked subtask stays with its open parent.
 var ticking = 0; // ticks Google hasn't answered yet
@@ -1660,6 +1702,54 @@ function reopenParent(checkbox, after, quiet) {
       showFailure('Could not update that task.', status);
     });
   }, subtask); // gone: reopen it on its own
+}
+
+// A completed task dropped among the open ones (see dropPlace): reopened there at
+// once, as unticking is, with any completed subtasks still ticked under it. Google
+// only moves a completed task to the top level, with no place in it, so a subtask
+// there is moved out first; then it's reopened, and then put in its place.
+function reopenAt(todo, p) {
+  var el = todo[0], id = el.id, row = todo.parent(), card = el.card;
+  var checkbox = row.children('input[type=checkbox]'), along = subtaskRows(todo), completedAt = el.completedAt;
+  if (!id || !row.parent().is('.done-list')) return;
+  checkbox.prop('checked', false);
+  todo.removeClass('checked');
+  el.completedAt = undefined; // so no "Completed" line
+  el.parentTask = p.parent;
+  row.removeClass('selected').toggleClass('subtask', !!p.parent);
+  along.removeClass('selected').addClass('subtask');
+  if (p.below.length) p.below.before(row.add(along));
+  else card.find('.claire').append(row.add(along));
+  expectDone(card, id, false);
+  sortDone(card);
+  renderMeta(row);
+  untickedMessage(todo);
+  ticking++;
+  function failed(status) {
+    ticking--;
+    settledDone(card, id, false);
+    checkbox.prop('checked', true);
+    todo.addClass('checked');
+    el.completedAt = completedAt;
+    el.parentTask = el.googleParent;
+    card.find('.done-list').prepend(row.add(along));
+    sortDone(card);
+    renderMeta(row);
+    showFailure('Could not update that task.', status);
+  }
+  function reopen() {
+    api(todo, 'PATCH', '/' + id, { status: 'needsAction', completed: null }, function() {
+      ticking--;
+      settledDone(card, id, true);
+      countDone(card);
+      if (!checkbox.prop('checked')) moveTask(todo); // unless ticked again since
+    }, failed);
+  }
+  if (!el.googleParent) return reopen();
+  api(todo, 'POST', '/' + id + '/move', null, function() {
+    el.googleParent = undefined;
+    reopen();
+  }, failed);
 }
 
 function offerUntick(checkbox, subtasks, quiet) {
@@ -2123,12 +2213,13 @@ function subtaskRows(todo) {
   return todo.closest('ul').find('.todo').filter(function() { return id && this.parentTask === id; }).parent();
 }
 
-// A completed task whose subtasks are still open: deleting it could take them too.
-function hasOpenSubtasks(todo) {
+// A completed task whose subtasks are still open: deleting or moving it could take
+// them too. Says so, unless quiet.
+function hasOpenSubtasks(todo, doing, quiet) {
   var id = todo.attr('id');
   if (!todo.closest('.done-list').length) return false;
   if (!todo[0].card.find('.claire .todo').filter(function() { return id && this.parentTask === id; }).length) return false;
-  showMessage('That task still has open subtasks, so it can\u2019t be removed.', null, null, 4000);
+  if (!quiet) showMessage('That task still has open subtasks, so it can\u2019t be ' + (doing || 'removed') + '.', null, null, 4000);
   return true;
 }
 
@@ -2677,14 +2768,19 @@ function moveToList(todos, id, previous) {
 
   settle('Move anyway', function() {
     var families = todos.map(function(i) { return [[this.parentNode].concat(kidRows[i])]; }).get(); // each row, then its subtasks'
-    var rows = $($.map(families, function(f) { return f; })), after = rows.last().next();
+    var rows = $($.map(families, function(f) { return f; })), after = rows.last().next(), home = rows.first().parent();
+    // Completed ones go from Completed to Completed, still done, so the other list's
+    // count of open tasks stays as it was
+    var done = home.is('.done-list');
+    var values = done ? todos.map(function(i) { return [{ task: doneValues($(this)), kids: $(kidRows[i]).children('.todo').map(function() { return doneValues($(this)); }).get() }]; }).get() : [];
     var was = siblingAbove(todos.first(), function(el) { return el.id && !$(el).hasClass('checked'); });
     var list = findList(id), name = (list || {}).title, moved = [];
     function count(by) {
-      if (list && !to.length && typeof list.count === 'number') list.count += by;
+      if (!done && list && !to.length && typeof list.count === 'number') list.count += by;
     }
     rows.children('.todo').each(function() { this.deleted = true; }); // on their way
     rows.removeClass('selected').detach();
+    if (done) countMovedDone(from, rows.children('.todo').map(function() { return this.id; }).get(), false);
     refreshRows();
     function step(i) {
       if (i < 0) return arrived();
@@ -2699,7 +2795,11 @@ function moveToList(todos, id, previous) {
         var left = $($.map(families.slice(0, i + 1), function(f) { return f; })); // not moved
         left.children('.todo').each(function() { this.deleted = false; });
         if (after.length && $.contains(document, after[0])) after.before(left);
-        else from.find('.claire').append(left);
+        else home.append(left);
+        if (done) {
+          left.children('.todo').each(function() { settledDone(from, this.id, false); }); // counted again
+          sortDone(from);
+        }
         refreshRows();
         if (list) showCount(list);
         if (to.length) reload(to);
@@ -2710,6 +2810,10 @@ function moveToList(todos, id, previous) {
     function arrived() {
       if (list) showCount(list);
       if (to.length) reload(to);
+      if (done) {
+        countDone(from);
+        $.each(moved, function(i, result) { arriveDone(to, values[i], result); });
+      }
       var used = false;
       function back() { // the last first again, each under the task that was above them
         used = true;
@@ -2719,8 +2823,12 @@ function moveToList(todos, id, previous) {
             if (to.length) reload(to);
             return reload(from);
           }
-          call(id, moved[i].id, moved[i].kids, from[0].list, was && was.id, function() {
+          call(id, moved[i].id, moved[i].kids, from[0].list, was && was.id, function(result) {
             count(-1);
+            if (done) {
+              leaveDone(to, moved[i]);
+              arriveDone(from, values[i], result);
+            }
             stepBack(i - 1);
           }, function(status) {
             showFailure('Could not move ' + (several ? 'them' : 'it') + ' back.', status);

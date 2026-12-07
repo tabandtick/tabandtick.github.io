@@ -1062,12 +1062,14 @@ ul.list li.subtask {
 
 .claire li.unhide:hover .handle,
 .claire li.unhide.selected .handle,
-.claire li.dragging .handle {
+.done-list li:hover .handle,
+.done-list li.selected .handle,
+ul.list li.dragging .handle {
   visibility: visible;
 }
 
-.done-list .handle,
-.handle.off {
+/* A ticked subtask under an open task stays with its family */
+.claire .handle.off {
   visibility: hidden !important;
 }
 
@@ -1429,8 +1431,8 @@ li.menu-open .menu {
 li.subtask [data-move='indent'],
 li.subtask [data-move='subtask'],
 li:not(.subtask) [data-move='outdent'],
-.done-list .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']),
-.handle.off ~ .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']) {
+.done-list .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']):not([data-to]),
+.claire .handle.off ~ .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']) {
   display: none;
 }
 
@@ -1438,6 +1440,12 @@ li:not(.subtask) [data-move='outdent'],
 
 li.dragging {
   opacity: 0.4;
+}
+
+/* A completed task dragged onto another list goes to its Completed */
+#cards .card.drop-into {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 #drop-line {
@@ -1696,7 +1704,8 @@ dialog input:focus {
     opacity: 1;
   }
 
-  .claire li.unhide .handle {
+  .claire li.unhide .handle,
+  .done-list li .handle {
     visibility: visible;
   }
 }
@@ -1723,7 +1732,8 @@ dialog input:focus {
     font-size: 18px;
   }
 
-  .claire li.unhide .handle {
+  .claire li.unhide .handle,
+  .done-list li .handle {
     visibility: visible; /* there's no hovering to show it */
   }
 

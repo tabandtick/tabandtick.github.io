@@ -514,7 +514,11 @@ function openMenu(row) {
 	var menu = row.children('.menu').removeClass('up');
 	menu.children('[data-to]').remove();
 	var todo = row.children('.todo');
-	if (todo[0] && row.parent().is('.claire') && !todo.hasClass('checked')) {
+	// Open tasks, and completed ones, which go to the other list's Completed. Not a
+	// ticked subtask under an open task, which stays with its family, nor a completed
+	// task with open subtasks, which Google would take too.
+	var movable = row.parent().is('.done-list') ? !hasOpenSubtasks(todo, 'moved', true) : row.parent().is('.claire') && !todo.hasClass('checked');
+	if (todo[0] && movable) {
 		menu.children('[data-move=delete]').before($.map(lists, function(list) {
 			if (list.id === todo[0].card[0].list) return null;
 			return $('<button type="button" role="menuitem"></button>').attr('data-to', list.id).text('Move to ' + list.title);
@@ -598,6 +602,10 @@ function askNewList() {
 
 // ---- Dragging. A line shows where the row will land; moving right or left makes
 // it a subtask or not. Nothing moves until it is dropped.
+//
+// A completed task dropped among its list's open tasks is reopened there. Dropped
+// on another list it goes to that list's Completed, still done, and the list is
+// outlined instead. Back over its own Completed, it stays where it was.
 
 var drag = null;
 
@@ -608,14 +616,20 @@ function dropPlace(x, y, dx) {
 	});
 	if (!card.length || !card[0].loaded) card = drag.card;
 	var other = !card.is(drag.card);
+	if (drag.done) {
+		if (other) return { card: card, other: true, into: true };
+		var done = card.find('.done');
+		if (done.is(':visible') && y >= done[0].getBoundingClientRect().top) return null;
+	}
 	var rows = card.find('.claire li').not(drag.rows);
 	var i = rows.filter(function() {
 		var box = this.getBoundingClientRect();
 		return box.top + box.height / 2 < y;
 	}).length;
 	// Several tasks with subtasks of their own stay at the top level; one can be
-	// nested, and its subtasks come too, as Tab does
-	var whole = drag.family && drag.picked;
+	// nested, and its subtasks come too, as Tab does. A completed one's subtasks
+	// are completed too, and Google won't put those under another task.
+	var whole = drag.family && (drag.picked || drag.done);
 	if (whole || other) while (i < rows.length && rows.eq(i).hasClass('subtask')) i++; // stay out of another family
 	var above = rows.eq(i - 1), below = rows.eq(i);
 	if (i === 0) above = $();
@@ -647,6 +661,11 @@ function dragMove(event) {
 	if (event.clientY < 60) window.scrollBy(0, -12);
 	if (event.clientY > window.innerHeight - 60) window.scrollBy(0, 12);
 	var place = drag.place = dropPlace(event.clientX, event.clientY, event.clientX - drag.x);
+	$('#cards .card.drop-into').not(place && place.into ? place.card : null).removeClass('drop-into');
+	if (!place || place.into) {
+		if (place) place.card.addClass('drop-into');
+		return $('#drop-line').hide();
+	}
 	var left = place.left + (place.parent ? 34 : 0);
 	$('#drop-line').css({ top: place.top - 1, left: left, width: place.right - left }).show();
 }
@@ -656,8 +675,14 @@ function dragEnd(event) {
 	var d = drag;
 	drag = null;
 	$('#drop-line').hide();
+	$('#cards .card.drop-into').removeClass('drop-into');
 	d.rows.removeClass('dragging');
 	if (!event || event.type !== 'pointerup' || !d.place || !$.contains(document, d.todo[0])) return;
+	if (d.done) {
+		if (d.place.other) moveToList(d.todo, d.place.card[0].list);
+		else reopenAt(d.todo, d.place);
+		return;
+	}
 	if (d.picked) {
 		if (d.place.other) {
 			stopPicking();
@@ -696,13 +721,16 @@ function dropOne(todo, p) {
 }
 
 document.addEventListener('pointerdown', function(event) {
-	var handle = $(event.target).closest('.claire .handle');
-	if (!handle.length || event.button || drag || handle.siblings('.todo').hasClass('checked')) return;
+	var handle = $(event.target).closest('.claire .handle, .done-list .handle');
+	var row = handle.parent(), todo = row.children('.todo'), done = row.parent().is('.done-list');
+	// A ticked subtask under an open task stays with its family
+	if (!handle.length || event.button || drag || (!done && todo.hasClass('checked'))) return;
 	event.preventDefault(); // no text selection
 	if ($('body').hasClass('searching')) return showMessage('Clear the search to move tasks.', null, null, 4000);
-	var row = handle.parent(), todo = row.children('.todo');
-	drag = { todo: todo, card: todo[0].card, rows: row.add(subtaskRows(todo)), x: event.clientX, y: event.clientY, level: row.hasClass('subtask') ? 1 : 0 };
-	if (isPicked(row)) { // all of them, and their subtasks
+	if (done && (!todo.attr('id') || hasOpenSubtasks(todo, 'moved'))) return;
+	// A completed one starts at the top level, wherever it is in Completed
+	drag = { todo: todo, card: todo[0].card, rows: row.add(subtaskRows(todo)), x: event.clientX, y: event.clientY, level: !done && row.hasClass('subtask') ? 1 : 0, done: done };
+	if (!done && isPicked(row)) { // all of them, and their subtasks
 		drag.picked = pickedTops().not('.checked');
 		drag.picked.each(function() { drag.rows = drag.rows.add($(this).parent()).add(subtaskRows($(this))); });
 	}

@@ -954,6 +954,160 @@ check('unticking takes it away at once', await doneHeader(), 'hidden');
 await wait(1700);
 await js(`window.patchDelay = 0; true`);
 
+// ---- Completed tasks move too. Dragged among the open ones, they're reopened there;
+// to another list, from the menu or dragged onto it, they go to its Completed, still done.
+const doneOf = (title, list = 'L1') => `cardFor('${list}').find('.done-list .todo').filter(function() { return this.value === '${title}'; }).parent()[0]`;
+const cardState = (list = 'L1') => js(`(function() {
+  var c = cardFor('${list}'), titles = function(rows) { return rows.map(function() {
+    return ($(this).hasClass('subtask') ? '-' : '') + ($(this).children('.todo').hasClass('checked') ? '✓' : '') + $(this).children('.todo').val(); }).get().join(' '); };
+  return { open: titles(c.find('.claire li')), done: titles(c.find('.done-list li')), header: c.find('.done').is(':visible') ? c.find('.done-toggle').text() : 'hidden' };
+})()`);
+// Dropped at toY, dx to the right of where it started, or at [toX, toY] when toX is given
+async function dragDone(title, toY, dx = 0, toX = null) {
+  const [x, y] = await box(`$(${doneOf(title)}).children('.handle')[0]`);
+  if (toX === null) toX = x;
+  await hover(x, y);
+  await mouse('mousePressed', x, y);
+  for (const [xx, yy] of [[x, y - 10], [(x + toX) / 2 + dx / 2, (y + toY) / 2], [toX + dx, toY]]) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: xx, y: yy, button: 'left', buttons: 1 });
+  await wait(50);
+  const outlined = await js(`$('#cards .card.drop-into').map(function() { return this.list; }).get().join(' ')`);
+  await mouse('mouseReleased', toX + dx, toY);
+  return outlined;
+}
+let pmx, pmy;
+async function doneReset() {
+  await js(`cardFor('L1').find('.claire').empty(); true`); // nothing left from before
+  await reset([{ id: 'm1', title: 'Alpha', position: '1' }, { id: 'm2', title: 'Bravo', position: '2' }]);
+  await js(`(function() {
+    var c = cardFor('L1'), done = [
+      { id: 'x1', title: 'Paid', status: 'completed', completed: '2026-12-02T10:00:00.000Z' },
+      { id: 'x2', title: 'Packed', status: 'completed', completed: '2026-12-01T10:00:00.000Z' },
+      { id: 'x3', title: 'Socks', parent: 'x2', status: 'completed', completed: '2026-12-01T10:00:00.000Z' }];
+    server = server.concat(done.map(function(t) { return { id: t.id, parent: t.parent }; }));
+    c.find('.done-list').empty().append(rows(c, done));
+    c[0].doneShown = doneDays.length; c[0].doneWaiting = []; c[0].pendingDone = {};
+    if (!c.find('.done').hasClass('open')) toggleDone(c);
+    sortDone(c);
+    sent = []; serverErrors = []; window.log = []; window.patches = []; hideMessage();
+    return true;
+  })()`);
+}
+await js(`window.realSend = send; window.send = function(method, path, body) {
+  if (method === 'PATCH') patches.push(decodeURIComponent(path) + ' ' + JSON.stringify(body));
+  return realSend.apply(this, arguments);
+}; true`);
+
+await doneReset();
+{ const r = await box(doneOf('Paid')); await hover(r[0], r[1]); }
+check('a completed task shows its handle to drag', await js(`getComputedStyle($(${doneOf('Paid')}).children('.handle')[0]).visibility`), 'visible');
+let alphaBox = await box(rowOf('Alpha'));
+await dragDone('Paid', alphaBox[3] + 2);
+await wait(300);
+check('a completed task dropped among the open ones is reopened there',
+  [await cardState(), await js(`$('#message span').text()`)],
+  [{ open: 'Alpha Paid Bravo', done: '✓Packed -✓Socks', header: 'Completed (2)' }, 'Task marked uncompleted.']);
+check('...Google reopens it, then puts it there', [await js('patches'), await js('sent')],
+  [['lists/L1/tasks/x1 {"status":"needsAction","completed":null}'], ['lists/L1/tasks/x1/move?previous=m1']]);
+check('...as the screen shows', [await js('serverOrder()'), await js('serverErrors')], ['m1 x1 m2 x2 -x3', []]);
+await key('z', ['meta']);
+await wait(300);
+check('Cmd+Z ticks it again, back to Completed', (await cardState()).done, '✓Paid ✓Packed -✓Socks');
+
+await doneReset();
+alphaBox = await box(rowOf('Alpha'));
+await dragDone('Paid', alphaBox[3] - 2, 40);
+await wait(300);
+check('dragged to the right, it’s reopened as a subtask', (await cardState()).open, 'Alpha -Paid Bravo');
+check('...under that task at Google', await js('sent'), ['lists/L1/tasks/x1/move?parent=m1']);
+
+await doneReset();
+alphaBox = await box(rowOf('Alpha'));
+await dragDone('Socks', alphaBox[3] + 2);
+await wait(400);
+check('a completed subtask is moved out first, as Google won’t place a completed task, then reopened there',
+  [(await cardState()).open, (await cardState()).done, await js('sent'), await js('patches').then(p => p.length)],
+  ['Alpha Socks Bravo', '✓Paid ✓Packed', ['lists/L1/tasks/x3/move', 'lists/L1/tasks/x3/move?previous=m1'], 1]);
+check('...as the screen shows', [await js('serverOrder()'), await js('serverErrors')], ['m1 x3 m2 x1 x2', []]);
+
+await doneReset();
+alphaBox = await box(rowOf('Alpha'));
+await dragDone('Packed', alphaBox[3] - 2, 40);
+await wait(400);
+check('a completed task with completed subtasks stays at the top level, they still ticked under it',
+  [(await cardState()).open, (await cardState()).done], ['Alpha Packed -✓Socks Bravo', '✓Paid']);
+
+await doneReset();
+let toggleBox = await box(`cardFor('L1').find('.done-toggle')[0]`);
+await dragDone('Paid', toggleBox[1]);
+await wait(300);
+check('dropped back over its own Completed, nothing changes', [await cardState(), await js('sent'), await js('patches')],
+  [{ open: 'Alpha Bravo', done: '✓Paid ✓Packed -✓Socks', header: 'Completed (3)' }, [], []]);
+
+await doneReset();
+await js(`window.refuse = true; true`);
+alphaBox = await box(rowOf('Alpha'));
+await dragDone('Paid', alphaBox[3] + 2);
+await wait(300);
+check('if Google won’t reopen it, it goes back to Completed, ticked',
+  [await cardState(), /Could not update/.test(await js(`$('#message span').text()`)), await js('sent')],
+  [{ open: 'Alpha Bravo', done: '✓Paid ✓Packed -✓Socks', header: 'Completed (3)' }, true, []]);
+await js(`window.refuse = false; true`);
+
+await doneReset();
+await js(`(function() { var c = cardFor('L1'), row = taskRow({ id: 'x4', title: 'Left open', parent: 'x1' }, c);
+  c.find('.claire').append(row.removeClass('subtask')); refreshRows(); return true; })()`); // its parent isn't open
+alphaBox = await box(rowOf('Alpha'));
+await dragDone('Paid', alphaBox[3] + 2);
+await wait(300);
+[pmx, pmy] = await box(`$(${doneOf('Paid')}).children('.more')[0]`);
+check('a completed task with open subtasks can’t be moved, as they’d go too',
+  [(await cardState()).open, await js(`$('#message span').text()`), await js('sent'), await js('patches')],
+  ['Alpha Bravo Left open', 'That task still has open subtasks, so it can’t be moved.', [], []]);
+await click(pmx, pmy);
+check('...nor does its menu offer to', await js(`$('.menu-open [data-to]').length`), 0);
+await js(`closeMenu(); true`);
+
+// To another list, from the menu
+await doneReset();
+[pmx, pmy] = await box(`$(${doneOf('Paid')}).children('.more')[0]`);
+await click(pmx, pmy);
+check('a completed task’s menu can move it to another list', await js(`$('.menu-open [data-to]').filter(':visible').map(function() { return this.textContent; }).get()`), ['Move to Other']);
+[pmx, pmy] = await box(`$('.menu-open [data-to=L2]')[0]`);
+await click(pmx, pmy);
+await wait(300);
+check('...which it does, without a place there, as it’s completed', [await cardState(), await js('sent'), await js(`$('#message').text()`)],
+  [{ open: 'Alpha Bravo', done: '✓Packed -✓Socks', header: 'Completed (2)' }, ['lists/L1/tasks/x1/move?destinationTasklist=L2'], 'Moved to Other. Undo']);
+await js(`$('#message button').click(); true`);
+await wait(300);
+check('Undo brings it back to Completed', [(await cardState()).done, (await cardState()).header, (await js('sent')).slice(1)],
+  ['✓Paid ✓Packed -✓Socks', 'Completed (3)', ['lists/L2/tasks/x1/move?destinationTasklist=L1']]);
+
+// With the other list on screen too: it arrives in its Completed, with its subtasks
+await doneReset();
+await js(`(function() {
+  var c2 = cardFor('L2'); c2[0].loaded = true;
+  showTasks(c2, [{ id: 'o1', title: 'Elsewhere', position: '1' }]);
+  c2.find('.done-list').append(rows(c2, [{ id: 'o2', title: 'Old', status: 'completed', completed: '2026-11-01T10:00:00.000Z' }]));
+  c2[0].doneShown = doneDays.length; c2[0].doneWaiting = []; c2[0].pendingDone = {};
+  if (!c2.find('.done').hasClass('open')) toggleDone(c2);
+  sortDone(c2);
+  return true;
+})()`);
+await js(`moveToList($(${doneOf('Packed')}).children('.todo'), 'L2'); true`);
+await wait(400);
+check('moved with its subtask, it’s in the other list’s Completed', [await cardState('L1'), await cardState('L2')],
+  [{ open: 'Alpha Bravo', done: '✓Paid', header: 'Completed (1)' }, { open: 'Elsewhere', done: '✓Packed -✓Socks ✓Old', header: 'Completed (3)' }]);
+
+// Dragged onto the other list, which is outlined
+const otherBox = await box(`cardFor('L2').find('.claire')[0]`);
+const outlined = await dragDone('Paid', otherBox[1], 0, otherBox[0]);
+await wait(400);
+check('dragging a completed task onto another list outlines it, and moves it to its Completed',
+  [outlined, await cardState('L1'), await cardState('L2'), await js(`$('#cards .card.drop-into').length`)],
+  ['L2', { open: 'Alpha Bravo', done: '', header: 'hidden' }, { open: 'Elsewhere', done: '✓Paid ✓Packed -✓Socks ✓Old', header: 'Completed (4)' }, 0]);
+await js(`window.send = realSend; hideMessage(); true`);
+check('moving completed tasks: no page errors', pageErrors, []);
+
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
 // Last, as it loads the page again. Google's script and the cloud are replaced by fakes.
