@@ -12,10 +12,13 @@
     "ios": {
       "bundleIdentifier": "com.tabandtick.app",
       "appleTeamId": "TA676U3VV6",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
+      },
+      "infoPlist": {
+        "CFBundleName": "Tab & Tick"
       }
     },
     "android": {
