@@ -70,10 +70,11 @@ function showHome(on) {
   $('html').toggleClass('home', on);
   home.find('video').each(function() {
     if (!on) return this.pause();
-    if (!this.src) {
-      this.poster = $(this).data('poster');
-      this.src = $(this).data('src');
-    }
+    if (!this.poster) this.poster = $(this).data('poster');
+    // The iPhone app's web view plays a video only in its full-screen player, which
+    // covers the page, so there it stays a still picture
+    if (inApp && inApp.platform !== 'android') return;
+    if (!this.src) this.src = $(this).data('src');
     // The light or the dark one, whichever is shown
     if (this.offsetParent && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.play().catch(function() {});
   });
