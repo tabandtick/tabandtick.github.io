@@ -1105,6 +1105,14 @@ await wait(400);
 check('dragging a completed task onto another list outlines it, and moves it to its Completed',
   [outlined, await cardState('L1'), await cardState('L2'), await js(`$('#cards .card.drop-into').length`)],
   ['L2', { open: 'Alpha Bravo', done: '', header: 'hidden' }, { open: 'Elsewhere', done: '✓Paid ✓Packed -✓Socks ✓Old', header: 'Completed (4)' }, 0]);
+// Deleting completed tasks goes on to the next one, and after the last, to the open task above
+await doneReset();
+await js(`deleteAndMoveOn($(${doneOf('Paid')}).children('.todo')); true`);
+check('deleting a completed task goes on to the next completed one', (await s()).focus, 'TEXTAREA:Packed');
+await js(`deleteAndMoveOn($(${doneOf('Packed')}).children('.todo')); true`);
+const afterLast = await cardState();
+check('...and deleting the last one goes to the end of the last open task, above it',
+  [afterLast.open, afterLast.done, (await s()).focus, await js(`document.activeElement.selectionStart`)], ['Alpha Bravo', '', 'TEXTAREA:Bravo', 5]);
 await js(`window.send = realSend; hideMessage(); true`);
 check('moving completed tasks: no page errors', pageErrors, []);
 
