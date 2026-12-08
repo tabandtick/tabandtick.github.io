@@ -158,6 +158,10 @@ body.site {
   color: var(--text);
 }
 
+.site li a {
+  color: var(--accent);
+}
+
 .site .tour {
   margin: -16px 0 32px;
   font-size: 15px;

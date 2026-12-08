@@ -1,7 +1,8 @@
 # Tab & Tick
 
 A fast to-do list that works with Google Tasks. It runs as a website and as a
-Chrome extension that opens in every new tab, from the same files. There is no
+Chrome extension that opens in every new tab, from the same files, and as an iPhone and
+Android app that shows the website (`mobile/`). There is no
 server or build step. Not made or endorsed by Google.
 
 ## Using it
@@ -78,7 +79,9 @@ them in your Google Tasks when you click **Allow**.
 **Siri:** "Hey Siri, add a task" on an iPhone, iPad or Mac runs a shortcut (`siri/`), which
 asks what, and adds it to your Google Tasks through Tab & Tick's server: "Milk to Shopping"
 names a list, and a date at the end is read as when typed. **Add tasks with Siri** in the
-account menu makes the key it needs, and chooses the list it adds to otherwise.
+account menu makes the key it needs, and chooses the list it adds to otherwise. In the
+iPhone app, "Hey Siri, add a task in Tab & Tick" needs no shortcut: the app gets a key of
+its own when you log in (`mobile/siri/`).
 
 **?** or **Cmd/Ctrl+/** shows all the keyboard shortcuts, as does the account menu.
 

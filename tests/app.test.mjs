@@ -1483,7 +1483,8 @@ const fakeApp = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
 await js(`localStorage.clear(); localStorage.setItem('tabandtick-logged-out', '1'); true`);
 await cdp('Page.navigate', { url: base + 'index.html' });
 await loaded();
-check('in the app, the page knows, and offers no Chrome Web Store', await js(`[document.documentElement.classList.contains('in-app'), $('#home a').filter(function() { return /chromewebstore/.test(this.href); }).is(':visible')]`), [true, false]);
+check('in the app, the page knows, and offers no Chrome Web Store, nor the app itself', await js(`[document.documentElement.classList.contains('in-app'),
+  $('#home a').filter(function() { return /chromewebstore|apps\\.apple\\.com|play\\.google\\.com/.test(this.href); }).is(':visible'), $('#home .get-app').is(':visible')]`), [true, false, false]);
 check('...and in the iPhone app the home page’s video stays a still picture, as iOS would play it full screen', await js(`$('#home video').filter(':visible').map(function() { return [$(this).attr('poster'), !!$(this).attr('src'), this.paused]; }).get()`),
   ['img/demo-light-poster.png', false, true]);
 await js(`window.signIns = [];
