@@ -40,7 +40,9 @@ server or build step. Not made or endorsed by Google.
   **Tab**, **Shift+Tab** and **Alt+up/down** move them, and **Cmd/Ctrl+C** copies their
   titles. **Escape**, an arrow key or a click goes back to typing.
 - **Alt+up/down** moves a task. **Cmd/Ctrl+]** and **[** indent it from anywhere.
-- **Completed** tasks load as you scroll.
+- **Completed** tasks load as you scroll. Drag one up among the open tasks to reopen it
+  there. Drag it onto another list, or use **Move to** in its menu, to move it there,
+  still completed.
 - **Lists** appear side by side. Untick one in the sidebar to hide it, and the chevron by
   Lists folds them away. **☰** hides the sidebar. The menu on a
   card renames, hides or deletes it, and a task's menu, or dragging, moves it to
