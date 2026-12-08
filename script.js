@@ -52,6 +52,8 @@ function deleteAndMoveOn(todos) {
 	todos.each(function() { rows = rows.add(subtaskRows($(this))); });
 	var row = rows.last().nextAll('li').not(rows).first();
 	if (!row.length) row = rows.first().prevAll('li').not(rows).first();
+	// The last completed ones: to the last open task, just above them
+	if (!row.length && rows.parent().is('.done-list')) row = rows.closest('.card').find('ul.list').not('.done-list').children('li:visible').last();
 	var following = row.children('.todo');
 	removeRow(todos);
 	selected = $();
