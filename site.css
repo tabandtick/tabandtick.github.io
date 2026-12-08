@@ -81,13 +81,25 @@ body.site {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
   gap: 12px;
 }
 
-.site .button.secondary {
-  background: none;
-  color: var(--text);
-  box-shadow: inset 0 0 0 1.5px var(--line);
+/* The stores' own badges, Apple's and Google's artwork unchanged, as tall as the button */
+.site .badge {
+  display: block;
+  border-radius: 8px;
+}
+
+.site .badge img {
+  display: block;
+  width: auto;
+  height: 50px;
+}
+
+.site .badge:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
 }
 
 .site .button:focus-visible,
