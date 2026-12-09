@@ -68,11 +68,13 @@ function check(label, got, want) {
   console.log((ok ? 'PASS ' : 'FAIL ') + label + (ok ? '' : '\n   got  ' + JSON.stringify(got) + '\n   want ' + JSON.stringify(want)));
 }
 
-// Until the page's own code has loaded: a fixed wait can be too short on a slow machine
-async function loaded() {
+// Until the page's own code has loaded: a fixed wait can be too short on a slow machine.
+// atLeast keeps a step's old pause, for what the page starts as it opens, when it loads quicker.
+async function loaded(atLeast = 0) {
+  const start = Date.now();
   await wait(300);
   for (let i = 0; i < 150; i++) {
-    try { if (await js(`document.readyState === 'complete' && typeof newCard === 'function' && typeof checkAuth === 'function'`)) return wait(300); } catch {}
+    try { if (await js(`document.readyState === 'complete' && typeof newCard === 'function' && typeof checkAuth === 'function'`)) return wait(Math.max(300, atLeast - (Date.now() - start))); } catch {}
     await wait(200);
   }
 }
@@ -1150,7 +1152,7 @@ check('with the cloud, a refused token is renewed quietly, without Google’s wi
   await js(`calls.length > 0 && calls.every(function(c) { return c === 'cloud:alex@example.com'; })`)], [true, 'quiet', true]);
 await js(`calls = []; localStorage.setItem('tabandtick-token', JSON.stringify({ token: 'stale', until: Date.now() - 1000 })); true`);
 await cdp('Page.reload');
-await wait(1200);
+await loaded(1200);
 await js(`calls = []; cloud.has = function(email) { return email === 'alex@example.com'; };
   cloud.token = function(email, done) { calls.push('cloud:' + email); done({ access_token: 'morning', expires_in: 3600, scope: '' }); };
   auth.hint('alex@example.com'); auth.silent(function(ok) { window.silentOk = ok; }); true`);
@@ -1160,7 +1162,7 @@ check('opening it after the hour, it signs in again quietly', [await js('silentO
 // home page while the server swaps the code; if the server can't, the home page is back.
 await js(`localStorage.setItem('tabandtick-logged-out', '1'); localStorage.removeItem('tabandtick-token'); true`);
 await cdp('Page.reload');
-await wait(1200);
+await loaded(1200);
 await js(`window.google = { accounts: { oauth2: {
     hasGrantedAllScopes: function() { return true; },
     initCodeClient: function(config) { return { requestCode: function() { config.callback({ code: 'one-time' }); } }; } } } };
@@ -1182,7 +1184,7 @@ check('...and when it can, your lists', await loggingIn(), [false, '', true]);
 // ---- cloud.js itself, against fakes of the server's functions and Supabase's sign-in
 await js(`localStorage.setItem('tabandtick-logged-out', '1'); true`);
 await cdp('Page.reload');
-await wait(1200);
+await loaded(1200);
 check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared list, and signs out', await js(`(function() {
   var posted = [], stored = {};
   var payload = btoa(JSON.stringify({ email: 'kim@example.com', sub: '42' })).replace(/=+$/, '');
@@ -1425,7 +1427,7 @@ const fakeChrome = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 
   } };` });
 await js(`localStorage.clear(); true`);
 await cdp('Page.navigate', { url: base + 'index.html' });
-await wait(800);
+await loaded(800);
 await js(`var realFetch = window.fetch;
   window.fetch = function(url, options) {
     if (String(url).indexOf('userinfo') < 0) return realFetch.apply(this, arguments);
@@ -1567,12 +1569,12 @@ check('...and nothing else', await js(`[back, !document.getElementById('nothing'
 // ---- Without a connection: the website opens from its kept files, and says it's offline
 await js(`localStorage.clear(); localStorage.setItem('tabandtick-logged-out', '1'); true`);
 await cdp('Page.navigate', { url: base + 'index.html' });
-await wait(800);
+await loaded(800);
 check('the website keeps its files to open offline', await js(`navigator.serviceWorker.ready.then(function() { return caches.open('tabandtick-app'); }).then(function(c) { return c.keys(); }).then(function(k) { return k.length >= 10; })`), true);
 await cdp('Network.enable');
 await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
 await cdp('Page.reload');
-await wait(1500);
+await loaded(1500);
 check('...and opens without a connection', await js(`[document.title, typeof checkAuth, $('#welcome h2').text()]`), ['Tab & Tick', 'function', 'A to-do list as fast as you can type']);
 await js(`window.dispatchEvent(new Event('offline')); true`);
 check('going offline says so', await js(`$('#message span').text()`), 'You’re offline. Changes will be saved when you’re back.');
