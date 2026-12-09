@@ -369,6 +369,7 @@ function indentPicked(how) {
 
 function movePickedToList(id) {
 	var todos = pickedTops();
+	if (todos.toArray().some(function(el) { return hasOpenSubtasks($(el), 'moved'); })) return;
 	stopPicking();
 	moveToList(todos, id);
 }
@@ -1076,7 +1077,10 @@ $(document).ready(function() {
 		if (document.hidden || !away) return;
 		var gone = Date.now() - away;
 		away = 0;
-		if (gone > 3000) refreshAll();
+		if (gone > 3000) {
+			refreshAll();
+			checkAppSiriKey();
+		}
 	}
 	document.addEventListener('visibilitychange', function() { if (document.hidden) left(); else back(); });
 	$(window).on('blur', left).on('focus', back);

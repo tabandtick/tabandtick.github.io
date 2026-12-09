@@ -76,6 +76,9 @@ var shared = (function() {
 
   function client() {
     var c = available() ? cloud.db(currentAccount()) : null;
+    // While the session is made again, as when you press Allow on the website, what's known
+    // is kept. (Switching account or logging out forgets it: see resetSession.)
+    if (!c && db && window.cloud && cloud.making && cloud.making(currentAccount())) return null;
     if (c !== db) {
       reset();
       db = c;

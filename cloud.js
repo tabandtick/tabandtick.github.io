@@ -18,6 +18,7 @@
 //                         (functions/delete-account): done(true), or done(false, reason)
 //   db(email)            the Supabase client for that account, for shared lists; null while
 //                         its session is being made
+//   making(email)        whether it's being made
 //   withIdToken(email, idToken, nonce, done)  a session from Google's ID token, as the
 //                         extension gets one: done(ok)
 //   allow(code, redirect, done)  the extension's code from Google's page, so the server
@@ -101,6 +102,8 @@ var cloud = (function() {
 
     db: function(email) { return making[email] ? null : client(email); },
 
+    making: function(email) { return !!making[email]; },
+
     ready: ready,
 
     allow: function(code, redirect, done) {
@@ -143,6 +146,7 @@ var cloud = (function() {
       session(email, function(s) {
         if (!s) return done(false, 'signed_out');
         call('delete-account', {}, s.access_token, function(status, answer) {
+          if (status === 401) forget(email); // so it can be made again
           if (status !== 200 || !answer.ok) return done(false, status === 401 ? 'signed_out' : status ? 'error ' + status : 'no connection');
           forget(email);
           done(true);

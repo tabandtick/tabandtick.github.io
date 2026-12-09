@@ -508,11 +508,7 @@ function forNewShared(then) {
   if (shared.inCloud()) return then();
   function again() { showMessage('To share lists, log in again.', 'Log in', handleAuthClick); }
   if (!auth.cloudSession) return again();
-  auth.cloudSession(currentAccount(), true, function(ok) {
-    if (!ok) return showMessage('Couldn’t connect to Tab & Tick’s server to share lists. Try again later.', null, null, 8000);
-    startShared();
-    then();
-  });
+  connectServer(then, function() { showMessage('Couldn’t connect to Tab & Tick’s server to share lists. Try again later.', null, null, 8000); });
 }
 
 function askSharedList() {
@@ -632,9 +628,14 @@ function allowServer(then) {
   auth.allowServer(currentAccount(), function(ok) {
     if (!ok) return showMessage('Without permission, Tab & Tick can’t keep shared lists in your Google Tasks.', null, null, 8000);
     if ($('#message span').text() === ALLOW_ASK) hideMessage();
+    // On the website that logged you in again, and the server's session is still being made
+    if (window.cloud && cloud.ready) return cloud.ready(currentAccount(), allowed);
+    allowed();
+  });
+  function allowed() {
     shared.permitted();
     if (then) then();
-  });
+  }
 }
 
 // The server said how your Google list for a shared list is: if it's in the share
@@ -688,7 +689,8 @@ function showSiri() {
     }, function() { /* it's there to select */ });
   });
   dialog.find('select').off('change').on('change', function() {
-    shared.setVoiceList($(this).val(), function() {}, function(status) { showFailure('Couldn’t change the list.', status); });
+    var list = $(this).val();
+    shared.setVoiceList(list, function() { siriList(list); }, function(status) { showFailure('Couldn’t change the list.', status); });
   });
   dialog.find('.close').off('click').on('click', function() { dialog[0].close(); });
   dialog[0].showModal();
@@ -705,7 +707,7 @@ function showSiriKeys() {
   }
   fill(select.val());
   shared.voiceKeys(function(rows) {
-    if (rows.length) fill(rows[0].tasklist);
+    if (rows.length) fill(siriList(rows[0].tasklist || ''));
     keys.empty().append($.map(rows, function(k) {
       var made = new Date(k.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
       var said = (k.label ? k.label + ': key' : 'Key') + ' made ' + made + (k.last_used_at ? ', last used ' + ago(Date.parse(k.last_used_at)) : ', not used yet');
@@ -720,6 +722,7 @@ function makeSiriKey() {
   var dialog = $('#siri'), make = dialog.find('.make').prop('disabled', true);
   siriNote('');
   shared.makeVoiceKey(dialog.find('select').val(), null, function(made) {
+    siriList(dialog.find('select').val());
     make.prop('disabled', false);
     dialog.find('.key').text(made.key);
     dialog.find('.key-made').prop('hidden', false);
@@ -727,6 +730,10 @@ function makeSiriKey() {
   }, function(status, code, why) {
     make.prop('disabled', false);
     if (why === 'too_many') return siriNote('You have 10 keys already. Remove one you no longer use first.');
+    // In the extension there may be no session with the server yet
+    if (status === 401 && auth.cloudSession && !shared.inCloud()) return siriNote('Tab & Tick’s server needs to know it’s you.', 'Continue', function() {
+      connectServer(makeSiriKey, function() { siriNote('Couldn’t connect to Tab & Tick’s server. Try again later.'); });
+    });
     if (why === 'no_google' || status === 401) {
       // The server adds tasks with your Google sign-in: in the extension, once you allow it
       if (auth.allowServer) return siriNote('Tab & Tick’s server needs your permission to add tasks to your Google Tasks.', 'Allow', function() { allowServer(makeSiriKey); });
@@ -734,6 +741,22 @@ function makeSiriKey() {
     }
     siriNote('Couldn’t make a key (' + (status || 'no connection') + '). Try again.');
   });
+}
+
+// The extension's session with Tab & Tick's server, through Google's page
+function connectServer(then, failed) {
+  auth.cloudSession(currentAccount(), true, function(ok) {
+    if (!ok) return failed();
+    startShared();
+    then();
+  });
+}
+
+// The list Siri adds to, '' being your first: the choice is for all your keys, and kept
+// here too, as logging out of the phone app removes its key, which may be the only one.
+// Pass it to set it.
+function siriList(id) {
+  return stored('tabandtick-siri-list:' + currentAccount(), id) || '';
 }
 
 function siriNote(text, label, action) {
@@ -876,7 +899,7 @@ function tickAll(todos, done) {
 }
 
 function logOut() {
-  forgetAppSiriKey(function() { settle('Log out anyway', endSession); });
+  settle('Log out anyway', function() { forgetAppSiriKey(endSession); }); // which you may not press
 }
 
 // Delete this account's Tab & Tick account: everything the server keeps about it, and the
@@ -898,15 +921,26 @@ function deleteAccount() {
         showFailure('Could not delete your account.', status);
       }
       if (!window.cloud || !cloud.deleteAccount) return failed(0);
-      showMessage('Deleting your account…');
-      cloud.deleteAccount(email, function(ok, reason) {
-        if (!ok) return failed(reason === 'signed_out' ? 401 : /^error/.test(reason || '') ? 500 : 0);
-        // The phone app's key went with the account: the app forgets it too
-        try { localStorage.removeItem(appSiriKey()); } catch (e) { /* storage is blocked */ }
-        if (inApp) inApp.giveSiriKey(null);
-        endSession();
-        showMessage('Your Tab & Tick account is deleted. Your tasks are still in Google Tasks.', null, null, 10000);
-      });
+      (function deleteIt(connected) {
+        showMessage('Deleting your account…');
+        cloud.deleteAccount(email, function(ok, reason) {
+          // In the extension, logging in makes no session with the server: Google's page does
+          if (!ok && reason === 'signed_out' && auth.cloudSession && !connected) {
+            return connectServer(function() { deleteIt(true); }, function() {
+              showMessage('Could not delete your account: couldn’t connect to Tab & Tick’s server. Try again later.', null, null, 8000);
+            });
+          }
+          if (!ok) return failed(reason === 'signed_out' ? 401 : /^error/.test(reason || '') ? 500 : 0);
+          // The phone app's key went with the account: the app forgets it too
+          try {
+            localStorage.removeItem(appSiriKey());
+            localStorage.removeItem('tabandtick-siri-list:' + email);
+          } catch (e) { /* storage is blocked */ }
+          if (inApp) inApp.giveSiriKey(null);
+          endSession();
+          showMessage('Your Tab & Tick account is deleted. Your tasks are still in Google Tasks.', null, null, 10000);
+        });
+      })(false);
     });
   });
 }
@@ -921,22 +955,46 @@ function appSiriKey() {
   return 'tabandtick-app-siri:' + currentAccount();
 }
 
+var keyWanted = false; // the app asked before it was known whose account this is
+
 function giveAppSiriKey() {
   var email = currentAccount();
-  if (!inApp || !email) return;
-  // The app asks as soon as your lists show, which, just after logging in, can be before
-  // the server's session is made (see cloud.signIn)
-  if (window.cloud && cloud.ready) return cloud.ready(email, make);
-  make();
-  function make() {
+  if (!inApp) return;
+  // The app asks as soon as your lists show. Just after logging in, that can be before
+  // Google has said who you are (loadProfile then calls this again), and before the
+  // server's session is made (see cloud.signIn).
+  keyWanted = !email;
+  if (keyWanted) return;
+  if (window.cloud && cloud.ready) return cloud.ready(email, look);
+  look();
+  function look() { // your other keys have the list you chose for Siri
+    shared.voiceKeys(function(rows) {
+      make(siriList(rows.length ? rows[0].tasklist || '' : undefined));
+    }, function() { make(siriList()); });
+  }
+  function make(list) {
     var before = null; // the app's last key, if it lost it (as when an update moved where it's kept)
     try { before = localStorage.getItem(appSiriKey()); } catch (e) { /* storage is blocked */ }
-    shared.makeVoiceKey(null, inApp.platform === 'ios' ? 'iPhone app' : 'Android app', function(made) {
+    shared.makeVoiceKey(list, inApp.platform === 'ios' ? 'iPhone app' : 'Android app', function(made) {
       try { localStorage.setItem(appSiriKey(), made.id); } catch (e) { /* storage is blocked */ }
       inApp.giveSiriKey(made.key);
       if (before && before !== made.id) shared.removeVoiceKey(before, $.noop, $.noop);
     }, function() { /* without one, Siri and the widget say to open Tab & Tick, which asks again */ }, true);
   }
+}
+
+// If its key has been removed from the server, in the Siri dialog here or on another
+// device, the app doesn't know: it's given a new one when you open it.
+function checkAppSiriKey() {
+  function id() {
+    try { return localStorage.getItem(appSiriKey()); } catch (e) { return null; }
+  }
+  var key = id();
+  if (!inApp || !key || !currentAccount()) return;
+  shared.voiceKeys(function(rows) {
+    if (rows.length) siriList(rows[0].tasklist || '');
+    if (id() === key && !rows.some(function(k) { return k.id === key; })) giveAppSiriKey();
+  }, $.noop);
 }
 
 function forgetAppSiriKey(done) {
@@ -1078,6 +1136,8 @@ function loadProfile() {
       currentAccount(profile.email);
       showAccounts();
       if (was !== profile.email) showLists(); // its own hidden lists
+      if (keyWanted) giveAppSiriKey();
+      else checkAppSiriKey();
       // In the extension, now it's known who this is, shared lists on Tab & Tick's
       // server can be looked for
       if (auth.cloudSession && !shared.inCloud()) startShared();
@@ -1563,9 +1623,9 @@ function landed(row, checkbox, move) {
 }
 
 // "Task marked uncompleted", as Google Tasks says, with Undo.
-function untickedMessage(todo) {
+function untickedMessage(todo, undone) {
   var can = function() { return live(todo).length && !live(todo).hasClass('checked'); };
-  var undo = function() { undoTick([todo], true); };
+  var undo = undone || function() { undoTick([todo], true); };
   canUndo(can, undo);
   if (!removals.length) showMessage('Task marked uncompleted.', 'Undo', function() { if (can()) undo(); }, 7000);
 }
@@ -1723,10 +1783,12 @@ function reopenAt(todo, p) {
   expectDone(card, id, false);
   sortDone(card);
   renderMeta(row);
-  untickedMessage(todo);
+  untickedMessage(todo, function() { completeAgain(todo); });
   ticking++;
+  el.reopening = true;
   function failed(status) {
     ticking--;
+    el.reopening = false;
     settledDone(card, id, false);
     checkbox.prop('checked', true);
     todo.addClass('checked');
@@ -1740,6 +1802,7 @@ function reopenAt(todo, p) {
   function reopen() {
     api(todo, 'PATCH', '/' + id, { status: 'needsAction', completed: null }, function() {
       ticking--;
+      el.reopening = false;
       settledDone(card, id, true);
       countDone(card);
       if (!checkbox.prop('checked')) moveTask(todo); // unless ticked again since
@@ -1750,6 +1813,28 @@ function reopenAt(todo, p) {
     el.googleParent = undefined;
     reopen();
   }, failed);
+}
+
+// Undoes reopenAt: ticked again, and back in Completed. Ticked under an open task it'd
+// stay there, so it's moved out of that family first, and Google is told of that before
+// the tick, as it won't place a completed task. (A subtask of a completed task goes back
+// to Completed on its own, as Google won't have it under that one again.)
+function completeAgain(todo) {
+  todo = live(todo);
+  if (!todo.length) return;
+  var el = todo[0], parent = openParent(todo);
+  if (parent.length) {
+    var last = family(parent.parent()).last();
+    if (el.reopening) { // not put there at Google yet, nor will it be, once it's ticked
+      if (last[0] !== todo.parent()[0]) last.after(todo.parent());
+      el.parentTask = undefined;
+      todo.parent().removeClass('subtask');
+    } else withoutUndo(function() { place(todo, last.next(), undefined); });
+  }
+  (function tick() {
+    if (moves.length) return setTimeout(tick, 100);
+    if (live(todo).length && !live(todo).hasClass('checked')) undoTick([todo], true);
+  })();
 }
 
 function offerUntick(checkbox, subtasks, quiet) {
