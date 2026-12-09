@@ -102,24 +102,9 @@ body.site {
   outline-offset: 3px;
 }
 
-.site .button:focus-visible,
-.site .log-in:focus-visible {
+.site .button:focus-visible {
   outline: 2px solid var(--text);
   outline-offset: 3px;
-}
-
-/* In the home page's top corner */
-.site .log-in {
-  margin-left: auto;
-  padding: 8px 16px;
-  border: none;
-  border-radius: 10px;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  font-size: 17px;
-  font-weight: 600;
-  cursor: pointer;
 }
 
 /* Opened from a link to a shared list */

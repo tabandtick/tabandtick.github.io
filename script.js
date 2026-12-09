@@ -881,7 +881,7 @@ $(document).ready(function() {
 	$(document).on('click', function(event) {
 		if (!$(event.target).closest('.menu, .more, #account-button').length) closeMenu();
 	});
-	$('#authorize-button, #home .log-in, #home .log-in-button').click(handleAuthClick);
+	$('#authorize-button, #home .log-in-button').click(handleAuthClick);
 	$('#lists').on('change', 'input', function() { showList($(this).attr('data-list'), this.checked); });
 	// The chevron by Lists folds them away, and they stay that way next time
 	function foldLists(folded) {
