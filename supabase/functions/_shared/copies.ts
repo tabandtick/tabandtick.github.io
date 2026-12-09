@@ -47,13 +47,17 @@ export class Busy extends Error {}         // Google asks us to wait, or can't b
 export class NoPermission extends Error {} // the token's refused
 class ListGone extends Error {}            // the copy was deleted in Google
 
+// Whether Google won't have the token. A 403 can also mean too many requests.
+export function refused({ status, body }: Answer): boolean {
+  return status === 401 || (status === 403 && !/rate|quota|limit/i.test(JSON.stringify(body?.error || '')));
+}
+
 function ok(answer: Answer, what: string): any {
   const { status, body } = answer;
   if (status >= 200 && status < 300) return body;
-  const reason = JSON.stringify(body?.error || '');
-  if (status === 401 || (status === 403 && !/rate|quota|limit/i.test(reason))) throw new NoPermission(what + ' ' + status);
+  if (refused(answer)) throw new NoPermission(what + ' ' + status);
   if (status === 0 || status === 429 || status >= 500 || status === 403) throw new Busy(what + ' ' + (status || 'no connection'));
-  throw new Error(what + ' ' + status + ' ' + reason);
+  throw new Error(what + ' ' + status + ' ' + JSON.stringify(body?.error || ''));
 }
 
 // ---- A task's fields, as both sides keep them

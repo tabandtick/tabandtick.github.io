@@ -5,7 +5,9 @@
 
 import { assertEquals, assertRejects } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { widgetList, widgetLists, widgetRequest, widgetTick, WidgetError, type WidgetDeps } from '../functions/_shared/widget.ts';
+import { FakeDb, keyHash } from './fake_db.ts';
+import type { Deps } from '../functions/_shared/keys.ts';
+import { widgetList, widgetLists, widgetRequest, widgetTick, WidgetError } from '../functions/_shared/widget.ts';
 
 async function account() {
   const fake = new FakeGoogle(), token = 'tok-g-alex';
@@ -21,7 +23,7 @@ async function account() {
   await add(shop.id, 'Eggs', { status: 'completed' });
   await add(shop.id, '   ');
   const woken: string[][] = [];
-  const d: WidgetDeps = {
+  const d: Deps = {
     google: fake.google,
     token: () => Promise.resolve(token),
     shared: (tasklist) => Promise.resolve(tasklist === shop.id ? 'hub-shop' : null),
@@ -82,30 +84,65 @@ Deno.test('what the widget is told when it can’t', async () => {
   assertEquals(await why(widgetTick(d, shop.id, 'deleted', true)), 'gone');
   fake.busy = 1;
   assertEquals(await why(widgetTick(d, shop.id, milk.id, true)), 'busy');
+  // Google also answers 403 when asked too often, which logging in again wouldn't help
+  fake.next = [{ status: 403, body: { error: { message: 'Quota exceeded', errors: [{ reason: 'rateLimitExceeded' }] } } }];
+  assertEquals(await why(widgetList(d, shop.id, null)), 'busy');
+  fake.next = [{ status: 403, body: { error: { message: 'Request had insufficient authentication scopes.' } } }];
+  assertEquals(await why(widgetLists(d)), 'google');
 });
 
-// The key: only the app's own, not a shortcut's. The database, as a stub.
+Deno.test('a token kept that’s since been revoked is renewed', async () => {
+  const { fake, d, shop } = await account();
+  let token = 'tok-g-old';
+  fake.revoked.add('tok-g-old');
+  const renewing: Deps = { ...d, token: () => Promise.resolve(token), forgetToken: () => { token = 'tok-g-alex'; return Promise.resolve(); } };
+  assertEquals(titles(await widgetList(renewing, shop.id, null))[0], 'Milk');
+});
+
+// The key: only the app's own, not a shortcut's
+const APP_KEY = 'tt_' + 'a'.repeat(48), SHORTCUT_KEY = 'tt_' + 'b'.repeat(48);
+async function database() {
+  return new FakeDb({
+    voice_keys: [
+      { id: 'k1', hash: await keyHash(APP_KEY), user_id: 'u1', tasklist: null, app: true },
+      { id: 'k2', hash: await keyHash(SHORTCUT_KEY), user_id: 'u1', tasklist: null, app: false },
+    ],
+    google_copies: [],
+  }, 'g-alex');
+}
+
 Deno.test('only the app’s own key reads tasks', async () => {
   const { fake, shop } = await account();
-  const hash = async (key: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  const appKey = 'tt_' + 'a'.repeat(48), shortcutKey = 'tt_' + 'b'.repeat(48);
-  const rows: Record<string, unknown> = {
-    [await hash(appKey)]: { id: 'k1', user_id: 'u1', tasklist: null, app: true },
-    [await hash(shortcutKey)]: { id: 'k2', user_id: 'u1', tasklist: null, app: false },
-  };
-  const db = {
-    from: () => {
-      const q: any = { select: () => q, update: () => q, eq: (_: string, v: string) => { q.v = q.v ?? v; return q; }, maybeSingle: () => Promise.resolve({ data: rows[q.v] || null }) };
-      return q;
-    },
-    rpc: () => Promise.resolve({ data: 'g-alex' }),
-  } as any;
+  const db = await database();
   const s = { google: fake.google, token: () => Promise.resolve('tok-g-alex'), wake: () => Promise.resolve(), later: () => {} };
-  const ask = (key: string, query: string) => widgetRequest(db, s, key, 'GET', new URLSearchParams(query), null);
-  assertEquals((await ask(appKey, 'list=' + shop.id)).status, 200);
-  assertEquals(await ask(shortcutKey, 'list=' + shop.id), { status: 401, body: { error: 'key' } });
+  const ask = (key: string, query: string) => widgetRequest(db.client, s, key, 'GET', new URLSearchParams(query), null);
+  assertEquals((await ask(APP_KEY, 'list=' + shop.id)).status, 200);
+  assertEquals(await ask(SHORTCUT_KEY, 'list=' + shop.id), { status: 401, body: { error: 'key' } });
   assertEquals(await ask('tt_nonsense', 'lists'), { status: 401, body: { error: 'key' } });
-  assertEquals(((await ask(appKey, 'lists')).body as any).lists.length, 2);
-  assertEquals(await ask(appKey, 'list=../../x'), { status: 400, body: { error: 'asked' } });
-  assertEquals(await widgetRequest(db, s, appKey, 'POST', new URLSearchParams(), { list: shop.id, task: 'T1' }), { status: 400, body: { error: 'asked' } });
+  assertEquals(((await ask(APP_KEY, 'lists')).body as any).lists.length, 2);
+  assertEquals(await ask(APP_KEY, 'list=../../x'), { status: 400, body: { error: 'asked' } });
+  assertEquals(await widgetRequest(db.client, s, APP_KEY, 'POST', new URLSearchParams(), { list: shop.id, task: 'T1' }), { status: 400, body: { error: 'asked' } });
+});
+
+Deno.test('the database not answering isn’t a wrong key', async () => {
+  const { fake, shop } = await account();
+  const s = { google: fake.google, token: () => Promise.resolve('tok-g-alex'), wake: () => Promise.resolve(), later: () => {} };
+  for (const what of ['voice_keys', 'google_sub_of']) {
+    const db = await database();
+    db.failing.add(what);
+    await assertRejects(() => widgetRequest(db.client, s, APP_KEY, 'GET', new URLSearchParams('list=' + shop.id), null), Error, 'no answer'); // busy: functions/widget
+  }
+});
+
+Deno.test('a shared list’s task ticked: your copy is marked as changed, then the sync woken', async () => {
+  const { fake, shop, milk } = await account();
+  const db = await database(), steps: unknown[] = [];
+  db.rows.google_copies = [
+    { list_id: 'hub-shop', user_id: 'u1', tasklist: shop.id, wanted: true, dirty: false },
+    { list_id: 'hub-shop', user_id: 'u2', tasklist: 'theirs', wanted: true, dirty: false },
+  ];
+  const s = { google: fake.google, token: () => Promise.resolve('tok-g-alex'), later: () => {},
+    wake: (l: string[]) => { steps.push([l, db.rows.google_copies.map((c) => c.dirty)]); return Promise.resolve(); } };
+  assertEquals(await widgetRequest(db.client, s, APP_KEY, 'POST', new URLSearchParams(), { list: shop.id, task: milk.id, done: true }), { status: 200, body: { ok: true } });
+  assertEquals(steps, [[['hub-shop'], [true, false]]]);
 });

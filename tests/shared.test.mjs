@@ -464,6 +464,7 @@ const key = await alex.js(`$('#siri .key').text()`);
 await eventually('...and listed', siriKeys, ['Key made …, not used yet']);
 await shot(alex, 'siri');
 check('“Bread to food shop”: added to that list, and Siri says so', await siri(key, 'Bread to food shop'), '200 Added “Bread” to Food shop.');
+await eventually('...and it’s on the shared list straight away', async () => sql(`select count(*) from public.tasks where list_id = '${listId}' and title = 'Bread' and deleted_at is null`), '1', 3000);
 await eventually('...in Alex’s Google list, and through the sync, Sam’s page', async () => [(await inGoogle('alex', 'Food shop')).tasks.includes('Bread'), (await seen(sam, 'Food shop')).split(', ').includes('Bread')], [true, true], 12000);
 check('“Call the plumber tomorrow”: to the first list, for tomorrow', await siri(key, 'Call the plumber tomorrow'), '200 Added “Call the plumber” to My Tasks, for tomorrow.');
 check('...which has it', (await inGoogle('alex', 'My Tasks')).tasks.includes('Call the plumber'), true);

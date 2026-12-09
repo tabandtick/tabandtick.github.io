@@ -2,7 +2,7 @@
 // ticking its tasks off, with the app's own key. See _shared/widget.ts.
 import { admin, later } from '../_shared/common.ts';
 import { google } from '../_shared/copies.ts';
-import { tokenFor } from '../_shared/tokens.ts';
+import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 import { widgetRequest } from '../_shared/widget.ts';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -15,6 +15,7 @@ Deno.serve(async (req) => {
     const answer = await widgetRequest(db, {
       google,
       token: (sub) => tokenFor(db, sub),
+      forgetToken: (sub) => forgetToken(db, sub),
       wake: async (lists) => { await db.rpc('wake_copies', { l: lists }); },
       later,
     }, key, req.method, new URL(req.url).searchParams, body);

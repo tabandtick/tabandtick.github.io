@@ -6,7 +6,7 @@
 // Keys are made in Tab & Tick (make_voice_key); only their sha256 is kept.
 import { admin, later } from '../_shared/common.ts';
 import { google } from '../_shared/copies.ts';
-import { tokenFor } from '../_shared/tokens.ts';
+import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 import { SAY, voiceRequest } from '../_shared/voice.ts';
 
 const say = (status: number, text: string) => new Response(text, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -20,6 +20,7 @@ Deno.serve(async (req) => {
     const answer = await voiceRequest(db, {
       google,
       token: (sub) => tokenFor(db, sub),
+      forgetToken: (sub) => forgetToken(db, sub),
       wake: async (lists) => { await db.rpc('wake_copies', { l: lists }); },
       later,
     }, key, body);

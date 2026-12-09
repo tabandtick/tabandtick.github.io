@@ -6,9 +6,8 @@
 // first. A date at the end is read as Tab & Tick reads one typed: "Dentist tomorrow",
 // "Pay rent fri", "Birthday on 5 dec".
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
-import type { Google } from './copies.ts';
-
-export type List = { id: string; title: string };
+import { allLists, asOwner, type Deps, findKey, type List, ownerOf, type Server } from './keys.ts';
+import { type Answer, refused } from './copies.ts';
 
 // ---- Reading what was said
 
@@ -109,13 +108,6 @@ export function readSaid(said: string, lists: List[], now: Date): Said {
 
 // ---- Adding it
 
-export type VoiceDeps = {
-  google: Google;
-  token: () => Promise<string | null>; // the key's owner's Google token, or null if there's none
-  shared: (tasklist: string) => Promise<string | null>; // the shared list it's your copy of, if it is
-  wake: (lists: string[]) => Promise<unknown>; // the sync, so the others get it
-};
-
 export type Asked = { text?: unknown; today?: unknown; tasklist?: string | null };
 
 // What Siri says, in every case: the shortcut speaks whatever comes back.
@@ -126,31 +118,30 @@ export const SAY = {
   busy: 'Google Tasks didn’t answer. Try again in a moment.',
 };
 
-export async function addSaid(d: VoiceDeps, asked: Asked): Promise<string> {
+export async function addSaid(d: Deps, asked: Asked): Promise<string> {
   const said = typeof asked.text === 'string' ? asked.text.slice(0, 2000) : '';
   if (!said.trim()) return SAY.nothing;
   const now = dayFrom(asked.today);
-  const token = await d.token();
-  if (!token) return SAY.google;
+  const ask = await asOwner(d);
+  if (!ask) return SAY.google;
+  const sorry = (answer: Answer) => (refused(answer) ? SAY.google : SAY.busy);
 
-  const all = await d.google('GET', 'users/@me/lists?maxResults=100', token);
-  if (all.status === 401 || all.status === 403) return SAY.google;
-  if (all.status !== 200) return SAY.busy;
-  const lists: List[] = (all.body.items || []).map((l: List) => ({ id: l.id, title: l.title || '' }));
+  const all = await allLists(ask);
+  if ('failed' in all) return sorry(all.failed);
+  const lists = all.lists;
   const what = readSaid(said, lists, now);
   if (!what.title) return SAY.nothing;
 
   let list = what.list || lists.find((l) => l.id === asked.tasklist) || null;
   if (!list) { // your first list, which Google calls @default
-    const first = await d.google('GET', 'users/@me/lists/@default', token);
-    if (first.status !== 200) return first.status === 401 || first.status === 403 ? SAY.google : SAY.busy;
+    const first = await ask('GET', 'users/@me/lists/@default');
+    if (first.status !== 200) return sorry(first);
     list = { id: first.body.id, title: first.body.title || '' };
   }
   const body: Record<string, string> = { title: what.title.slice(0, 1024) };
   if (what.due) body.due = what.due + 'T00:00:00.000Z';
-  const made = await d.google('POST', 'lists/' + encodeURIComponent(list.id) + '/tasks', token, body);
-  if (made.status === 401 || made.status === 403) return SAY.google;
-  if (made.status !== 200) return SAY.busy;
+  const made = await ask('POST', 'lists/' + encodeURIComponent(list.id) + '/tasks', body);
+  if (made.status !== 200) return sorry(made);
 
   const hub = await d.shared(list.id).catch(() => null);
   if (hub) await d.wake([hub]).catch(() => null);
@@ -177,33 +168,10 @@ function when(due: string, now: Date): string {
 
 // ---- A request, as functions/voice gets it (and the tests' sync_server.ts)
 
-export type Server = {
-  google: Google;
-  token: (sub: string) => Promise<string | null>; // a Google token for that account
-  wake: (lists: string[]) => Promise<unknown>;
-  later: (work: PromiseLike<unknown>) => void;
-};
-
-async function sha256(text: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
-  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 // The key (from Authorization: Bearer), and the body: { text, today }
-export async function voiceRequest(db: SupabaseClient, s: Server, key: string, body: Asked): Promise<{ status: number; text: string }> {
-  if (!/^tt_[0-9a-f]{48}$/.test(key)) return { status: 401, text: SAY.key };
-  const { data: row } = await db.from('voice_keys').select('id, user_id, tasklist').eq('hash', await sha256(key)).maybeSingle();
-  if (!row) return { status: 401, text: SAY.key };
-  const { data: sub } = await db.rpc('google_sub_of', { u: row.user_id });
-  const text = await addSaid({
-    google: s.google,
-    token: () => (sub ? s.token(sub) : Promise.resolve(null)),
-    shared: async (tasklist) => {
-      const { data } = await db.from('google_copies').select('list_id').eq('user_id', row.user_id).eq('tasklist', tasklist).eq('wanted', true).maybeSingle();
-      return data ? data.list_id : null;
-    },
-    wake: s.wake,
-  }, { text: body.text, today: body.today, tasklist: row.tasklist });
-  s.later(db.from('voice_keys').update({ last_used_at: new Date().toISOString() }).eq('id', row.id));
+export async function voiceRequest(db: SupabaseClient, s: Server, given: string, body: Asked): Promise<{ status: number; text: string }> {
+  const key = await findKey(db, given);
+  if (!key) return { status: 401, text: SAY.key };
+  const text = await addSaid(await ownerOf(db, s, key), { text: body.text, today: body.today, tasklist: key.tasklist });
   return { status: 200, text };
 }

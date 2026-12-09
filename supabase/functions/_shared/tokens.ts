@@ -6,8 +6,10 @@ import { Busy } from './copies.ts';
 
 // A Google token for that account, from its kept refresh token: the last one while it
 // lasts, so each sync doesn't renew it. null if there's none, or Google won't renew it.
+// The database not answering is as Google being busy: not that there's none.
 export async function tokenFor(db: SupabaseClient, sub: string): Promise<string | null> {
-  const { data: row } = await db.from('google_tokens').select('refresh_token, access_token, access_until').eq('google_sub', sub).maybeSingle();
+  const { data: row, error } = await db.from('google_tokens').select('refresh_token, access_token, access_until').eq('google_sub', sub).maybeSingle();
+  if (error) throw new Busy('google token: ' + error.message);
   if (!row) return null;
   if (row.access_token && row.access_until && Date.parse(row.access_until) > Date.now() + 120000) {
     try { return await open(row.access_token); } catch { /* sealed with an old key: renew */ }
@@ -25,4 +27,9 @@ export async function tokenFor(db: SupabaseClient, sub: string): Promise<string 
     last_used_at: new Date().toISOString(),
   }).eq('google_sub', sub);
   return answer.access_token;
+}
+
+// Google refused the last one: the next is renewed
+export async function forgetToken(db: SupabaseClient, sub: string): Promise<void> {
+  await db.from('google_tokens').update({ access_token: null, access_until: null }).eq('google_sub', sub);
 }

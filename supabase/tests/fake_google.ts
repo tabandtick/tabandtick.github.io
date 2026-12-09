@@ -17,6 +17,8 @@ export class FakeGoogle {
   calls = 0;
   writes = 0;
   busy = 0; // answer this many requests with 429
+  next: Answer[] = []; // answer the next requests with these
+  revoked = new Set<string>(); // tokens that are refused
   private clock = Date.now();
   private made = 0;
 
@@ -76,6 +78,8 @@ export class FakeGoogle {
       this.busy--;
       return Promise.resolve({ status: 429, body: { error: { message: 'Rate Limit Exceeded' } } });
     }
+    if (this.next.length) return Promise.resolve(this.next.shift()!);
+    if (this.revoked.has(token)) return Promise.resolve({ status: 401, body: { error: { message: 'Invalid Credentials' } } });
     return Promise.resolve(this.handle(method, path, token, body));
   };
 
@@ -91,7 +95,10 @@ export class FakeGoogle {
     // users/@me/lists[/id]
     if (parts[0] === 'users') {
       const id = parts[3] === '@default' ? [...lists.keys()][0] : parts[3];
-      if (!id && method === 'GET') return answer(200, { items: [...lists.values()].map(listOf) });
+      if (!id && method === 'GET') {
+        const all = [...lists.values()].map(listOf), max = Number(q.get('maxResults') || 100), from = Number(q.get('pageToken') || 0);
+        return answer(200, { items: all.slice(from, from + max), ...(from + max < all.length ? { nextPageToken: String(from + max) } : {}) });
+      }
       if (!id && method === 'POST') {
         const list: List = { id: 'L' + ++this.made, title: body.title, updated: this.now(), tasks: new Map(), order: new Map() };
         lists.set(list.id, list);

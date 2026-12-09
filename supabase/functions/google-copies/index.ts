@@ -7,7 +7,7 @@
 //   answers { state, tasklist } (state: on, needs_permission, off, busy or error).
 import { admin, cors, later, reply, sessionUserId } from '../_shared/common.ts';
 import { type Deps, google, syncDue, syncMine } from '../_shared/copies.ts';
-import { tokenFor } from '../_shared/tokens.ts';
+import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 let key: string | null = null;
@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
     const d: Deps = {
       db, google,
       token: (sub) => tokenFor(db, sub),
-      forgetToken: async (sub) => { await db.from('google_tokens').update({ access_token: null, access_until: null }).eq('google_sub', sub); },
+      forgetToken: (sub) => forgetToken(db, sub),
     };
     const body = await req.json().catch(() => ({}));
 
