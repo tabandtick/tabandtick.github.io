@@ -7,6 +7,7 @@
 // The server reads the list from Google Tasks and keeps none of it. What it last showed
 // is kept here, in the App Group, for when the server can't be reached.
 import AppIntents
+import CryptoKit
 import Foundation
 import Security
 import SwiftUI
@@ -91,9 +92,17 @@ enum Server {
 }
 
 // What was last shown, by list, and tasks just ticked, which a reload so soon after might
-// still show
+// still show. Only for the app's key it was kept with: another may be someone else's.
 enum Kept {
-  private static var store: UserDefaults? { UserDefaults(suiteName: Server.group) }
+  private static var store: UserDefaults? {
+    guard let store = UserDefaults(suiteName: Server.group) else { return nil }
+    let owner = Server.key().map { SHA256.hash(data: Data($0.utf8)).map { String(format: "%02x", $0) }.joined() } ?? ""
+    if store.string(forKey: "widget-owner") != owner {
+      for name in store.dictionaryRepresentation().keys where name.hasPrefix("widget-") { store.removeObject(forKey: name) }
+      store.set(owner, forKey: "widget-owner")
+    }
+    return store
+  }
 
   static func shown(_ id: String?) -> Shown? {
     guard let data = store?.data(forKey: "widget-shown:" + (id ?? "")) else { return nil }

@@ -25,7 +25,7 @@ import { AppState, BackHandler, Linking, Platform, StyleSheet, useColorScheme, V
 import { WebView as NativeWebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 import type { ShouldStartLoadRequest, WebViewNavigation, WebViewOpenWindowEvent } from 'react-native-webview/lib/WebViewTypes';
 import { updateWidgets } from './widget/handler';
-import { KEY } from './widget/server';
+import { forgetShown, KEY } from './widget/server';
 
 // react-native-webview 14 types its props as never (its class's P defaults to undefined)
 type WebViewHandle = { goBack(): void; injectJavaScript(script: string): void };
@@ -151,6 +151,7 @@ export default function App() {
     if (message.type === 'siriKey') {
       if (typeof message.key === 'string' && /^tt_[0-9a-f]{48}$/.test(message.key)) await SecureStore.setItemAsync('key', message.key, KEY).catch(() => {});
       else if (message.key === null) await SecureStore.deleteItemAsync('key', KEY).catch(() => {});
+      await forgetShown(); // (the iPhone widget sees for itself)
       reloadWidgets();
     }
     if (message.type === 'signIn' && typeof message.url === 'string' && message.url.startsWith('https://accounts.google.com/')) {
