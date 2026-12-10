@@ -24,9 +24,25 @@ function handleAuthResult(ok) {
 function handleAuthClick() {
   auth.login(function(ok, reason) {
     if (ok) loggedOut(false);
-    handleAuthResult(ok);
+    if (ok && tasksLoaded) loggedInAgain();
+    else handleAuthResult(ok);
     if (!ok) showMessage('Google didn\u2019t log you in' + (reason ? ' (' + reason + ').' : '.'), null, null, 10000);
   }, loggedOut());
+}
+
+// Logged in with your lists on screen. If that was as someone else, as you can choose in
+// Google's window, these aren't their lists: it's switching account.
+function loggedInAgain() {
+  var started = session, was = currentAccount();
+  linkAsked = false;
+  fetchProfile(function(profile) {
+    if (started !== session) return;
+    var email = profile && profile.email;
+    if (!was || !email || email === was) return handleAuthResult(true);
+    auth.remember(email); // it's theirs
+    auth.back(was);       // and not for what's on screen
+    switchAccount(email);
+  });
 }
 
 // Google's window has closed, and Tab & Tick's server is logging you in (see auth.js):
@@ -266,7 +282,7 @@ function start() {
   fetchLists(function(googleLists) {
     if (tasksLoaded) return; // a late silent sign-in must not show them twice
     tasksLoaded = true;
-    lists = googleLists;
+    lists = withShared(googleLists); // those that were last time, until the server says
     showStatus('');
     $('body').addClass('signed-in').toggleClass('can-share', !!auth.canShare).toggleClass('can-switch', !!auth.canSwitch);
     showAccounts();
@@ -293,6 +309,7 @@ function startShared() {
     if (started !== session) return;
     lists = withShared(lists);
     showLists();
+    $('#cards .card.shared').each(function() { if (!this.sharers) showSharers($(this)); });
     openLink();
   });
 }
@@ -324,6 +341,7 @@ function showLists() {
     if (isHidden(list.id)) return countHidden(list);
     var card = cardFor(list.id), made = !card.length;
     if (made) card = newCard(list);
+    if (list.shared && !card[0].seenBefore) card[0].seenBefore = lastSeen(list.id);
     if (made || !card.is($('#cards').children().eq(i))) $('#cards').append(card);
     if (!card.find('.list-title').is(':focus')) card.find('.list-title').val(list.title);
     card.find('.claire').attr('aria-label', list.title);
@@ -373,7 +391,6 @@ function newCard(list) {
   card[0].loaded = false;
   card[0].doneShown = 0;
   card[0].doneWaiting = [];
-  if (shared.isShared(list.id)) card[0].seenBefore = lastSeen(list.id);
   return card;
 }
 
@@ -844,6 +861,7 @@ var linkToOpen = (function() {
   $('#home .invite').prop('hidden', false);
   return 'cloud:' + m[1];
 })();
+var linkAsked = false; // you've been asked to log in for it
 
 // You're in a list if it was shared with this account's email: shared.start() has
 // joined it already.
@@ -851,7 +869,11 @@ function openLink() {
   var id = linkToOpen;
   if (!id || !tasksLoaded) return;
   var known = findList(id) || findList(shared.visibleId(id.replace(/^cloud:/, '')));
-  if (!known && !shared.inCloud()) return showMessage('To open shared lists, log in again.', 'Log in', handleAuthClick); // and then it's opened
+  if (!known && !shared.inCloud()) { // it's opened once you've logged in again
+    if (!linkAsked) showMessage('To open shared lists, log in again.', 'Log in', handleAuthClick);
+    linkAsked = true;
+    return;
+  }
   linkToOpen = null;
   if (known) return showOpened(known);
   ask({ title: 'This list isn’t shared with ' + currentAccount(), text: 'Ask whoever sent the link to share it with this account, or switch to the account they shared it with.', button: 'Switch account' }, function() { $('#account-button').click(); });
@@ -1133,29 +1155,34 @@ function loadProfile() {
     showProfile(null);
     return unknown();
   }
-  fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { 'Authorization': 'Bearer ' + token } })
+  fetchProfile(function(profile) {
+    if (started !== session) return;
+    showProfile(profile);
+    if (!profile || !profile.email) return unknown();
+    if (auth.hint) auth.hint(profile.email);
+    if (auth.remember) auth.remember(profile.email);
+    var was = currentAccount();
+    var all = accounts();
+    var at = all.map(function(a) { return a.email; }).indexOf(profile.email);
+    var me = { email: profile.email, name: profile.name || '', picture: profile.picture || '' };
+    if (at >= 0) all[at] = me; else all.push(me);
+    accounts(all);
+    currentAccount(profile.email);
+    showAccounts();
+    if (was !== profile.email) showLists(); // its own hidden lists
+    if (keyWanted) giveAppSiriKey();
+    else checkAppSiriKey();
+    // Now it's known who this is, shared lists on Tab & Tick's server can be looked for
+    if (was !== profile.email || (auth.cloudSession && !shared.inCloud())) startShared();
+  });
+}
+
+// Whose sign-in it is: done({ email, name, picture }), or done(null) if Google won't say.
+function fetchProfile(done) {
+  fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { 'Authorization': 'Bearer ' + auth.token() } })
     .then(function(response) { return response.ok ? response.json() : null; })
     .catch(function() { return null; })
-    .then(function(profile) {
-      if (started !== session) return;
-      showProfile(profile);
-      if (!profile || !profile.email) return unknown();
-      if (auth.hint) auth.hint(profile.email);
-      if (auth.remember) auth.remember(profile.email);
-      var was = currentAccount();
-      var all = accounts();
-      var at = all.map(function(a) { return a.email; }).indexOf(profile.email);
-      var me = { email: profile.email, name: profile.name || '', picture: profile.picture || '' };
-      if (at >= 0) all[at] = me; else all.push(me);
-      accounts(all);
-      currentAccount(profile.email);
-      showAccounts();
-      if (was !== profile.email) showLists(); // its own hidden lists
-      if (keyWanted) giveAppSiriKey();
-      else checkAppSiriKey();
-      // Now it's known who this is, shared lists on Tab & Tick's server can be looked for
-      if (was !== profile.email || (auth.cloudSession && !shared.inCloud())) startShared();
-    });
+    .then(done);
 }
 
 function showProfile(profile) {
@@ -1300,13 +1327,13 @@ function reload(card) {
     var active = $(document.activeElement), open = card.find('.claire');
     var id = active.closest(open.children()).children('.todo').attr('id');
     var field = active.is('.notes') ? '.notes' : '.todo';
-    var start = active[0] && active[0].selectionStart, titleWas = active[0] && active[0].titleWas;
+    var start = active[0] && active[0].selectionStart, titleWas = active[0] && active[0].titleWas, title = active.val();
     showTasks(card, tasks);
     open.find('.todo').each(function() {
       var row = $(this).parent();
       if (!id || this.id !== id) return;
       row.find(field).setCursorPosition(start || 0);
-      if (field === '.todo') this.titleWas = titleWas;
+      if (field === '.todo' && this.value === title) this.titleWas = titleWas; // (someone else's new one isn't yours)
     });
     loadTicked(card);
     countDone(card);
@@ -2103,6 +2130,7 @@ var ARRIVING_FOR = 30000;
 function heardNew(listId, key, change, parent, previous, by) {
   var card = cardFor(listId);
   if (!card.length || !card[0].loaded || rowFor(card, { arriving: key }).length) return;
+  if (change.status === 'completed') return; // not one of the open tasks
   var parentRow = rowFor(card, parent), previousRow = rowFor(card, previous);
   if ((parent && !parentRow.length) || (previous && !previousRow.length)) return;
   if (parentRow.length && (!parentRow.closest('.claire').length || parentRow.children('.todo').hasClass('checked'))) return;
@@ -2845,22 +2873,24 @@ function moveToList(todos, id, previous) {
         failed(status);
       });
     }
-    function copyKids(top, bodies, i, prev, made) { // made under the copy, then deleted here
-      if (i >= bodies.length) {
-        $.each(kids, function(j, kid) { send('DELETE', base + encodeURIComponent(kid), null); }); // gone already with their parent, usually
-        return done({ id: top, kids: made });
-      }
-      send('POST', 'lists/' + encodeURIComponent(target) + '/tasks?parent=' + encodeURIComponent(top) + (prev ? '&previous=' + encodeURIComponent(prev) : ''), bodies[i], function(result) {
-        copyKids(top, bodies, i + 1, result.id, made.concat(result.id));
-      }, failed);
+    function copyKids(top, bodies, i, made, ok, bad) { // made under the copy
+      if (i >= bodies.length) return ok(made);
+      send('POST', 'lists/' + encodeURIComponent(target) + '/tasks?parent=' + encodeURIComponent(top) + (i ? '&previous=' + encodeURIComponent(made[i - 1]) : ''), bodies[i], function(result) {
+        copyKids(top, bodies, i + 1, made.concat(result.id), ok, bad);
+      }, bad);
     }
     if (!kids.length || !copying) {
       return moveOne(what, null, after, function(result) { moveKids((result && result.id) || what, 0, null, []); }, failed);
     }
-    // Read the subtasks first: deleting their parent from this list deletes them too
-    var bodies = [];
+    // The subtasks are copied before their parent's deleted from this list, as that deletes them too
+    var bodies = [], made = [];
     (function read(i) {
-      if (i >= kids.length) return moveOne(what, null, after, function(result) { copyKids(result.id, bodies, 0, null, []); }, failed);
+      if (i >= kids.length) return shared.move(source, what, target, after, function(result) {
+        $.each(kids, function(j, kid) { send('DELETE', base + encodeURIComponent(kid), null); }); // gone already with their parent, usually
+        done({ id: result.id, kids: made });
+      }, failed, function(copy, ok, bad) {
+        copyKids(copy.id, bodies, 0, [], function(ids) { made = ids; ok(); }, bad);
+      });
       send('GET', base + encodeURIComponent(kids[i]), null, function(task) {
         var body = { title: task.title || '', notes: task.notes || null, due: task.due || null, status: task.status };
         if (task.status === 'completed' && task.completed) body.completed = task.completed;

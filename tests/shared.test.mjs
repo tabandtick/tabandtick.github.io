@@ -336,10 +336,17 @@ await eventually('sharing Garden shares that list, with its task', async () => [
   ['My Tasks, Food shop, Garden', true, true, 'Mow the lawn'], 10000);
 await alex.js(`$('#share')[0].close(); true`);
 
-// After a refresh, the lists are found again, and still live
+// After a refresh, the lists are found again, and still live. Alex changes a task meanwhile
+await sam.cdp('Page.navigate', { url: 'about:blank' });
+await wait(500);
+await alex.js(`var t = ${row('Food shop', 'Brown bread')}; t.parent().find('.notes').val('Two loaves'); saveTask(t); true`);
+await eventually('(Alex adds notes to a task while Sam’s away)', () => sql(`select notes from public.tasks where list_id = '${listId}' and title = 'Brown bread'`), 'Two loaves', 10000);
 await sam.load(base + 'index.html');
 await wait(1500);
 check('after a refresh, Sam’s shared list is found again', [await sidebar(sam), await seen(sam, 'Food shop')], ['My Tasks, Food shop', 'Brown bread, -Butter (salted), -Seeded']);
+await eventually('...with who it’s shared with, and Alex’s face by the task changed since Sam last looked', () => sam.js(`[${cardOf('Food shop')}.find('.sharers .face').length, ${cardOf('Food shop')}.find('.claire li').map(function() {
+  var f = $(this).children('.changer'); return $(this).children('.todo').val() + ':' + (f.length ? f.attr('aria-label').replace(/, .*/, '') : '-'); }).get()]`),
+  [1, ['Brown bread:Alex changed this', 'Butter (salted):-', 'Seeded:-']]);
 await alex.js(`${row('Food shop', 'Seeded')}.siblings('input[type=checkbox]').click(); true`);
 await eventually('and changes still arrive (a ticked subtask stays under its task, as in Google Tasks)', () => seen(sam, 'Food shop'), 'Brown bread, -Butter (salted), -Seeded x', 10000);
 

@@ -137,7 +137,11 @@ var cloud = (function() {
 
     signOut: function(email, forgetIt) {
       session(email, function(s) {
-        if (s) call('google-sign-out', { forget: !!forgetIt }, s.access_token, function() {});
+        // The server's told first, as it's the session that says whose sign-in to delete
+        var c = client(email);
+        if (s) call('google-sign-out', { forget: !!forgetIt }, s.access_token, function() {
+          c.auth.admin.signOut(s.access_token, 'local').catch(function() {});
+        });
         forget(email);
       });
     },

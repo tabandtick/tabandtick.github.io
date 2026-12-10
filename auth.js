@@ -7,6 +7,7 @@
 //   canSwitch      whether it can be done here
 //   remember(email)  keep the token as this account's   use(email, done)  switch to it
 //   add(done)      ask Google for another account       forget(email)
+//   back(email)    it's still this account that's in use, though another was just logged in to
 // For shared lists:
 //   canShare       whether they can be used here
 //   cloudSession(email, interactive, done)  in the extension: a session with Tab &
@@ -169,6 +170,12 @@ function extensionAuth() {
         stored('tabandtick-using', email);
         keep(email);
       }
+    },
+    back: function(email) {
+      hint = email;
+      token = null;
+      using = email === mainEmail ? '' : email;
+      stored('tabandtick-using', using);
     },
     use: use,
     add: function(done) {
@@ -417,6 +424,10 @@ function webAuth() {
         tokens[hint] = saved;
         keepTokens();
       }
+    },
+    back: function(email) {
+      hint = email;
+      keep(null); // (it's still kept for the other: see remember)
     },
     // Switch to an account added before: at once if its token is fresh, or Google's
     // window, which closes by itself as that account agreed before.
