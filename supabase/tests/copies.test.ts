@@ -6,7 +6,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { between, Busy, type Deps, staying, syncDue, syncMine } from '../functions/_shared/copies.ts';
+import { between, Busy, type Deps, spread, staying, syncDue, syncMine } from '../functions/_shared/copies.ts';
 
 const status = JSON.parse(new TextDecoder().decode((await new Deno.Command('supabase', { args: ['status', '-o', 'json'], stderr: 'null' }).output()).stdout));
 const db = createClient(status.API_URL, status.SECRET_KEY || status.SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -30,6 +30,7 @@ function as(user: string, query: string): Promise<string> {
 }
 
 async function reset() {
+  await sql(`delete from public.lists where owner in ('${ALEX}', '${SAM}', '${PAT}')`); // first, as deleting an account does
   await sql(`delete from auth.users where id in ('${ALEX}', '${SAM}', '${PAT}')`);
   for (const id of [ALEX, SAM, PAT]) {
     await sql(`insert into auth.users (id, email, aud, role) values ('${id}', '${names[id]}@example.com', 'authenticated', 'authenticated');
@@ -71,6 +72,14 @@ Deno.test('staying() keeps the longest run in order', () => {
   assertEquals(staying([1, 2, 3, 0]), [true, true, true, false]);
   assertEquals(staying([0, 1, 2]), [true, true, true]);
   assertEquals(staying([2, 0, 1]), [false, true, true]);
+});
+
+Deno.test('spread() gives positions in order, with none ending in 0', () => {
+  for (const count of [1, 2, 9, 10, 99, 1000, 2500]) {
+    const places = spread(count);
+    assertEquals(places.length, count);
+    assert(places.every((p, i) => /^\d*[1-9]$/.test(p) && (i === 0 || p > places[i - 1])), `spread(${count})`);
+  }
 });
 
 Deno.test('shared lists are everyone\'s Google Tasks lists, kept in sync', async (t) => {
@@ -198,8 +207,21 @@ Deno.test('shared lists are everyone\'s Google Tasks lists, kept in sync', async
     assertEquals(await writesDuring(() => sync(ALEX)), 0);
   });
 
-  await t.step('cleared completed tasks are deleted for everyone', async () => {
-    await fake.as(S, 'POST', `lists/${samList}/clear`);
+  await t.step('a task ticked in Google\'s own apps is completed for everyone, not deleted', async () => {
+    fake.tick(S, samList, 'Wholemeal');
+    await sync(SAM);
+    await sync(ALEX);
+    const ticked = ['Salted butter', 'Sourdough', 'x Eggs', 'x Milk', 'x Wholemeal'];
+    assertEquals(await hubView(list), ticked);
+    assertEquals(fake.view(A, shop.id), ticked);
+    await as(ALEX, `update public.tasks set status = 'needsAction', completed = null where list_id = '${list}' and title = 'Wholemeal'`);
+    await sync(ALEX);
+    await sync(SAM);
+    for (const [token, id] of [[A, shop.id], [S, samList]]) assertEquals(fake.view(token, id), ['Salted butter', 'Sourdough', '  Wholemeal', 'x Eggs', 'x Milk']);
+  });
+
+  await t.step('completed tasks deleted in Google\'s own apps are deleted for everyone', async () => {
+    fake.deleteCompleted(S, samList);
     await sync(SAM);
     await sync(ALEX);
     assertEquals(fake.view(A, shop.id), ['Salted butter', 'Sourdough', '  Wholemeal']);
@@ -316,6 +338,147 @@ Deno.test('shared lists are everyone\'s Google Tasks lists, kept in sync', async
     await syncDue(d, null);
     assertEquals(fake.account(A).size, 0);
     assertEquals(fake.account(P).size, 0);
+  });
+
+  await reset();
+});
+
+Deno.test('shared lists, when people change the same things', async (t) => {
+  await reset();
+  const fake = new FakeGoogle();
+  const d: Deps = { db, google: fake.google, token: (sub) => Promise.resolve('tok-' + sub) };
+  const sync = (user: string) => syncMine(d, list, user);
+  const shop = await fake.as(A, 'POST', 'users/@me/lists', { title: 'Shopping' });
+  let last = '';
+  for (const title of ['Milk', 'Bread', 'Eggs', 'Jam']) last = (await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${last}`, { title })).id;
+  const list = await as(ALEX, `select public.share_list('Shopping', '${shop.id}')`);
+  await sync(ALEX);
+  await join(list, SAM);
+  const samList = (await sync(SAM))!.tasklist!;
+  const both = async (want: string[]) => {
+    for (let i = 0; i < 2; i++) for (const user of [ALEX, SAM]) assertEquals((await sync(user))!.state, 'on');
+    assertEquals(await hubView(list), want);
+    assertEquals(fake.view(A, shop.id), want);
+    assertEquals(fake.view(S, samList), want);
+  };
+
+  await t.step('a change made while a sync is under way isn\'t lost', async () => {
+    await fake.as(A, 'PATCH', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Milk').id}`, { title: 'Oat milk' });
+    let ticked = 0;
+    d.google = async (method, path, token, body) => {
+      if (method === 'GET' && /\/tasks\?/.test(path) && !ticked++) { // Alex's sync has read the shared list by now
+        await as(SAM, `update public.tasks set status = 'completed', completed = '2026-12-10T10:00:00.000Z' where list_id = '${list}' and title = 'Milk'`);
+      }
+      return await fake.google(method, path, token, body);
+    };
+    await sync(ALEX);
+    d.google = fake.google;
+    await both(['Bread', 'Eggs', 'Jam', 'x Oat milk']);
+  });
+
+  await t.step('a completed task moved to another list, then reopened by someone else, comes back', async () => {
+    const own = await fake.as(A, 'POST', 'users/@me/lists', { title: 'Own' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Oat milk').id}/move?destinationTasklist=${own.id}`);
+    await sync(ALEX);
+    await as(SAM, `update public.tasks set status = 'needsAction', completed = null where list_id = '${list}' and title = 'Oat milk'`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('moving a task to another list takes its completed subtasks from everyone too', async () => {
+    const own = fake.listNamed(A, 'Own')!.id;
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${cake.id}/move?destinationTasklist=${own}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('subtasks stay one level deep, however people put them together', async () => {
+    const id = (token: string, l: string, title: string) => fake.find(token, l, title).id;
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${id(A, shop.id, 'Jam')}/move?parent=${id(A, shop.id, 'Eggs')}`);
+    await fake.as(S, 'POST', `lists/${samList}/tasks/${id(S, samList, 'Eggs')}/move?parent=${id(S, samList, 'Bread')}`);
+    await both(['Oat milk', 'Bread', '  Eggs', '  Jam']);
+  });
+
+  await t.step('two tasks each put under the other are let go', async () => {
+    await as(SAM, `update public.tasks set parent = null, position = case title when 'Eggs' then '8' else '9' end where list_id = '${list}' and title in ('Eggs', 'Jam')`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+    const ids = JSON.parse(await sql(`select json_object_agg(title, id) from public.tasks where list_id = '${list}' and title in ('Eggs', 'Jam')`));
+    await as(ALEX, `update public.tasks set parent = '${ids.Jam}' where id = '${ids.Eggs}' and list_id = '${list}'`);
+    await as(SAM, `update public.tasks set parent = '${ids.Eggs}' where id = '${ids.Jam}' and list_id = '${list}'`);
+    for (let i = 0; i < 2; i++) for (const user of [ALEX, SAM]) await sync(user);
+    const view = fake.view(A, shop.id);
+    assertEquals(view.map((x) => x.trim()).sort(), ['Bread', 'Eggs', 'Jam', 'Oat milk']);
+    assertEquals(fake.view(S, samList), view);
+    assertEquals(await hubView(list), view);
+  });
+
+  await reset();
+});
+
+Deno.test('a very long shared list', async (t) => {
+  await reset();
+  const fake = new FakeGoogle();
+  const d: Deps = { db, google: fake.google, token: (sub) => Promise.resolve('tok-' + sub) };
+  const big = await fake.as(A, 'POST', 'users/@me/lists', { title: 'Big' });
+  const want: string[] = [];
+  let last = '', list = '', samList = '';
+  for (let i = 0; i < 1300; i++) {
+    const title = 'Task ' + i;
+    last = (await fake.as(A, 'POST', `lists/${big.id}/tasks?previous=${last}`, { title })).id;
+    want.push(title);
+  }
+  // Where two views differ, as all of both is too long to read
+  const alike = (got: string[], what: string) => {
+    const at = want.findIndex((x, i) => got[i] !== x);
+    assertEquals([what, got.length, at, got[at]], [what, want.length, -1, undefined]);
+  };
+
+  await t.step('can be shared, in order', async () => {
+    list = await as(ALEX, `select public.share_list('Big', '${big.id}')`);
+    assertEquals((await syncMine(d, list, ALEX))!.state, 'on');
+    alike(await hubView(list), 'the shared list');
+    alike(fake.view(A, big.id), 'Alex\'s');
+    assert(Number(await sql(`select max(length(position)) from public.tasks where list_id = '${list}'`)) < 10, 'short positions');
+  });
+
+  await t.step('is made for someone who joins, over as many runs as it takes', async () => {
+    await join(list, SAM);
+    let made = 0;
+    d.google = (method, path, token, body) => {
+      if (method === 'POST' && /\/tasks\?/.test(path)) made++;
+      return fake.google(method, path, token, body);
+    };
+    for (const most of [0, 300, 750]) {
+      d.enough = () => made >= most;
+      const r = (await syncMine(d, list, SAM))!;
+      assertEquals([r.state, fake.view(S, r.tasklist!)], ['on', want.slice(0, most)]);
+      assertEquals((await copyOf(list, SAM)).dirty, true, 'more to come');
+    }
+    delete d.enough;
+    samList = (await syncMine(d, list, SAM))!.tasklist!;
+    alike(fake.view(S, samList), 'Sam\'s');
+    assertEquals(made, want.length);
+    d.google = fake.google;
+  });
+
+  await t.step('stays as it is when nothing changes', async () => {
+    const before = fake.writes;
+    for (const user of [ALEX, SAM, ALEX]) await syncMine(d, list, user);
+    assertEquals(fake.writes - before, 0);
+    alike(await hubView(list), 'the shared list');
+    alike(fake.view(A, big.id), 'Alex\'s');
+  });
+
+  await t.step('and stays in order as more is added', async () => {
+    await as(SAM, `update public.tasks set position = repeat('9', 150) || '5' where list_id = '${list}' and title = 'Task 1299'`);
+    await as(SAM, `insert into public.tasks (list_id, id, title, position) values ('${list}', 'tnew', 'New', repeat('9', 150) || '7')`);
+    want.push('New');
+    for (const user of [ALEX, SAM, ALEX]) await syncMine(d, list, user);
+    assert(Number(await sql(`select max(length(position)) from public.tasks where list_id = '${list}'`)) < 10, 'short positions');
+    alike(await hubView(list), 'the shared list');
+    alike(fake.view(A, big.id), 'Alex\'s');
+    alike(fake.view(S, samList), 'Sam\'s');
   });
 
   await reset();
