@@ -362,6 +362,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   const handled = new Set<string>();         // task ids seen to
   const fromGoogle = new Map<string, string>(); // google id → new hub id
   const setHub = (h: Hub) => { hub.set(h.id, h); write.set(h.id, h); };
+  const kept = new Set<string>();            // task ids gone from Google, but changed in the hub: to be made again
   let googleChanged = false; // really, not just seen again
 
   function settle(l: Link, t: GTask | null, h: Hub | undefined) {
@@ -380,7 +381,9 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     if (gChanged || gGone) googleChanged = true;
     if (gGone && hGone) return unlink.add(l.task_id);
     if (gGone) {
-      if (hChanged) { // an edit beats a delete: make it again in Google
+      // An edit beats a delete: make it again in Google, with the subtasks that went with it
+      if (hChanged || (base.parent && kept.has(base.parent))) {
+        kept.add(l.task_id);
         links.set(l.task_id, { task_id: l.task_id, google_id: null, base });
         return;
       }
@@ -403,7 +406,8 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   }
 
   // What changed in Google: parents first, so new subtasks find them
-  changed.sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0));
+  const isSub = (id: string, parent?: string | null) => (parent || byGoogle.get(id)?.base.parent ? 1 : 0);
+  changed.sort((a, b) => isSub(a.id, a.parent) - isSub(b.id, b.parent));
   for (const t of changed) {
     let l = byGoogle.get(t.id);
     if (!l && !(t.deleted || t.hidden)) {
@@ -460,20 +464,21 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     }
     // Not there any more: moved away to another list, as if deleted there. (Or ticked
     // since the changes were read, so Google's asked.)
-    const away = new Set<string>();
-    for (const l of [...links.values()]) {
+    const away: [Link, GTask][] = [];
+    for (const l of links.values()) {
       if (!l.google_id || there.has(l.google_id) || told.has(l.google_id) || unlink.has(l.task_id)) continue;
       if (l.base.status !== 'needsAction' || !l.base.pos) continue; // completed (not in open tasks), or new
       const answer = await g('GET', `lists/${enc(tasklist)}/tasks/${enc(l.google_id)}`);
-      if (answer.status === 404) away.add(l.task_id);
-      settle(l, answer.status === 404 ? { id: l.google_id, deleted: true, updated: now } : ok(answer, 'read task'), hub.get(l.task_id));
+      away.push([l, answer.status === 404 ? { id: l.google_id, deleted: true, updated: now } : ok(answer, 'read task')]);
     }
-    // ...and its completed subtasks, which went with it
+    away.sort(([a], [b]) => isSub('', a.base.parent) - isSub('', b.base.parent)); // subtasks go or stay with their task
+    for (const [l, t] of away) settle(l, t, hub.get(l.task_id));
+    // ...and the completed subtasks of those that have gone, which went too
+    const gone = new Set(away.filter(([, t]) => t.deleted).map(([l]) => l.task_id));
     for (const l of [...links.values()]) {
       if (!l.google_id || told.has(l.google_id) || handled.has(l.task_id)) continue;
-      if (l.base.status !== 'completed' || !l.base.parent || !away.has(l.base.parent)) continue;
-      if (unlink.has(l.base.parent)) settle(l, { id: l.google_id, deleted: true, updated: now }, hub.get(l.task_id));
-      else links.set(l.task_id, { ...l, google_id: null }); // it's staying, as someone's changed it: so are they
+      if (l.base.status !== 'completed' || !l.base.parent || !gone.has(l.base.parent)) continue;
+      settle(l, { id: l.google_id, deleted: true, updated: now }, hub.get(l.task_id));
     }
   }
   for (const id of unlink) links.delete(id);
@@ -563,6 +568,14 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     if (error) throw error;
     for (const r of (data || []) as { id: string; updated: string }[]) { const h = hub.get(r.id); if (h) h.updated = r.updated; }
   }
+  // Linked at once, so a run that stops below doesn't bring them in twice
+  const broughtIn = [...fromGoogle.values()].map((id) => links.get(id)).filter((l) => !!l);
+  if (broughtIn.length) {
+    const { error } = await db.from('google_copy_tasks').upsert(broughtIn.map((l) => ({
+      list_id: c.list_id, user_id: c.user_id, task_id: l.task_id, google_id: l.google_id, base: l.base,
+    })));
+    if (error) throw error;
+  }
 
   // ---- Then Google's
   // Deleting a task there deletes its subtasks too, so any that are staying come out first
@@ -571,6 +584,18 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     if (!t.parent || !deletes.has(t.parent) || deletes.has(t.id) || !live(hubOf(t.id))) continue;
     const answer = await g('POST', `lists/${enc(tasklist)}/tasks/${enc(t.id)}/move`);
     if (answer.status !== 404) ok(answer, 'move task');
+  }
+  // A completed subtask taken out of its task comes out there too: it isn't put in order
+  // below, and would go when the task's deleted
+  for (const l of links.values()) {
+    const h = live(l.task_id), from = l.base.parent;
+    if (!h || !l.google_id || !from || h.parent === from || (h.status !== 'completed' && l.base.status !== 'completed')) continue;
+    const answer = await g('POST', `lists/${enc(tasklist)}/tasks/${enc(l.google_id)}/move`);
+    if (answer.status !== 404 && answer.status !== 400) ok(answer, 'move task');
+    else if (deletes.has(before.get(from)?.google_id || '')) { // it won't move, so it's made again
+      l.google_id = null;
+      toMake.add(l.task_id);
+    }
   }
   for (const id of deletes) {
     const answer = await g('DELETE', `lists/${enc(tasklist)}/tasks/${enc(id)}`);
@@ -620,12 +645,12 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     // Puts one under its parent, after the last of those. Google won't put it after one that's
     // since been ticked in its own apps, or deleted (404), so then it goes after the one above.
     const put = async (path: string, body?: unknown): Promise<Answer> => {
-      const tries = Math.min(above.length, 3);
+      const tries = Math.min(above.length, 20);
       let answer: Answer = { status: 404, body: null };
       for (let i = 0; i <= tries && answer.status === 404; i++) {
         const where = [parentGoogle && 'parent=' + enc(parentGoogle), i < tries && 'previous=' + enc(above[above.length - 1 - i])];
         answer = await g('POST', path + '?' + where.filter(Boolean).join('&'), body);
-        if (answer.status !== 404) above.length -= i;
+        if (answer.status !== 404) above.length = i < tries ? above.length - i : 0; // the rest go after it
       }
       return answer;
     };
