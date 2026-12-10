@@ -1,0 +1,119 @@
+# Builds the iPhone and Android apps on GitHub's machines, where it's free: Expo's own
+# builds are limited, and building on the Mac slows it down.
+#
+# Only run by hand: Actions > Build the phone apps > Run workflow. With "send", each goes
+# to its store's testers (TestFlight, and Play's internal track). It's released to
+# everyone from there, in App Store Connect and the Play Console.
+#
+# Needs the repository secret EXPO_TOKEN: an access token for the Startbook Expo account,
+# which keeps what the apps are signed with. The logs are public, so eas-cli must be 28 or
+# later (older ones print the signing keys if a build fails), and what looks like a key
+# is hidden as well.
+
+name: Build the phone apps
+
+on:
+  workflow_dispatch:
+    inputs:
+      app:
+        description: Which app
+        type: choice
+        options: [both, iphone, android]
+        default: both
+      send:
+        description: Send to the store's testers
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: phone-apps
+
+defaults:
+  run:
+    shell: bash  # with pipefail, so a failed build fails the step
+    working-directory: mobile
+
+env:
+  EAS: eas-cli@28.2.0
+  HIDE: 'BEGIN { $| = 1 } s{[A-Za-z0-9+/=]{150,}}{[hidden]}g'
+
+jobs:
+  iphone:
+    if: inputs.app != 'android'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.17.0  # as in mobile/eas.json
+      - run: npm ci
+
+      - name: Build
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          npx --yes "$EAS" build --local --platform ios --profile production --non-interactive \
+            --output "$RUNNER_TEMP/app.ipa" 2>&1 | perl -pe "$HIDE"
+
+      - name: Check it
+        run: |
+          cd "$RUNNER_TEMP"
+          ls -lh app.ipa
+          unzip -q app.ipa -d ipa
+          app=$(echo ipa/Payload/*.app)
+          codesign --verify --deep --strict "$app"
+          for part in "$app" "$app"/PlugIns/*.appex; do
+            for key in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion; do
+              /usr/libexec/PlistBuddy -c "Print $key" "$part/Info.plist"
+            done | paste -s -d ' ' -
+          done
+
+      - name: Send to TestFlight
+        if: inputs.send
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          npx --yes "$EAS" submit --platform ios --profile production --non-interactive \
+            --path "$RUNNER_TEMP/app.ipa" 2>&1 | perl -pe "$HIDE"
+
+  android:
+    if: inputs.app != 'iphone'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.17.0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+
+      - name: Build
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          npx --yes "$EAS" build --local --platform android --profile production --non-interactive \
+            --output "$RUNNER_TEMP/app.aab" 2>&1 | perl -pe "$HIDE"
+
+      - name: Check it
+        run: |
+          ls -lh "$RUNNER_TEMP/app.aab"
+          jarsigner -verify "$RUNNER_TEMP/app.aab" | head -1
+
+      - name: Send to Play's internal track
+        if: inputs.send
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          npx --yes "$EAS" submit --platform android --profile production --non-interactive \
+            --path "$RUNNER_TEMP/app.aab" 2>&1 | perl -pe "$HIDE"

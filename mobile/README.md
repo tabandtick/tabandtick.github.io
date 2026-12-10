@@ -35,8 +35,12 @@ does, without a new app.
 
 ## Building
 
-Built and sent to the stores by EAS, under the Startbook Expo account, as Startbook's app
-is (`eas.json`):
+Built on GitHub's machines, for free: Actions > Build the phone apps > Run workflow
+(`.github/workflows/phone-apps.yml`). With "send", it goes on to TestFlight and Play's
+internal track.
+
+Or by EAS, under the Startbook Expo account, as Startbook's app is (`eas.json`). The two
+share its free plan's 15 builds a month for each kind of phone:
 
     npm install
     eas build --profile preview --platform android    # an .apk to try
