@@ -13,6 +13,8 @@
 name: Build the phone apps
 
 on:
+  push:
+    branches: [phone-builds]  # while it's being tried
   workflow_dispatch:
     inputs:
       app:
