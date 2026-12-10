@@ -393,6 +393,66 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
   });
 
+  await t.step('...unless someone changed it meanwhile: then they all stay', async () => {
+    const own = fake.listNamed(A, 'Own')!.id;
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${cake.id}/move?destinationTasklist=${own}`);
+    await as(SAM, `update public.tasks set title = 'Birthday cake' where list_id = '${list}' and title = 'Cake' and deleted_at is null`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Birthday cake', 'x Candles']);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Birthday cake').id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('a subtask taken out of a task, which is then deleted, stays', async () => {
+    const jam = fake.find(A, shop.id, 'Jam').id;
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${jam}`, { title: 'Cake' });
+    const candles = await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}&previous=${candles.id}`, { title: 'Icing' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', '  Candles', '  Icing']);
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${candles.id}/move?previous=${jam}`);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${cake.id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Candles']);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${candles.id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('a task ticked in Google\'s own apps while a sync is reading is completed, not deleted', async () => {
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Tea' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Tea']);
+    let ticked = 0;
+    d.google = async (method, path, token, body) => {
+      if (token === A && /showCompleted=false/.test(path) && !ticked++) fake.tick(A, shop.id, 'Tea'); // it's read the changes by now
+      return await fake.google(method, path, token, body);
+    };
+    await sync(ALEX);
+    d.google = fake.google;
+    assertEquals(ticked > 0, true);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'x Tea']);
+    fake.deleteCompleted(A, shop.id);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('a new subtask stays in its task, though the one above it has just been ticked', async () => {
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+    const sugar = await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Sugar' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}&previous=${sugar.id}`, { title: 'Butter' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', '  Sugar', '  Butter']);
+    await as(SAM, `insert into public.tasks (list_id, id, parent, title, position) select '${list}', 'tflour', id, 'Flour', '99999999' from public.tasks where list_id = '${list}' and title = 'Cake' and deleted_at is null`);
+    let ticked = 0;
+    d.google = async (method, path, token, body) => {
+      if (token === A && method === 'POST' && /\/tasks\?/.test(path) && !ticked++) fake.tick(A, shop.id, 'Butter');
+      return await fake.google(method, path, token, body);
+    };
+    await sync(ALEX);
+    d.google = fake.google;
+    assertEquals(ticked > 0, true);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', '  Sugar', '  Flour', 'x Butter']);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${cake.id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
   await t.step('subtasks stay one level deep, however people put them together', async () => {
     const id = (token: string, l: string, title: string) => fake.find(token, l, title).id;
     await fake.as(A, 'POST', `lists/${shop.id}/tasks/${id(A, shop.id, 'Jam')}/move?parent=${id(A, shop.id, 'Eggs')}`);
@@ -476,6 +536,21 @@ Deno.test('a very long shared list', async (t) => {
     want.push('New');
     for (const user of [ALEX, SAM, ALEX]) await syncMine(d, list, user);
     assert(Number(await sql(`select max(length(position)) from public.tasks where list_id = '${list}'`)) < 10, 'short positions');
+    alike(await hubView(list), 'the shared list');
+    alike(fake.view(A, big.id), 'Alex\'s');
+    alike(fake.view(S, samList), 'Sam\'s');
+  });
+
+  await t.step('a task put under a new one stays there, though a sync stops before making that', async () => {
+    await as(ALEX, `insert into public.tasks (list_id, id, title, position) values ('${list}', 'tparty', 'Party', '99999999999')`);
+    await as(ALEX, `update public.tasks set parent = 'tparty' where list_id = '${list}' and title = 'Task 5'`);
+    want.splice(want.indexOf('Task 5'), 1);
+    want.push('Party', '  Task 5');
+    d.enough = () => true;
+    await syncMine(d, list, SAM);
+    assertEquals((await copyOf(list, SAM)).dirty, true, 'more to come');
+    delete d.enough;
+    for (const user of [SAM, ALEX, SAM]) await syncMine(d, list, user);
     alike(await hubView(list), 'the shared list');
     alike(fake.view(A, big.id), 'Alex\'s');
     alike(fake.view(S, samList), 'Sam\'s');
