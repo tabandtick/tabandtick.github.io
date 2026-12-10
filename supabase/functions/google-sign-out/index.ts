@@ -17,13 +17,17 @@ Deno.serve(async (req) => {
     const { forget } = await req.json().catch(() => ({}));
 
     if (!forget) {
-      const { count } = await db.from('google_copies').select('list_id', { count: 'exact', head: true }).eq('user_id', who.user.id).eq('wanted', true);
-      const { count: keys } = await db.from('voice_keys').select('id', { count: 'exact', head: true }).eq('user_id', who.user.id);
-      if (count || keys) return reply(req, 200, { ok: true, kept: true });
+      const copies = await db.from('google_copies').select('list_id', { count: 'exact', head: true }).eq('user_id', who.user.id).eq('wanted', true);
+      const keys = await db.from('voice_keys').select('id', { count: 'exact', head: true }).eq('user_id', who.user.id);
+      // Not knowing isn't having none: what they need would be deleted
+      if (copies.error || keys.error) throw copies.error || keys.error;
+      if (copies.count || keys.count) return reply(req, 200, { ok: true, kept: true });
     } else {
-      await db.from('voice_keys').delete().eq('user_id', who.user.id);
+      const { error } = await db.from('voice_keys').delete().eq('user_id', who.user.id);
+      if (error) throw error;
     }
-    await db.from('google_tokens').delete().eq('google_sub', who.sub);
+    const { error } = await db.from('google_tokens').delete().eq('google_sub', who.sub);
+    if (error) throw error;
     return reply(req, 200, { ok: true, kept: false });
   } catch (error) {
     console.error('google-sign-out', error);
