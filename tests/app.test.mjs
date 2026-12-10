@@ -910,13 +910,15 @@ check('closing the tab before a new task is saved, its subtask is saved on its o
   var realFetch = fetch, realToken = auth.token, fetched = [], sub = $(${rowOf('Its subtask')}).hasClass('subtask');
   auth.token = function() { return 'a token'; };
   fetch = function(url, options) { fetched.push(options.method + ' ' + String(url).replace(API, '') + ' ' + (options.body ? JSON.parse(options.body).title : '')); return new Promise(function() {}); };
+  accountHere = 'me@x.com'; localStorage.setItem('tabandtick-account', '"me@x.com"');
   flush();
   fetch = realFetch; auth.token = realToken; send = answeringSend; moves = [];
   return [sub, fetched];
 })()`), [true, ['POST lists/L1/tasks Its subtask']]);
+check('...with a note of which task it goes under', await js(`apart().map(function(n) { return [n.list, n.title, n.under, Date.now() - n.when < 5000]; })`), [['L1', 'Its subtask', 'New task', true]]);
 // Back can bring the page back as it was left, and Google's answers with it
 for (const switched of [false, true]) {
-  await js(`$('.claire .todo').not('[id]').parent().remove(); true`); // the last test's
+  await js(`$('.claire .todo').not('[id]').parent().remove(); apart([]); true`); // the last test's
   await reset([{ id: 'g1', title: 'One', position: '1' }]);
   await js(`focusRow('One'); window.answeringSend = send; window.held = []; send = function() { held.push(arguments); }; true`);
   await key('Enter');
@@ -942,6 +944,61 @@ for (const switched of [false, true]) {
   if (switched) check('...but not if you’ve changed account since', await js(`[sent, moves.length, serverErrors]`), [[], 0, []]);
   else check('...and pressing Back, it goes under its task', await js(`[screenOrder() === serverOrder(), screenOrder().replace(/n\\d+/, 'new'), moves.length, serverErrors]`), [true, 'g1 new -alone', 0, []]);
 }
+// The list loaded again, as on opening a new tab: the note's followed, once
+const ago = ms => new Date(Date.now() - ms).toISOString();
+const noted = notes => js(`$('.claire .todo').not('[id]').parent().remove(); moves = []; sent = []; serverErrors = []; apart(${JSON.stringify(notes)}); true`);
+const note = (title, under, more) => ({ list: 'L1', title, under, when: Date.now() - 15000, ...more }); // too long ago to look again soon
+const reopened = [{ id: 'h3', title: 'Its subtask', position: '1', updated: ago(2000) }, { id: 'h1', title: 'One', position: '2', updated: ago(9e8) },
+  { id: 'h2', title: 'New task', position: '3', updated: ago(2000) }, { id: 'h4', title: 'Second', position: '4', updated: ago(2000) }, { id: 'h5', title: 'Last', position: '5', updated: ago(9e8) }];
+const outcome = async () => { await wait(500); return [await js('screenOrder()'), await js('serverOrder()'), await js('serverErrors.length'), await js('apart().length')]; };
+await noted([note('Its subtask', 'New task'), note('Second', 'New task'), note('Elsewhere', 'Other', { list: 'L9' })]);
+await reset(reopened);
+check('the list loaded again, they go under it, in order, and another list’s note is kept', await outcome(), ['h1 h2 -h3 -h4 h5', 'h1 h2 -h3 -h4 h5', 0, 1]);
+await js(`undoStack.length`).then(n => check('...which isn’t for Cmd+Z', n, 0));
+const left = 'h3 h1 h2 h4 h5';
+for (const [label, notes, tasks, kept] of [
+  ['an older task of that name is left where it is', [note('One', 'New task')], reopened, 1],
+  ['...and one that’s a subtask already', [note('Its subtask', 'New task')], reopened.map(t => t.id === 'h3' ? { ...t, parent: 'h1' } : t), 1],
+  ['...and both, if there are two of that name', [note('Its subtask', 'New task')], reopened.map(t => t.id === 'h4' ? { ...t, title: 'Its subtask' } : t), 1],
+  ['not at Google yet: it’s looked for again next time', [note('Not there yet', 'New task')], reopened, 1],
+  ['...but not for long', [note('Not there yet', 'New task', { when: Date.now() - 120000 })], reopened, 0],
+  ['after a week, notes aren’t followed', [note('Its subtask', 'New task', { when: Date.now() - 8 * 864e5 })], reopened, 0],
+  ['...and are forgotten, whichever list they’re for', [note('Elsewhere', 'Other', { list: 'L9', when: Date.now() - 8 * 864e5 })], reopened, 0],
+]) {
+  await noted(notes);
+  await reset(tasks);
+  await wait(300);
+  check(label, [await js('sent'), await js('apart().length')], [[], kept]);
+}
+await noted([note('Not there yet', 'New task', { when: Date.now() })]);
+await js(`window.realReload = reload; window.lookedAgain = []; reload = function(card) { lookedAgain.push(card[0].list); }; true`);
+await reset(reopened);
+await wait(4000);
+const tooSoon = await js('lookedAgain.length');
+await wait(1500);
+check('just left, and Google hasn’t made it yet: the list’s loaded again soon after', [tooSoon, await js('lookedAgain')], [0, ['L1']]);
+await js(`reload = realReload; true`);
+await noted([note('Its subtask', 'New task')]);
+await js(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })); true`);
+const opened = await js('apart().length');
+await js(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); true`);
+check('Back to the page as it was left: it knows where it goes without the note', [opened, await js('apart().length')], [1, 0]);
+await noted([note('Its subtask', 'New task')]);
+await js(`accountHere = 'other@x.com'; localStorage.setItem('tabandtick-account', '"other@x.com"'); localStorage.setItem('tabandtick-accounts', '[{"email":"me@x.com"},{"email":"other@x.com"}]'); true`);
+await reset(reopened);
+await wait(300);
+check('another account’s note isn’t followed', [await js('sent'), await js('apart()')], [[], []]);
+await js(`accountHere = 'me@x.com'; localStorage.setItem('tabandtick-account', '"me@x.com"'); localStorage.removeItem('tabandtick-accounts'); true`);
+check('...and is there still for its own', await js('apart().length'), 1);
+await js(`(function() {
+  var was = { reset: resetSession, use: useAccount, logout: auth.logout, forget: auth.forget, showLogIn: showLogIn };
+  resetSession = showLogIn = auth.logout = auth.forget = function() {};
+  endSession();
+  resetSession = was.reset; showLogIn = was.showLogIn; auth.logout = was.logout; auth.forget = was.forget;
+  loggedOut(false);
+})(); true`);
+check('logging out, it’s forgotten', await js(`localStorage.getItem('tabandtick-apart:me@x.com')`), null);
+await js(`accountHere = ''; localStorage.removeItem('tabandtick-account'); localStorage.removeItem('tabandtick-accounts'); true`);
 await reset([{ id: 'd2', title: 'Call tomorrow', position: '1' }]);
 await js(`focusRow('Call tomorrow')`); await key('Enter');
 await cdp('Input.insertText', { text: 'Dentist tomorrow' });
