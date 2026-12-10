@@ -459,9 +459,17 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
       if (!byGoogle.has(t.id) && !fromGoogle.has(t.id) && !t.deleted && !t.hidden) bringIn(t);
     }
     // Moved away to another list: as if deleted there
+    const away = new Set<string>();
     for (const l of [...links.values()]) {
       if (!l.google_id || there.has(l.google_id) || told.has(l.google_id) || unlink.has(l.task_id)) continue;
       if (l.base.status !== 'needsAction' || !l.base.pos) continue; // completed (not in open tasks), or new
+      away.add(l.task_id);
+      settle(l, { id: l.google_id, deleted: true, updated: now }, hub.get(l.task_id));
+    }
+    // ...and its completed subtasks, which went with it
+    for (const l of [...links.values()]) {
+      if (!l.google_id || told.has(l.google_id) || handled.has(l.task_id)) continue;
+      if (l.base.status !== 'completed' || !l.base.parent || !away.has(l.base.parent)) continue;
       settle(l, { id: l.google_id, deleted: true, updated: now }, hub.get(l.task_id));
     }
   }

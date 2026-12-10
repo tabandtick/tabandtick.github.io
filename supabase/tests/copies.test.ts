@@ -30,6 +30,7 @@ function as(user: string, query: string): Promise<string> {
 }
 
 async function reset() {
+  await sql(`delete from public.lists where owner in ('${ALEX}', '${SAM}', '${PAT}')`); // first, as deleting an account does
   await sql(`delete from auth.users where id in ('${ALEX}', '${SAM}', '${PAT}')`);
   for (const id of [ALEX, SAM, PAT]) {
     await sql(`insert into auth.users (id, email, aud, role) values ('${id}', '${names[id]}@example.com', 'authenticated', 'authenticated');
@@ -380,6 +381,15 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     await fake.as(A, 'POST', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Oat milk').id}/move?destinationTasklist=${own.id}`);
     await sync(ALEX);
     await as(SAM, `update public.tasks set status = 'needsAction', completed = null where list_id = '${list}' and title = 'Oat milk'`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('moving a task to another list takes its completed subtasks from everyone too', async () => {
+    const own = fake.listNamed(A, 'Own')!.id;
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${cake.id}/move?destinationTasklist=${own}`);
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
   });
 
