@@ -29,7 +29,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Test the sync, checking sessions, Siri and the widget
-        run: deno test -A supabase/tests/copies.test.ts supabase/tests/session.test.ts supabase/tests/voice.test.ts supabase/tests/widget.test.ts
+      - name: Test the sync, logging in, Siri and the widget
+        run: deno test -A supabase/tests/copies.test.ts supabase/tests/session.test.ts supabase/tests/sign_in.test.ts supabase/tests/voice.test.ts supabase/tests/widget.test.ts
       - name: Run the tests
         run: node tests/app.test.mjs && node tests/shared.test.mjs
