@@ -98,9 +98,19 @@ export default function App() {
     web.current?.injectJavaScript(`window.tabandtickApp && tabandtickApp.tell(${JSON.stringify(message)}); true;`);
   }
 
-  function loadAgain() {
+  // No page now, until it's loaded again: what it's told waits, and back leaves the app
+  function noPage() {
     ready.current = false;
     back.current = false;
+  }
+
+  function couldNotLoad() {
+    noPage();
+    setFailed(true);
+  }
+
+  function loadAgain() {
+    noPage();
     setFailed(false);
     setRound((n) => n + 1);
   }
@@ -110,7 +120,7 @@ export default function App() {
   function pageGone() {
     const justNow = Date.now() - goneAt.current < 10000;
     goneAt.current = Date.now();
-    if (justNow) setFailed(true);
+    if (justNow) couldNotLoad();
     else loadAgain();
   }
 
@@ -231,8 +241,8 @@ export default function App() {
         setSupportMultipleWindows={false}
         onNavigationStateChange={(state: WebViewNavigation) => { back.current = state.canGoBack; }}
         onLoadStart={() => { ready.current = false; }}
-        onError={() => setFailed(true)}
-        onHttpError={() => setFailed(true)}
+        onError={couldNotLoad}
+        onHttpError={couldNotLoad}
         renderError={() => <View />} // not its own, for the moment before ours
         onContentProcessDidTerminate={pageGone} // iPhone
         onRenderProcessGone={pageGone} // Android
