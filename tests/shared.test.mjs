@@ -117,6 +117,7 @@ async function person(name, hash = '', first = false) {
     };` : 'loadProfile = function() {};'}
     tickPause = closeTime = openTime = reopenDelay = 0;
     currentAccount('${first ? '' : name + '@example.com'}');
+    ${first ? '' : `accounts(accounts().filter(function(a) { return a.email !== '${name}@example.com'; }).concat({ email: '${name}@example.com', name: '${name}', picture: '' })); // as loadProfile would`}
     var db = supabase.createClient('${API}', '${KEY}', { auth: { storageKey: 'test-${name}', persistSession: true } });
     var result = await db.auth.signInWithPassword({ email: '${name}@example.com', password: 'test-password-${name}' });
     if (result.error) throw new Error(result.error.message);

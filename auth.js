@@ -397,6 +397,10 @@ function webAuth() {
 
   return {
     silent: function(done) {
+      // Another tab, using another account, may have kept that one's token since
+      $.each(tokens, function(other, kept) {
+        if (hint && other !== hint && saved && kept.token === saved.token) saved = tokens[hint] || null;
+      });
       if (token()) {
         renewLater(); // kept from last time
         return done(true);
@@ -426,8 +430,9 @@ function webAuth() {
       }
     },
     back: function(email) {
+      var kept = tokens[email];
       hint = email;
-      keep(null); // (it's still kept for the other: see remember)
+      keep(kept && kept.until > Date.now() ? kept : null); // (the other's is still kept for it: see remember)
     },
     // Switch to an account added before: at once if its token is fresh, or Google's
     // window, which closes by itself as that account agreed before.
