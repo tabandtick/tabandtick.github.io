@@ -1087,6 +1087,7 @@ function resetSession() {
 function endSession() {
   var email = currentAccount(), others = $.grep(accounts(), function(a) { return a.email !== email; });
   resetSession();
+  apart([]);
   auth.logout();
   if (auth.forget && email) auth.forget(email);
   accounts(others);
@@ -1292,6 +1293,7 @@ function showTasks(card, tasks) {
   card.find('.done').show();
   showEditors(card);
   refreshRows();
+  rejoin(card, tasks);
 }
 
 // The open task that this one is a subtask of, if it is on screen.
@@ -2468,21 +2470,25 @@ function saveTask(todo) {
   api(todo, id ? 'PATCH' : 'POST', id ? '/' + id : placement(todo), changes(todo), function(result) {
     el.saving = el.failed = false;
     el.saved = sent;
-    if (!id) {
-      todo.attr('id', result.id);
-      el.googleParent = result.parent;
-      $('ul.list .todo').each(function() { if (this.parentTask === el.localId) this.parentTask = result.id; });
-      if (el.gone) return deleteTask(todo);
-      if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
-      var box = todo.siblings('input[type=checkbox]');
-      if (box.prop('checked')) setCompleted(box);
-    }
+    if (!id) nowMade(todo, result);
     saveTask(todo); // it may have changed while saving
   }, function(status) {
     el.saving = false;
     el.failed = true;
     if (!el.gone) showFailure('Could not save your changes.', status, saveAll);
   });
+}
+
+// Google has made a new task: what was waiting for that.
+function nowMade(todo, result) {
+  var el = todo[0];
+  todo.attr('id', result.id);
+  el.googleParent = result.parent;
+  $('ul.list .todo').each(function() { if (this.parentTask === el.localId) this.parentTask = result.id; });
+  if (el.gone) return deleteTask(todo);
+  if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
+  var box = todo.siblings('input[type=checkbox]');
+  if (box.prop('checked')) setCompleted(box);
 }
 
 // Save shortly after typing stops, so closing the tab loses nothing.
@@ -3015,22 +3021,34 @@ function moveToList(todos, id, previous) {
 // Last chance as the page closes: requests that outlive it.
 function flush() {
   if (!signedIn()) return;
+  var started = session, notes = [];
   var headers = { 'Authorization': 'Bearer ' + auth.token(), 'Content-Type': 'application/json' };
   function url(el) { return API + 'lists/' + encodeURIComponent(el.card[0].list) + '/tasks'; }
   function isSharedRow(el) { return el.card && shared.isCloud(el.card[0].list); }
   $('.todo').each(function() {
     var el = this, todo = $(el), id = todo.attr('id'), sent = current(todo);
     if (isSharedRow(el)) return saveTask(todo); // made in the page at once, and saved below
-    if (!isUnsaved(todo) || (el.saving && !id)) return;
+    if (!isUnsaved(todo)) return;
+    var under = !id && isLocal(el.parentTask) && $.trim(byKey(el.parentTask).val());
+    if (under) notes.push({ list: el.card[0].list, title: sent.title, under: under, when: Date.now() });
+    if (el.saving && !id) return;
     clearTimeout(el.timer);
     el.saving = true;
-    // (Under a task that isn't saved yet, it's made on its own: better than not at all)
+    // (Under a task that isn't saved yet, it's made on its own, and goes under it later:
+    // see rejoin)
     fetch(url(el) + (id ? '/' + id : isLocal(el.parentTask) ? '' : placement(todo)), { method: id ? 'PATCH' : 'POST', headers: headers, keepalive: true, body: JSON.stringify(changes(todo)) })
       .then(function(r) { if (!r.ok) throw r; return r.json(); })
-      .then(function(task) { todo.attr('id', task.id); el.saved = sent; })
+      .then(function(task) { // only heard if you came Back, to the page as it was left
+        el.saved = sent;
+        el.saving = false;
+        if (started !== session) return; // or it was for changing account
+        if (!id) nowMade(todo, task);
+        saveTask(todo);
+      })
       .catch(function() {})
       .then(function() { el.saving = false; });
   });
+  if (notes.length) apart(apart().concat(notes));
   $.each(moves.slice(1), function(i, todo) { // the first is already on its way
     var id = todo.attr('id');
     if (isSharedRow(todo[0])) return;
@@ -3050,6 +3068,52 @@ function flush() {
 }
 
 $(window).on('pagehide', flush);
+
+// Subtasks that were made on their own as the page closed, as their task wasn't at Google
+// yet: { list, title, under, when }, under being that task's title. Kept in this browser
+// for each account, until the list is next loaded (see rejoin) or it's logged out of.
+// Pass them to set them.
+function apart(notes) {
+  var key = 'tabandtick-apart:' + currentAccount();
+  if (!currentAccount()) return [];
+  if (!notes || notes.length) return stored(key, notes) || [];
+  try { localStorage.removeItem(key); } catch (e) { /* storage is blocked */ }
+  return [];
+}
+
+// Back to the page as it was left: they're still under their tasks here, so go there
+// once made (see flush).
+$(window).on('pageshow', function(event) {
+  if (event.originalEvent.persisted) apart([]);
+});
+
+// A list just loaded: those subtasks go under their tasks, if it's sure which they are.
+function rejoin(card, tasks) {
+  var notes = apart(), again = false;
+  if (!notes.length) return;
+  apart($.grep(notes, function(note) { // those to keep
+    var since = Date.now() - note.when;
+    if (since > 7 * 864e5) return false;
+    if (note.list !== card[0].list) return true;
+    function made(title) { // the only new one called that, if it's not a subtask
+      var found = $.grep(tasks, function(task) {
+        return $.trim(text(task.title)) === $.trim(title) && Date.parse(task.updated) > note.when - 300000; // (clocks differ)
+      });
+      return found.length === 1 && !found[0].parent ? byKey(found[0].id) : $();
+    }
+    var todo = made(note.title), parent = made(note.under);
+    if (!todo.length || !parent.length) { // Google may not have made them yet
+      again = again || since < 10000;
+      return since < 60000;
+    }
+    if (subtaskRows(todo).length) return false;
+    withoutUndo(function() {
+      place(todo, family(parent.parent()).last().nextAll('li').not(todo.parent()).first(), taskKey(parent[0]));
+    });
+    return false;
+  }));
+  if (again) setTimeout(function() { if ($.contains(document, card[0])) reload(card); }, 5000);
+}
 
 // Something shared to Tab & Tick from another app on the phone (see inApp in auth.js):
 // { text, url, title }. A new task at the top of the list on screen, named by the
