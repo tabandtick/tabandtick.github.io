@@ -258,13 +258,17 @@ function webAuth() {
 
   var timer = null;
 
+  // Renew it quietly a few minutes before it runs out
+  function renewLater() {
+    clearTimeout(timer);
+    if (saved && saved.until > Date.now() && hint && cloud.has(hint)) {
+      timer = setTimeout(function() { fromCloud(function() {}); }, Math.max(0, saved.until - Date.now() - 4 * 60 * 1000));
+    }
+  }
+
   function keep(value) {
     saved = value;
-    clearTimeout(timer);
-    // Renew it quietly a few minutes before it runs out
-    if (value && value.until > Date.now() && hint && cloud.has(hint)) {
-      timer = setTimeout(function() { fromCloud(function() {}); }, Math.max(0, value.until - Date.now() - 4 * 60 * 1000));
-    }
+    renewLater();
     try {
       if (value) localStorage.setItem(KEY, JSON.stringify(value));
       else localStorage.removeItem(KEY);
@@ -386,7 +390,10 @@ function webAuth() {
 
   return {
     silent: function(done) {
-      if (token()) return done(true);
+      if (token()) {
+        renewLater(); // kept from last time
+        return done(true);
+      }
       fromCloud(function(ok, reason) { done(ok, reason || 'no token'); });
     },
     login: function(done, choose) { login(done, choose, false, true); },

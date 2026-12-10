@@ -768,6 +768,7 @@ $(document).ready(function() {
 			if (selected[0]) selected[0].tabbedTo = tabbing;
 			if (selected.val()) selected[0].lastTitle = selected.val(); // for undo, if it's then cleared
 		})
+		.on('focusin', '.todo', function() { this.titleWas = this.value; }) // for takeDate
 		.on('focusout', '.todo, .notes, .due', function() {
 			var todo = $(this).closest('li').children('.todo');
 			if ($(this).is('.todo')) takeDate(todo); // "Pay rent fri"
