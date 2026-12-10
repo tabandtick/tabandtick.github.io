@@ -112,7 +112,9 @@ var shared = (function() {
   // The list's id on the server, given either
   function hubOf(list) {
     if (isCloud(list)) return list.slice(PREFIX.length);
-    return (typeof list === 'string' && linked[list]) || null;
+    if (typeof list !== 'string') return null;
+    var was = !started && !linked[list] && cached()[list]; // before the server's said: as last time
+    return linked[list] || (was && was[0]) || null;
   }
 
   // The id it's shown with: your Google list's, if you have it here
@@ -124,7 +126,8 @@ var shared = (function() {
 
   function copyOf(list) {
     var hub = hubOf(list);
-    return hub ? $.extend({ hub: hub }, copies[hub] || {}) : null;
+    if (!hub) return null;
+    return $.extend({ hub: hub }, copies[hub] || (isCloud(list) ? {} : { wanted: true, tasklist: list }));
   }
 
   // ---- Your Google lists for shared lists
@@ -961,7 +964,16 @@ var shared = (function() {
           failed(status);
         }
         function finish() {
-          send('DELETE', base, null, function() { done(made); }, function(status) { status === 404 ? done(made) : undo(status); });
+          send('DELETE', base, null, function() { done(made); }, function(status) {
+            if (status === 404) return done(made);
+            if (status && status < 500) return undo(status);
+            // No answer, so it may have been deleted all the same. The copy's only deleted
+            // if it's known to be still there.
+            send('GET', base, null, function(task) { task.deleted ? done(made) : undo(status); }, function(again) {
+              if (again === 404) done(made);
+              else failed(status);
+            });
+          });
         }
         if (first) first(made, finish, undo);
         else finish();
@@ -1034,7 +1046,7 @@ var shared = (function() {
   function remove(listId) {
     var hub = hubOf(listId);
     if (!hub) return;
-    var f = entry(hub), list = f.list, mine = isCloud(listId) ? null : listId;
+    var f = entry(hub), list = f.list.title ? f.list : findList(listId) || f.list, mine = isCloud(listId) ? null : listId;
     ask(list.owned ? {
       title: 'Delete “' + list.title + '”?',
       text: 'It’s deleted for everyone it’s shared with, from Tab & Tick and their Google Tasks, and can’t be got back.',

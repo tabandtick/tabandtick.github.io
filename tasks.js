@@ -30,18 +30,24 @@ function handleAuthClick() {
   }, loggedOut());
 }
 
-// Logged in with your lists on screen. If that was as someone else, as you can choose in
-// Google's window, these aren't their lists: it's switching account.
+// Logged in with your lists on screen.
 function loggedInAgain() {
-  var started = session, was = currentAccount();
   linkAsked = false;
+  ifSameAccount(function() { handleAuthResult(true); });
+}
+
+// After Google's window, with your lists on screen: goes on if it's this account's. If
+// that was as someone else, as you can choose there, these aren't their lists: it's
+// switching account.
+function ifSameAccount(then) {
+  var started = session, was = currentAccount();
   fetchProfile(function(profile) {
     if (started !== session) return;
     var email = profile && profile.email;
-    if (!was || !email || email === was) return handleAuthResult(true);
+    if (!was || !email || email === was) return then();
     auth.remember(email); // it's theirs
-    auth.back(was);       // and not for what's on screen
-    switchAccount(email);
+    auth.back(was);       // and not for what's on screen, whose last changes need its own
+    auth.silent(function() { if (started === session) switchAccount(email); });
   });
 }
 
@@ -487,7 +493,10 @@ function renameList(card, title) {
 // any tasks in it assigned from Docs or Chat, so don't.
 function deleteList(id) {
   var list = findList(id);
-  if (list && list.shared) return settle('Go on anyway', function() { finishRemovals(); shared.remove(id); });
+  if (list && list.shared) return settle('Go on anyway', function() {
+    finishRemovals();
+    forNewShared(function() { shared.remove(id); }, (list.owned ? 'delete' : 'leave') + ' a shared list');
+  });
   if (id === defaultList) return showMessage('Google doesn’t let your first list be deleted.', null, null, 5000);
   settle('Go on anyway', function() {
     finishRemovals();
@@ -526,9 +535,9 @@ var PEOPLE = '<svg class="shared-icon" width="18" height="18" viewBox="0 0 20 20
 // Shared lists need a session with Tab & Tick's server. The website gets one on
 // logging in, so one logged in before it existed logs in again; the extension asks
 // Google's page, which this click can open.
-function forNewShared(then) {
+function forNewShared(then, toDoWhat) {
   if (shared.inCloud()) return then();
-  function again() { showMessage('To share lists, log in again.', 'Log in', handleAuthClick); }
+  function again() { showMessage('To ' + (toDoWhat || 'share lists') + ', log in again.', 'Log in', handleAuthClick); }
   if (!auth.cloudSession) return again();
   connectServer(then, function() { showMessage('Couldn’t connect to Tab & Tick’s server to share lists. Try again later.', null, null, 8000); });
 }
@@ -575,11 +584,12 @@ function offerShare(id) {
 }
 
 // Who has the list, a field to add someone, and its link.
-function shareList(id) {
+function shareList(id, connected) {
   var list = findList(id), dialog = $('#share'), field = dialog.find('input[type=email]'), people = dialog.find('.people');
   if (!list) return;
   if (!list.shared) return offerShare(id);
   closeMenu();
+  if (!connected && !shared.inCloud()) return forNewShared(function() { shareList(id, true); });
   dialog.find('h2').text('Share “' + list.title + '”');
   dialog.find('.share-note').text('People you add can see and change it, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.');
   showCopyState(id);
@@ -647,13 +657,19 @@ function askToAllow() {
 // once it has, as they're being made there.
 function allowServer(then) {
   if (!auth.allowServer) return;
+  var token = auth.token();
   auth.allowServer(currentAccount(), function(ok) {
+    // On the website that logged you in again, so perhaps as someone else
+    if (auth.token() === token) answered(ok);
+    else ifSameAccount(function() { answered(ok); });
+  });
+  function answered(ok) {
     if (!ok) return showMessage('Without permission, Tab & Tick can’t keep shared lists in your Google Tasks.', null, null, 8000);
     if ($('#message span').text() === ALLOW_ASK) hideMessage();
     // On the website that logged you in again, and the server's session is still being made
     if (window.cloud && cloud.ready) return cloud.ready(currentAccount(), allowed);
     allowed();
-  });
+  }
   function allowed() {
     shared.permitted();
     if (then) then();
@@ -880,8 +896,7 @@ function openLink() {
 }
 
 function showOpened(list) {
-  var card = cardFor(list.id);
-  if (card.length) card[0].scrollIntoView({ block: 'nearest' });
+  bringUp(list.id);
   showMessage('Opened “' + list.title + '”.', null, null, 4000);
 }
 
@@ -1089,9 +1104,13 @@ function accounts(list) {
   return stored('tabandtick-accounts', list) || [];
 }
 
-// The email of the one in use, or ''. Pass it to set it.
+// The email of the one in use, or ''. Pass it to set it. It's this tab's, as another tab
+// may be using another; a new tab starts with the last one chosen.
+var accountHere;
+
 function currentAccount(email) {
-  return stored('tabandtick-account', email) || '';
+  if (email !== undefined || accountHere === undefined) accountHere = stored('tabandtick-account', email) || '';
+  return accountHere;
 }
 
 // Show the other one. Its own sign-in is used if it's fresh; if not, Google's window
@@ -2787,7 +2806,7 @@ function moveRow(todo, how) {
   if (!row.parent().is('.claire') || todo.hasClass('checked')) return;
   var sub = row.hasClass('subtask');
   var caret = document.activeElement === todo[0] ? [todo[0].selectionStart, todo[0].selectionEnd] : null;
-  var other, above, moved = false;
+  var titleWas = todo[0].titleWas, other, above, moved = false;
   if (how === 'subtask') return addSubtask(todo);
   if (how === 'top') {
     other = sub ? row.prevUntil('li:not(.subtask)').last() : row.siblings().first();
@@ -2824,7 +2843,10 @@ function moveRow(todo, how) {
     });
     moved = true;
   }
-  if (caret) todo.setCursorPosition(caret[0], caret[1]);
+  if (caret) {
+    todo.setCursorPosition(caret[0], caret[1]);
+    todo[0].titleWas = titleWas; // you haven't left it
+  }
   return moved;
 }
 
@@ -2991,7 +3013,8 @@ function flush() {
     if (!isUnsaved(todo) || (el.saving && !id)) return;
     clearTimeout(el.timer);
     el.saving = true;
-    fetch(url(el) + (id ? '/' + id : placement(todo)), { method: id ? 'PATCH' : 'POST', headers: headers, keepalive: true, body: JSON.stringify(changes(todo)) })
+    // (Under a task that isn't saved yet, it's made on its own: better than not at all)
+    fetch(url(el) + (id ? '/' + id : isLocal(el.parentTask) ? '' : placement(todo)), { method: id ? 'PATCH' : 'POST', headers: headers, keepalive: true, body: JSON.stringify(changes(todo)) })
       .then(function(r) { if (!r.ok) throw r; return r.json(); })
       .then(function(task) { todo.attr('id', task.id); el.saved = sent; })
       .catch(function() {})
@@ -3046,16 +3069,22 @@ function addFromShare(shared) {
 function openFromWidget(asked) {
   var id = String(asked.list || '');
   if (!id || !findList(id)) return asked.add ? newTask(currentCard()) : undefined; // another account's, or gone
+  var card = bringUp(id);
+  if (card.length && asked.add) newTask(card);
+}
+
+// Shows a list, if it's hidden or on a phone isn't the one on screen: its card
+function bringUp(id) {
   if (isHidden(id)) showList(id, true);
   chooseTab(id);
   var card = cardFor(id);
-  if (!card.length) return;
-  if (card[0].scrollIntoView) card[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (asked.add) newTask(card);
+  if (card.length && card[0].scrollIntoView) card[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return card;
 }
 
 function newTask(card) {
-  if (!signedIn()) return handleAuthClick();
+  // (If the sign-in's hour is up, it's renewed when the task's saved, usually without asking)
+  if (!tasksLoaded && !signedIn()) return handleAuthClick();
   if (!card || !card.length) card = $('#cards .card').first();
   if (!card.length) return showMessage('Show a list first.', null, null, 4000);
   var row = taskRow({}, card);

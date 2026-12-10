@@ -884,6 +884,36 @@ check('...and Undo puts it back', await dated(), ['Dentist tomorrow', '']);
 await js(`focusRow('Dentist tomorrow')`); await key('Enter');
 await wait(100);
 check('...and it isn’t read again until the title changes', await dated(), ['Dentist tomorrow', '']);
+await reset([{ id: 'd1', title: 'One', position: '1' }]);
+await js(`focusRow('One')`);
+await key('Enter');
+await cdp('Input.insertText', { text: 'Dentist tomorrow' });
+// Chrome says a row that's moved was left, for a moment; Safari and Firefox don't
+await js(`window.unheard = function(event) { event.stopImmediatePropagation(); }; ['blur', 'focusout'].forEach(function(type) { addEventListener(type, unheard, true); }); true`);
+await key('Tab');
+await js(`['blur', 'focusout'].forEach(function(type) { removeEventListener(type, unheard, true); }); true`);
+await key('Enter');
+await wait(100);
+check('a date typed, and the task then indented: it’s read as you leave it', [await dated(), await js(`$(${rowOf('Dentist')}).hasClass('subtask')`)], [['Dentist', await js('dayFrom(1)')], true]);
+await js(`hideMessage(); true`);
+await wait(1000); // saved
+
+// ---- Closing the tab just after adding a task and a subtask of it
+await reset([{ id: 'f1', title: 'One', position: '1' }]);
+await js(`focusRow('One'); window.answeringSend = send; send = function() {}; true`); // Google's not answered yet
+await key('Enter');
+await cdp('Input.insertText', { text: 'New task' });
+await key('Enter');
+await cdp('Input.insertText', { text: 'Its subtask' });
+await key('Tab');
+check('closing the tab before a new task is saved, its subtask is saved on its own', await js(`(function() {
+  var realFetch = fetch, realToken = auth.token, fetched = [], sub = $(${rowOf('Its subtask')}).hasClass('subtask');
+  auth.token = function() { return 'a token'; };
+  fetch = function(url, options) { fetched.push(options.method + ' ' + String(url).replace(API, '') + ' ' + (options.body ? JSON.parse(options.body).title : '')); return new Promise(function() {}); };
+  flush();
+  fetch = realFetch; auth.token = realToken; send = answeringSend; moves = [];
+  return [sub, fetched];
+})()`), [true, ['POST lists/L1/tasks Its subtask']]);
 await reset([{ id: 'd2', title: 'Call tomorrow', position: '1' }]);
 await js(`focusRow('Call tomorrow')`); await key('Enter');
 await cdp('Input.insertText', { text: 'Dentist tomorrow' });
@@ -1176,6 +1206,25 @@ await js(`calls = []; made = 200; window.sentNow = send; send = function(method,
   moveToList($(${doneOf('Packed')}).children('.todo'), 'L2'); true`);
 await wait(1200);
 check('if that can’t be, nothing’s deleted but the copy', await js('calls'), ['POST lists/L2/tasks Packed completed', 'DELETE lists/L2/tasks/n201']);
+// If the delete gets no answer, the task may have been deleted all the same: the copy may be all there is
+for (const [label, again, want] of [
+  ['if the connection’s lost as it’s deleted, and it was, the copy stays', '404', []],
+  ['...if it wasn’t, the copy’s deleted', `'there'`, ['DELETE lists/L2/tasks/n301']],
+  ['...and if that can’t be known, neither is', 'undefined', []],
+]) {
+  await doneReset();
+  await js(`calls = []; made = 300; window.lost = false;
+    answerGet = function(path) { return /tasks\\/x1$/.test(path) ? { id: 'x1', title: 'Paid', status: 'completed', completed: '2026-12-02T10:00:00.000Z' } : null; };
+    send = function(method, path, body, done, failed) {
+      var theTask = /lists\\/L1\\/tasks\\/x1$/.test(path);
+      if (theTask && method === 'DELETE') { lost = true; calls.push('DELETE, unanswered'); return setTimeout(function() { failed(undefined); }, 10); }
+      if (theTask && method === 'GET' && lost) return setTimeout(function() { ${again} === 'there' ? done({ id: 'x1' }) : failed(${again}); }, 10);
+      return sentNow.apply(this, arguments);
+    };
+    moveToList($(${doneOf('Paid')}).children('.todo'), 'L2'); true`);
+  await wait(800);
+  check(label, await js('calls'), ['POST lists/L2/tasks Paid completed', 'DELETE, unanswered', ...want]);
+}
 await js(`send = sentNow; true`);
 // Someone else's, copied to a list you share: not an open task
 await js(`heardNew('L1', 'sam:n1', { title: 'Done elsewhere', status: 'completed' }); heardNew('L1', 'sam:n2', { title: 'Open elsewhere', status: 'needsAction' }); true`);
@@ -1430,6 +1479,11 @@ await js(`gets = 0; window.realRenew = cloud.token; cloud.token = function(email
   $(window).trigger('blur'); Date.now = function() { return realNow() + 4 * 3600 * 1000; }; $(window).trigger('focus'); true`);
 await wait(200);
 check('if it can’t be renewed, they wait', [await js(`auth.token()`), await js('gets')], [null, 0]);
+await js(`window.realAsk = handleAuthClick; window.askedTo = 0; handleAuthClick = function() { askedTo++; }; newTask(cardFor('alex-list')); true`);
+check('a new task can be started all the same, as from the widget, without Google’s sign-in page: it’s renewed as it’s saved',
+  [await js('askedTo'), await js(`$(document.activeElement).is('.claire .todo')`)], [0, true]);
+await js(`handleAuthClick = realAsk; document.activeElement.blur(); true`);
+await wait(50);
 await js(`cloud.token = realRenew; true`);
 await click(700, 500);
 await wait(300);
@@ -1441,18 +1495,34 @@ await js(`localStorage.setItem('tabandtick-copies:alex@example.com', JSON.string
 await wait(300);
 check('a shared list is shown as one as soon as it’s shown, with who’s changed what since', await js(`(function() { var c = cardFor('alex-list');
   return [c.hasClass('shared'), $('#lists .shared-icon').length, c.find('[data-list-do=delete]').text(), c[0].seenBefore > 0]; })()`), [true, 1, 'Leave list', true]);
+check('...and has its link, though the server hasn’t said', await js(`shared.link('alex-list').split('#')[1]`), 'list=hub1');
+await js(`deleteList('alex-list'); true`);
+check('...and to leave it, with no session with the server, you’re asked to log in, rather than nothing', [await js(`$('#message span').text()`), await js(`$('#dialog').prop('open')`)], ['To leave a shared list, log in again.', false]);
+await js(`hideMessage(); shareList('alex-list'); true`);
+check('...as to share it', [await js(`$('#message span').text()`), await js(`$('#share').prop('open')`)], ['To share lists, log in again.', false]);
+await js(`hideMessage(); true`);
 await js(`localStorage.removeItem('tabandtick-copies:alex@example.com'); shared.start = realStart; resetSession(); useAccount('alex@example.com'); true`);
 await wait(300);
 // Logging in again, when the hour's up and it can't be renewed, as someone else
 await js(`window.realInit = google.accounts.oauth2.initCodeClient;
   google.accounts.oauth2.initCodeClient = function(config) { return { requestCode: function() { config.callback({ code: 'code-kim@example.com' }); } }; };
+  window.realSwitch = switchAccount; switchAccount = function(email) { window.tokenThen = auth.token(); realSwitch(email); };
   handleAuthClick(); true`);
 await wait(600);
+check('...having saved and deleted what was still to be, with the first one’s sign-in', await js('tokenThen'), 'token-alex@example.com');
+await js(`switchAccount = realSwitch; true`);
 check('logging in again as someone else switches to their lists, not mixing the two', [await accountsNow(), await js('auth.token()'), await js('currentAccount()')],
   [{ lists: 'kim’s list', others: ['alex@example.com'], me: 'kim@example.com', all: ['alex@example.com', 'kim@example.com'] }, 'token-kim@example.com', 'kim@example.com']);
 await js(`google.accounts.oauth2.initCodeClient = realInit; logOut(); true`);
 await wait(400);
 check('...and the first’s are as they were', [await accountsNow(), await js('auth.token()')], [{ lists: 'alex’s list', others: [], me: 'alex@example.com', all: ['alex@example.com'] }, 'token-alex@example.com']);
+await js(`google.accounts.oauth2.initCodeClient = function(config) { return { requestCode: function() { config.callback({ code: 'code-kim@example.com' }); } }; };
+  window.wentOn = false; allowServer(function() { wentOn = true; }); true`);
+await wait(600);
+check('so does pressing Allow and choosing someone else', [await accountsNow(), await js('auth.token()'), await js('wentOn')],
+  [{ lists: 'kim’s list', others: ['alex@example.com'], me: 'kim@example.com', all: ['alex@example.com', 'kim@example.com'] }, 'token-kim@example.com', false]);
+await js(`google.accounts.oauth2.initCodeClient = realInit; logOut(); true`);
+await wait(400);
 await js(`signOuts = []; true`);
 check('the menu offers another account', await js(`$('#add-account').is(':visible') || $('#add-account').css('display') !== 'none'`), true);
 await js(`choose = 'sam@example.com'; $('#add-account').click(); true`);
@@ -1466,6 +1536,19 @@ await js(`$('#other-accounts .other-account').first().click(); true`);
 await wait(400);
 check('switching back is at once, without Google’s window', [await accountsNow(), await js('windows') - windowsBefore],
   [{ lists: 'alex’s list', others: ['sam@example.com'], me: 'alex@example.com', all: ['alex@example.com', 'sam@example.com'] }, 0]);
+// Another tab switches to Sam: this one's still Alex's
+await js(`localStorage.setItem('tabandtick-account', JSON.stringify('sam@example.com')); loggedInAgain(); true`);
+await wait(400);
+check('switching in another tab leaves this one as it is, when its sign-in’s renewed too', [await js('currentAccount()'), await js('auth.token()'), (await accountsNow()).lists], ['alex@example.com', 'token-alex@example.com', 'alex’s list']);
+check('...and the other, opened again, has its own sign-in, not the one just renewed here', await js(`(function() {
+  document.head.appendChild = function() {}; // not Google's own script, in place of the fake
+  var other = webAuth(), ok = null;
+  delete document.head.appendChild;
+  other.hint('sam@example.com');
+  other.silent(function(yes) { ok = yes; });
+  return [ok, other.token()];
+})()`), [true, 'token-sam@example.com']);
+await js(`localStorage.setItem('tabandtick-account', JSON.stringify('alex@example.com')); true`);
 check('each account has its own hidden lists', await js(`$('#lists input').map(function() { return this.checked; }).get()`), [true]);
 await js(`switchAccount('sam@example.com'); true`);
 await wait(400);
@@ -1726,6 +1809,9 @@ await js(`opened = []; tabandtickApp.tell({ type: 'open', list: 'L3', add: true 
 check('its + tapped: a new task at its top, showing it if it was hidden', await js('opened'), ['show L3', 'tab L3', 'new task in L3']);
 await js(`opened = []; tabandtickApp.tell({ type: 'open', list: 'gone' }); tabandtickApp.tell({ type: 'open', list: 'gone', add: true }); true`);
 check('a list that isn’t here (another account’s, or deleted): just the list on screen', await js('opened'), ['new task in L1']);
+await js(`opened = []; showOpened({ id: 'L3', title: 'Three' }); true`);
+check('a shared list’s link, on a phone, shows that list', [await js('opened'), await js(`$('#message span').text()`)], [['show L3', 'tab L3'], 'Opened “Three”.']);
+await js(`hideMessage(); true`);
 await js(`$.each(realOpen, function(name, f) { window[name] = f; }); true`);
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeApp.result.identifier });
 await cdp('Page.navigate', { url: base + 'signed-in/?state=app-abc_123&code=c2&scope=x' });

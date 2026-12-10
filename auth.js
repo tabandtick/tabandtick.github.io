@@ -397,6 +397,10 @@ function webAuth() {
 
   return {
     silent: function(done) {
+      // Another tab, using another account, may have kept that one's token since
+      $.each(tokens, function(other, kept) {
+        if (hint && other !== hint && saved && kept.token === saved.token) saved = tokens[hint] || null;
+      });
       if (token()) {
         renewLater(); // kept from last time
         return done(true);
