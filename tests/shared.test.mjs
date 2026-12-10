@@ -76,7 +76,8 @@ const port = await startChrome('cloud');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const KEYS = { ArrowUp: 38, ArrowDown: 40, Tab: 9, Backspace: 8, Enter: 13, Escape: 27 };
 
-async function person(name, hash = '') {
+// first: logging in on this browser for the first time, so it's not known who they are until Google says
+async function person(name, hash = '', first = false) {
   const target = await (await fetch('http://127.0.0.1:' + port + '/json/new?about:blank', { method: 'PUT' })).json();
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise(r => ws.onopen = r);
@@ -110,9 +111,12 @@ async function person(name, hash = '') {
     auth.hasDrive = function() { return false; };
     auth.canShare = true;
     auth.silent = function(done) { done(true); };
-    loadProfile = function() {};
+    ${first ? `var realFetch = window.fetch;
+    window.fetch = function(url) {
+      return String(url).indexOf('userinfo') < 0 ? realFetch.apply(this, arguments) : Promise.resolve(new Response(JSON.stringify({ email: '${name}@example.com', name: '${name}' })));
+    };` : 'loadProfile = function() {};'}
     tickPause = closeTime = openTime = reopenDelay = 0;
-    currentAccount('${name}@example.com');
+    currentAccount('${first ? '' : name + '@example.com'}');
     var db = supabase.createClient('${API}', '${KEY}', { auth: { storageKey: 'test-${name}', persistSession: true } });
     var result = await db.auth.signInWithPassword({ email: '${name}@example.com', password: 'test-password-${name}' });
     if (result.error) throw new Error(result.error.message);
@@ -220,7 +224,7 @@ check('and sees nothing of it', [await sidebar(eve), await eve.js(`shared.lists(
 // ---- Sam opens the link. The server hasn't Sam's permission to reach Sam's Google
 // Tasks yet: the list shows from the server until Sam allows it.
 await fetch(SYNC + 'permission', { method: 'POST', body: JSON.stringify({ name: 'sam', ok: false }) });
-const sam = await person('sam', '#list=' + listId);
+const sam = await person('sam', '#list=' + listId, true);
 await eventually('Sam sees the list, as Alex has it, from the server', async () => [await sidebar(sam), await seen(sam, 'Shopping'), await sam.js(`shared.isCloud(${cardOf('Shopping')}[0].list)`)],
   ['My Tasks, Shopping', 'Milk, Bread, -Seeded', true]);
 check('the link is gone from the address', await sam.js(`location.hash`), '');

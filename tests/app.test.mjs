@@ -884,6 +884,15 @@ check('...and Undo puts it back', await dated(), ['Dentist tomorrow', '']);
 await js(`focusRow('Dentist tomorrow')`); await key('Enter');
 await wait(100);
 check('...and it isn’t read again until the title changes', await dated(), ['Dentist tomorrow', '']);
+await reset([{ id: 'd2', title: 'Call tomorrow', position: '1' }]);
+await js(`focusRow('Call tomorrow')`); await key('Enter');
+await cdp('Input.insertText', { text: 'Dentist tomorrow' });
+await wait(1600); // long enough for it to be saved
+const savedFirst = await js(`$(${rowOf('Dentist tomorrow')}).children('.todo')[0].saved.title`);
+await key('Enter');
+await wait(100);
+check('a pause before leaving it, so it’s saved by then, makes no difference', [savedFirst, await dated()], ['Dentist tomorrow', ['Dentist', await js(`dayFrom(1)`)]]);
+check('...and a title left as it was isn’t read', await js(`$(${rowOf('Call tomorrow')}).find('.due').val()`), '');
 
 // ---- Shared to Tab & Tick from another app on the phone (addFromShare; see mobile/)
 await reset([{ id: 's1', title: 'Older', position: '1' }]);
@@ -1128,6 +1137,16 @@ await wait(400);
 check('dragging a completed task onto another list outlines it, and moves it to its Completed',
   [outlined, await cardState('L1'), await cardState('L2'), await js(`$('#cards .card.drop-into').length`)],
   ['L2', { open: 'Alpha Bravo', done: '', header: 'hidden' }, { open: 'Elsewhere', done: '✓Paid ✓Packed -✓Socks ✓Old', header: 'Completed (4)' }, 0]);
+// To or from a shared list they're made again there, as the sync doesn't see Google's own move
+await doneReset();
+await js(`window.realShared = shared.isShared; shared.isShared = function(list) { return list === 'L1'; };
+  window.answerGet = function(path) { return /tasks\\/x1$/.test(path) ? { id: 'x1', title: 'Paid', status: 'completed', completed: '2026-12-02T10:00:00.000Z' } : null; };
+  window.calls = []; window.sentBefore = send; send = function(method, path, body) { if (method !== 'GET') calls.push(method + ' ' + decodeURIComponent(path) + (body && body.status ? ' ' + body.title + ' ' + body.status : '')); return sentBefore.apply(this, arguments); };
+  moveToList($(${doneOf('Paid')}).children('.todo'), 'L2'); true`);
+await wait(800);
+check('a completed task moved out of a shared list is made in the other, then deleted from it', await js('calls'),
+  ['POST lists/L2/tasks Paid completed', 'DELETE lists/L1/tasks/x1']);
+await js(`shared.isShared = realShared; send = sentBefore; answerGet = null; hideMessage(); true`);
 // Deleting completed tasks goes on to the next one, and after the last, to the open task above
 await doneReset();
 await js(`deleteAndMoveOn($(${doneOf('Paid')}).children('.todo')); true`);
@@ -1336,9 +1355,22 @@ const homeNow = () => js(`[$('#home').is(':visible'), $('#header').is(':visible'
 check('logged out, the website is Tab & Tick’s home page, not the app', await homeNow(), [true, false, true]);
 check('...its video loaded only now: the light one, in light mode', await js(`$('#home video').filter(':visible').map(function() { return $(this).attr('src') + ' ' + $(this).attr('poster'); }).get()`),
   ['img/demo-light.mp4 img/demo-light-poster.png']);
+await js(`window.sharedFor = []; window.realStart = shared.start; window.realInCloud = shared.inCloud;
+  shared.start = function(done) { sharedFor.push(currentAccount()); setTimeout(done, 5); };
+  shared.inCloud = function() { return !!currentAccount() && !window.noCloud; };
+  window.realVisible = shared.visibleId; shared.visibleId = function(hub) { return hub === 'abc123' ? 'alex-list' : realVisible(hub); };
+  linkToOpen = 'cloud:abc123'; true`);
 await js(`localStorage.removeItem('tabandtick-logged-out'); choose = 'alex@example.com'; $('#home .log-in-button').click(); true`);
 await wait(400);
 check('its Log in button logs in, and the app replaces it', await homeNow(), [false, true, false]);
+check('logging in here for the first time, a link to a shared list waits until it’s known who you are, then opens',
+  [await js('sharedFor'), await js(`$('#message span').text()`), await js('linkToOpen')], [['alex@example.com'], 'Opened “alex’s list”.', null]);
+await js(`noCloud = true; linkToOpen = 'cloud:other'; openLink(); true`);
+check('a link with no session with the server asks you to log in again', [await js(`$('#message span').text()`), await js('linkToOpen')], ['To open shared lists, log in again.', 'cloud:other']);
+await js(`noCloud = false; linkToOpen = 'cloud:abc123'; $('#message button').click(); true`);
+await wait(200);
+check('...which then opens it', [await js(`$('#message span').text()`), await js('linkToOpen')], ['Opened “alex’s list”.', null]);
+await js(`shared.start = realStart; shared.inCloud = realInCloud; shared.visibleId = realVisible; noCloud = false; hideMessage(); cloud.db = function() { return null; }; true`);
 const accountsNow = () => js(`({ lists: $('#lists .name').map(function() { return this.textContent; }).get().join(), others: $('#other-accounts .other-account').map(function() { return $(this).attr('data-email'); }).get(), me: $('#account-email').text(), all: accounts().map(function(a) { return a.email; }) })`);
 check('logged in as one account', await accountsNow(), { lists: 'alex’s list', others: [], me: 'alex@example.com', all: ['alex@example.com'] });
 check('logging in keeps what you agreed to before', await js('lastConfig.include_granted_scopes'), true);
@@ -1348,6 +1380,23 @@ check('the sign-in is kept, so closing the tab doesn’t log you out', await js(
 await js(`window.expiredAt = windows; auth.expired(function() {}); true`);
 await wait(100);
 check('once the hour is up, it’s renewed quietly, for the same account, with no window', [await js(`auth.token()`), await js(`windows - expiredAt`)], ['token-alex@example.com', 0]);
+// Away for two hours, as with the phone app in the background
+await js(`window.realNow = Date.now; window.gets = 0; window.countedSend = send;
+  send = function(method, path) { if (path === 'users/@me/lists' || path.indexOf('users/@me/lists?') === 0) gets++; return countedSend.apply(this, arguments); };
+  $(window).trigger('blur'); Date.now = function() { return realNow() + 2 * 3600 * 1000; }; true`);
+check('back after two hours, the sign-in has run out', await js(`auth.token()`), null);
+await js(`window.quietly = renewals; $(window).trigger('focus'); true`);
+await wait(300);
+check('...so it’s renewed quietly, and your lists are shown as they are now', [await js(`auth.token()`), await js('renewals - quietly'), await js('gets')], ['token-alex@example.com', 1, 1]);
+await js(`gets = 0; window.realRenew = cloud.token; cloud.token = function(email, done) { done(null, 'no connection'); };
+  $(window).trigger('blur'); Date.now = function() { return realNow() + 4 * 3600 * 1000; }; $(window).trigger('focus'); true`);
+await wait(200);
+check('if it can’t be renewed, they wait', [await js(`auth.token()`), await js('gets')], [null, 0]);
+await js(`cloud.token = realRenew; true`);
+await click(700, 500);
+await wait(300);
+check('...for a tap, which renews it', [await js(`auth.token()`), await js('gets')], ['token-alex@example.com', 1]);
+await js(`Date.now = realNow; send = countedSend; hideMessage(); true`);
 check('the menu offers another account', await js(`$('#add-account').is(':visible') || $('#add-account').css('display') !== 'none'`), true);
 await js(`choose = 'sam@example.com'; $('#add-account').click(); true`);
 await wait(400);

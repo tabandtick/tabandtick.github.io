@@ -300,7 +300,7 @@ var shared = (function() {
     var m = path.match(/^lists\/([^/?]+)\/tasks/), id = m && decodeURIComponent(m[1]), hub = id && linked[id];
     if (!hub || !client()) return done();
     load(hub, function(f) {
-      answer(db.from('google_copy_tasks').select('task_id,google_id').eq('list_id', hub).eq('user_id', me).limit(10000), function(rows) {
+      answerAll('task_id', function() { return db.from('google_copy_tasks').select('task_id,google_id', { count: 'exact' }).eq('list_id', hub).eq('user_id', me); }, function(rows) {
         var byGoogle = {};
         f.googleIds = {}; // and the other way, for showing others' changes at once: see heard()
         $.each(rows || [], function(i, r) {
@@ -351,10 +351,24 @@ var shared = (function() {
         var status = result.status || undefined;
         console.info('Tab & Tick Cloud: ' + (status || 'no connection') + ' ' + (result.error.code || '') + ' ' + result.error.message);
         if (failed) failed(status, result.error.code, result.error.message);
-      } else if (done) done(result.data);
+      } else if (done) done(result.data, result.count);
     }, function() {
       if (started === session && c === db && failed) failed(undefined);
     });
+  }
+
+  // All the rows a query has, however many: the server gives at most so many (1,000) at
+  // a time, and counts the rest. key: a column that's different in each.
+  function answerAll(key, query, done, failed, rows) {
+    rows = rows || [];
+    var q = query();
+    if (rows.length) q = q.gt(key, rows[rows.length - 1][key]);
+    answer(q.order(key).limit(1000), function(more, count) {
+      more = more || [];
+      rows = rows.concat(more);
+      if (more.length && more.length < count) return answerAll(key, query, done, failed, rows);
+      done(rows);
+    }, failed);
   }
 
   function whoAmI(done) {
@@ -436,7 +450,7 @@ var shared = (function() {
   }
 
   function fetchTasks(f, done, failed) {
-    answer(db.from('tasks').select('*').eq('list_id', f.id).is('deleted_at', null).limit(5000), function(rows) {
+    answerAll('id', function() { return db.from('tasks').select('*', { count: 'exact' }).eq('list_id', f.id).is('deleted_at', null); }, function(rows) {
       var tasks = {};
       $.each(rows || [], function(i, row) { tasks[row.id] = taskOf(row); });
       // Changes not yet saved stay as they are here

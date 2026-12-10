@@ -11,7 +11,12 @@ function checkAuth() {
 function handleAuthResult(ok) {
   if (!ok) return showLogIn();
   showHome(false);
-  if (tasksLoaded) return saveAll(); // logged in again: save what couldn't be saved
+  if (tasksLoaded) { // logged in again: save what couldn't be saved, and show what's changed
+    saveAll();
+    if (outOfDate) refreshAll();
+    else if (linkToOpen) startShared(); // a shared list it was needed for
+    return;
+  }
   showStatus('Loading\u2026');
   start();
 }
@@ -268,7 +273,7 @@ function start() {
     showLists();
     loadProfile();
     if (inApp) inApp.ready(); // for anything shared to it meanwhile
-    startShared();
+    if (currentAccount()) startShared(); // the first time, once it's known who you are: see loadProfile
     send('GET', 'users/@me/lists/@default', null, function(list) { defaultList = list.id; });
   }, function(status) {
     showLogIn();
@@ -845,10 +850,10 @@ var linkToOpen = (function() {
 function openLink() {
   var id = linkToOpen;
   if (!id || !tasksLoaded) return;
-  linkToOpen = null;
   var known = findList(id) || findList(shared.visibleId(id.replace(/^cloud:/, '')));
+  if (!known && !shared.inCloud()) return showMessage('To open shared lists, log in again.', 'Log in', handleAuthClick); // and then it's opened
+  linkToOpen = null;
   if (known) return showOpened(known);
-  if (!shared.inCloud()) return showMessage('To open shared lists, log in again.', 'Log in', handleAuthClick);
   ask({ title: 'This list isn’t shared with ' + currentAccount(), text: 'Ask whoever sent the link to share it with this account, or switch to the account they shared it with.', button: 'Switch account' }, function() { $('#account-button').click(); });
 }
 
@@ -860,9 +865,15 @@ function showOpened(list) {
 
 // Back to the tab after a while: show what changed in other tabs or on other
 // devices. Lists that are being edited or saved are left until next time.
+var outOfDate = false; // until it can be: the sign-in's hour is up
+
 function refreshAll() {
-  if (!tasksLoaded || !signedIn()) return;
+  if (!tasksLoaded) return;
   var started = session;
+  outOfDate = !signedIn();
+  if (outOfDate) { // renewed without asking, if it can be; if not, on your next click (see handleAuthResult)
+    return auth.silent(function(ok) { if (ok && started === session && outOfDate && signedIn()) refreshAll(); });
+  }
   fetchLists(function(googleLists) {
     if (started !== session) return;
     var fresh = withShared(googleLists);
@@ -1117,14 +1128,18 @@ function showAccounts() {
 // and if Google won't give them, the button just has no picture.
 function loadProfile() {
   var started = session, token = auth.token();
-  if (!token) return showProfile(null);
+  function unknown() { if (!currentAccount()) startShared(); } // for a link to a shared list
+  if (!token) {
+    showProfile(null);
+    return unknown();
+  }
   fetch('https://www.googleapis.com/oauth2/v3/userinfo', { headers: { 'Authorization': 'Bearer ' + token } })
     .then(function(response) { return response.ok ? response.json() : null; })
     .catch(function() { return null; })
     .then(function(profile) {
       if (started !== session) return;
       showProfile(profile);
-      if (!profile || !profile.email) return;
+      if (!profile || !profile.email) return unknown();
       if (auth.hint) auth.hint(profile.email);
       if (auth.remember) auth.remember(profile.email);
       var was = currentAccount();
@@ -1138,9 +1153,8 @@ function loadProfile() {
       if (was !== profile.email) showLists(); // its own hidden lists
       if (keyWanted) giveAppSiriKey();
       else checkAppSiriKey();
-      // In the extension, now it's known who this is, shared lists on Tab & Tick's
-      // server can be looked for
-      if (auth.cloudSession && !shared.inCloud()) startShared();
+      // Now it's known who this is, shared lists on Tab & Tick's server can be looked for
+      if (was !== profile.email || (auth.cloudSession && !shared.inCloud())) startShared();
     });
 }
 
@@ -1286,11 +1300,13 @@ function reload(card) {
     var active = $(document.activeElement), open = card.find('.claire');
     var id = active.closest(open.children()).children('.todo').attr('id');
     var field = active.is('.notes') ? '.notes' : '.todo';
-    var start = active[0] && active[0].selectionStart;
+    var start = active[0] && active[0].selectionStart, titleWas = active[0] && active[0].titleWas;
     showTasks(card, tasks);
     open.find('.todo').each(function() {
       var row = $(this).parent();
-      if (id && this.id === id) row.find(field).setCursorPosition(start || 0);
+      if (!id || this.id !== id) return;
+      row.find(field).setCursorPosition(start || 0);
+      if (field === '.todo') this.titleWas = titleWas;
     });
     loadTicked(card);
     countDone(card);
@@ -2228,12 +2244,13 @@ function typedDate(text, now) {
   return null;
 }
 
-// On leaving a title you changed: take a date off its end, with an undo.
+// On leaving a title you changed (from titleWas, as it was when you came to it: it may
+// have been saved since): take a date off its end, with an undo.
 function takeDate(todo) {
   var el = todo[0];
   if (!el || el.deleted || todo.hasClass('checked')) return;
-  var now = current(todo);
-  if (now.due || now.title === (el.saved && el.saved.title) || now.title === el.keptTitle) return;
+  var now = current(todo), was = el.titleWas === undefined ? el.saved && el.saved.title : el.titleWas;
+  if (now.due || now.title === was || now.title === el.keptTitle) return;
   var found = typedDate(now.title);
   if (!found || !found.title) return;
   setValues(todo, $.extend({}, now, found));
@@ -2806,10 +2823,12 @@ function moveToList(todos, id, previous) {
   if (unmade.length) return showMessage(unmade.val() ? 'Still saving that task. Try again in a moment.' : 'Give that task a title first.', null, null, 4000);
 
   // Moves a task and its subtasks to the other list: done({ id, kids }) with their ids there.
-  // Google moves a task between its own lists; to or from a shared list, it's copied
-  // and then deleted.
+  // Google moves a task between its own lists; to or from a shared list on the server,
+  // it's copied and then deleted. So is a completed one to or from any shared list: the
+  // sync sees those come and go, but not a completed one that Google moved.
+  var ticked = todos.first().closest('ul').is('.done-list');
   function call(source, what, kids, target, after, done, failed) {
-    var copying = shared.isCloud(source) || shared.isCloud(target);
+    var copying = shared.isCloud(source) || shared.isCloud(target) || (ticked && (shared.isShared(source) || shared.isShared(target)));
     var base = 'lists/' + encodeURIComponent(source) + '/tasks/';
     function moveOne(taskId, parent, prev, ok, bad) {
       if (copying) return shared.move(source, taskId, target, prev, ok, bad);
