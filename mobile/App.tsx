@@ -14,14 +14,16 @@
 //     or its + (&add=1): the page shows that list, and starts a task there.
 // Links away from the app itself (help, privacy, other sites) open in the phone's browser.
 // When the app is left, the widgets fetch their list again, to show any changes.
+// If the page can't be loaded, as with no signal, it says so, and tries again when asked
+// or when the app's next opened.
 import { ExtensionStorage } from '@bacons/apple-targets';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import { useShareIntent } from 'expo-share-intent';
-import { type ComponentType, type Ref, useEffect, useRef } from 'react';
-import { AppState, BackHandler, Linking, Platform, StyleSheet, useColorScheme, View } from 'react-native';
+import { type ComponentType, type Ref, useEffect, useRef, useState } from 'react';
+import { AppState, BackHandler, Linking, Platform, Pressable, StyleSheet, Text, useColorScheme, View } from 'react-native';
 import { WebView as NativeWebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
 import type { ShouldStartLoadRequest, WebViewNavigation, WebViewOpenWindowEvent } from 'react-native-webview/lib/WebViewTypes';
 import { updateWidgets } from './widget/handler';
@@ -82,6 +84,9 @@ export default function App() {
   const back = useRef(false);
   const ready = useRef(false); // the page has shown its lists, so can be told things
   const waiting = useRef<object[]>([]);
+  const [round, setRound] = useState(0); // goes up to load the page afresh
+  const [failed, setFailed] = useState(false); // it couldn't be loaded
+  const goneAt = useRef(0);
   const dark = useColorScheme() === 'dark';
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
 
@@ -92,6 +97,30 @@ export default function App() {
     }
     web.current?.injectJavaScript(`window.tabandtickApp && tabandtickApp.tell(${JSON.stringify(message)}); true;`);
   }
+
+  function loadAgain() {
+    ready.current = false;
+    back.current = false;
+    setFailed(false);
+    setRound((n) => n + 1);
+  }
+
+  // The phone closes the page's process if it's short of memory, or it crashes, which
+  // leaves the app blank: loaded again, unless that's just happened
+  function pageGone() {
+    const justNow = Date.now() - goneAt.current < 10000;
+    goneAt.current = Date.now();
+    if (justNow) setFailed(true);
+    else loadAgain();
+  }
+
+  useEffect(() => {
+    if (!failed) return;
+    const listener = AppState.addEventListener('change', (state) => {
+      if (state === 'active') loadAgain();
+    });
+    return () => listener.remove();
+  }, [failed]);
 
   // Shared to Tab & Tick from another app
   useEffect(() => {
@@ -173,10 +202,25 @@ export default function App() {
     return false;
   }
 
+  if (failed) {
+    const ink = { color: dark ? '#e3e3e3' : '#1f1f1f' };
+    return (
+      <View style={[styles.page, styles.failed, { backgroundColor: dark ? '#1b1b1b' : '#f8fafd' }]}>
+        <StatusBar style="auto" />
+        <Text style={[styles.sorry, ink]} accessibilityRole="header">Tab &amp; Tick couldn’t load</Text>
+        <Text style={[styles.why, ink]}>Check your connection, then try again.</Text>
+        <Pressable accessibilityRole="button" onPress={loadAgain} style={({ pressed }) => [styles.again, { backgroundColor: dark ? '#bea8fa' : '#6d4bd8', opacity: pressed ? 0.8 : 1 }]}>
+          <Text style={[styles.againText, { color: dark ? '#131314' : '#fff' }]}>Try again</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.page, { backgroundColor: dark ? '#1b1b1b' : '#f8fafd' }]}>
       <StatusBar style="auto" />
       <WebView
+        key={round}
         ref={web}
         source={{ uri: SITE.href }}
         style={styles.page}
@@ -187,6 +231,11 @@ export default function App() {
         setSupportMultipleWindows={false}
         onNavigationStateChange={(state: WebViewNavigation) => { back.current = state.canGoBack; }}
         onLoadStart={() => { ready.current = false; }}
+        onError={() => setFailed(true)}
+        onHttpError={() => setFailed(true)}
+        renderError={() => <View />} // not its own, for the moment before ours
+        onContentProcessDidTerminate={pageGone} // iPhone
+        onRenderProcessGone={pageGone} // Android
         originWhitelist={['https://*', 'http://*']}
         // The page draws under the status bar and home indicator, and keeps clear of
         // them itself (viewport-fit=cover)
@@ -208,4 +257,9 @@ export default function App() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: 'transparent' },
+  failed: { alignItems: 'center', justifyContent: 'center', padding: 24 },
+  sorry: { fontSize: 22, textAlign: 'center' },
+  why: { fontSize: 16, marginTop: 8, textAlign: 'center' },
+  again: { borderRadius: 24, marginTop: 24, paddingHorizontal: 24, paddingVertical: 14 },
+  againText: { fontSize: 16, fontWeight: '500' },
 });
