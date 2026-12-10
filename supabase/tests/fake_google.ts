@@ -3,8 +3,8 @@
 // doesn't change a task's updated time; deleting a task deletes its subtasks; due keeps
 // only the date; titles up to 1024 characters and notes up to 8192. And on 2026-12-10:
 // ticking a task in Google's own apps hides it and its subtasks, as clearing the list
-// does; nothing can be put under or after a hidden one; a deleted one can still be
-// changed, and stays deleted. Each token is an account. It counts requests.
+// does; nothing can be put under or after a hidden or deleted one; a deleted one can still
+// be changed, and stays deleted. Each token is an account. It counts requests.
 
 import type { Answer, Google } from '../functions/_shared/copies.ts';
 
@@ -148,7 +148,7 @@ export class FakeGoogle {
       const page = all.slice(from, from + max);
       return answer(200, { items: page, ...(from + max < all.length ? { nextPageToken: String(from + max) } : {}) });
     }
-    const hidden = (name: string) => { const x = list.tasks.get(q.get(name) || ''); return !!x && !!x.hidden; };
+    const hidden = (name: string) => { const x = list.tasks.get(q.get(name) || ''); return !!x && !!(x.hidden || x.deleted); };
     if (method === 'POST' && !q.get('destinationTasklist') && (hidden('parent') || hidden('previous'))) return notFound();
     if (!taskId && method === 'POST') {
       const bad = this.check(body);
