@@ -397,11 +397,17 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     const own = fake.listNamed(A, 'Own')!.id;
     const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
     await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
-    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    const icing = await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Icing' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}&previous=${icing.id}`, { title: 'Sprinkles' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', '  Icing', '  Sprinkles', 'x Candles']);
     await fake.as(A, 'POST', `lists/${shop.id}/tasks/${cake.id}/move?destinationTasklist=${own}`);
     await as(SAM, `update public.tasks set title = 'Birthday cake' where list_id = '${list}' and title = 'Cake' and deleted_at is null`);
-    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Birthday cake', 'x Candles']);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Birthday cake', '  Icing', '  Sprinkles', 'x Candles']);
+    // ...and the same if it was deleted in Google
     await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Birthday cake').id}`);
+    await as(SAM, `update public.tasks set title = 'Wedding cake' where list_id = '${list}' and title = 'Birthday cake' and deleted_at is null`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Wedding cake', '  Icing', '  Sprinkles', 'x Candles']);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Wedding cake').id}`);
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
   });
 
@@ -415,6 +421,54 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${cake.id}`);
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Candles']);
     await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${candles.id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('...and a completed one too, however soon the task is deleted', async () => {
+    for (const between of [false, true]) {
+      const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+      await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
+      await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+      await as(SAM, `update public.tasks set parent = null where list_id = '${list}' and title = 'Candles' and deleted_at is null`);
+      if (between) await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+      await as(SAM, `update public.tasks set deleted_at = now() where list_id = '${list}' and title = 'Cake' and deleted_at is null`);
+      await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'x Candles']);
+      await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Candles').id}`);
+      await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+    }
+  });
+
+  await t.step('a task added in Google isn\'t brought in twice, though a sync stops halfway', async () => {
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Lemons' });
+    await as(SAM, `update public.tasks set title = 'Brown bread' where list_id = '${list}' and title = 'Bread' and deleted_at is null`);
+    let refused = 0;
+    d.google = async (method, path, token, body) =>
+      token === A && method === 'PATCH' && !refused++ ? { status: 503, body: null } : await fake.google(method, path, token, body);
+    assertEquals((await sync(ALEX))!.state, 'error');
+    d.google = fake.google;
+    assertEquals(refused, 1);
+    await both(['Oat milk', 'Brown bread', 'Eggs', 'Jam', 'Lemons']);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Lemons').id}`);
+    await fake.as(A, 'PATCH', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Brown bread').id}`, { title: 'Bread' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('new tasks stay at the end, though the ones above them have just been ticked', async () => {
+    const ticking = ['Rice', 'Pasta', 'Salt', 'Oil'];
+    for (const title of ticking) await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', ...ticking.toReversed()]);
+    await as(SAM, `insert into public.tasks (list_id, id, title, position) values ('${list}', 'ttea', 'Tea', '99999998'), ('${list}', 'tcoffee', 'Coffee', '99999999')`);
+    let ticked = 0;
+    d.google = async (method, path, token, body) => {
+      if (token === A && method === 'POST' && /\/tasks\?/.test(path) && !ticked++) for (const title of ticking) fake.tick(A, shop.id, title);
+      return await fake.google(method, path, token, body);
+    };
+    await sync(ALEX);
+    d.google = fake.google;
+    assertEquals(ticked > 0, true);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Tea', 'Coffee', 'x Oil', 'x Pasta', 'x Rice', 'x Salt']);
+    fake.deleteCompleted(A, shop.id);
+    for (const title of ['Tea', 'Coffee']) await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, title).id}`);
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
   });
 
