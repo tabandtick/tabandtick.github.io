@@ -2,9 +2,12 @@
 // adding it to Google Tasks in memory (fake_google.ts). Needs nothing else running:
 //   deno test -A supabase/tests/voice.test.ts
 
-import { assertEquals } from 'jsr:@std/assert@1';
+import { assertEquals, assertRejects } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { addSaid, readSaid, SAY, typedDate, type VoiceDeps } from '../functions/_shared/voice.ts';
+import { FakeDb, keyHash } from './fake_db.ts';
+import type { Deps } from '../functions/_shared/keys.ts';
+import { tokenFor } from '../functions/_shared/tokens.ts';
+import { addSaid, readSaid, SAY, typedDate, voiceRequest } from '../functions/_shared/voice.ts';
 
 const lists = [
   { id: 'L1', title: 'My Tasks' }, { id: 'L2', title: 'Shopping' }, { id: 'L3', title: 'Things to buy' }, { id: 'L4', title: 'Personal' },
@@ -52,7 +55,7 @@ async function account() {
   const first = await fake.as(token, 'POST', 'users/@me/lists', { title: 'My Tasks' });
   const shop = await fake.as(token, 'POST', 'users/@me/lists', { title: 'Shopping' });
   const woken: string[][] = [];
-  const d: VoiceDeps = {
+  const d: Deps = {
     google: fake.google,
     token: () => Promise.resolve(token),
     shared: (tasklist) => Promise.resolve(tasklist === shop.id ? 'hub-shop' : null),
@@ -88,4 +91,77 @@ Deno.test('what Siri says when it can’t', async () => {
   assertEquals(await addSaid({ ...d, token: () => Promise.resolve('revoked') }, { text: 'Milk' }), SAY.google);
   fake.busy = 1;
   assertEquals(await addSaid(d, { text: 'Milk' }), SAY.busy);
+});
+
+// Google also answers 403 when asked too often, which logging in again wouldn't help
+const TOO_MANY = { status: 403, body: { error: { code: 403, message: 'Quota exceeded', errors: [{ reason: 'rateLimitExceeded' }] } } };
+const FORBIDDEN = { status: 403, body: { error: { code: 403, message: 'Request had insufficient authentication scopes.' } } };
+
+Deno.test('asked too often, Google’s busy; refused, log in again', async () => {
+  const { fake, d } = await account();
+  fake.next = [TOO_MANY];
+  assertEquals(await addSaid(d, { text: 'Milk' }), SAY.busy);
+  const ok = { status: 200, body: { items: [] } }; // your lists, then your first list
+  fake.next = [ok, TOO_MANY];
+  assertEquals(await addSaid(d, { text: 'Milk' }), SAY.busy);
+  fake.next = [FORBIDDEN];
+  assertEquals(await addSaid(d, { text: 'Milk' }), SAY.google);
+});
+
+Deno.test('a list past the first hundred can be named', async () => {
+  const { fake, d, tasks } = await account();
+  for (let i = 0; i < 120; i++) await fake.as('tok-g-alex', 'POST', 'users/@me/lists', { title: 'List ' + i });
+  const far = await fake.as('tok-g-alex', 'POST', 'users/@me/lists', { title: 'Allotment' });
+  assertEquals(await addSaid(d, { text: 'Dig to Allotment' }), 'Added “Dig” to Allotment.');
+  assertEquals(await tasks(far.id), ['Dig']);
+});
+
+Deno.test('a token kept that’s since been revoked is renewed, once', async () => {
+  const { fake, d, tasks, first } = await account();
+  let token = 'tok-g-old', forgotten = 0;
+  fake.revoked.add('tok-g-old');
+  const renewing: Deps = { ...d, token: () => Promise.resolve(token), forgetToken: () => { forgotten++; token = 'tok-g-alex'; return Promise.resolve(); } };
+  assertEquals(await addSaid(renewing, { text: 'Milk' }), 'Added “Milk” to My Tasks.');
+  assertEquals([forgotten, await tasks(first.id)], [1, ['Milk']]);
+  fake.revoked.add('tok-g-alex');
+  assertEquals(await addSaid(renewing, { text: 'Eggs' }), SAY.google);
+  assertEquals(forgotten, 2); // not over and over
+  token = 'tok-g-old';
+  const gone: Deps = { ...renewing, token: () => Promise.resolve(forgotten > 2 ? null : 'tok-g-old') };
+  assertEquals(await addSaid(gone, { text: 'Eggs' }), SAY.google); // and there's no other
+});
+
+const KEY = 'tt_' + 'c'.repeat(48);
+async function database() {
+  return new FakeDb({
+    voice_keys: [{ id: 'k1', hash: await keyHash(KEY), user_id: 'u1', tasklist: null, app: false }],
+    google_copies: [],
+  }, 'g-alex');
+}
+
+Deno.test('added to a shared list: your copy is marked as changed, then the sync woken', async () => {
+  const { fake, shop } = await account();
+  const db = await database(), steps: unknown[] = [];
+  db.rows.google_copies = [
+    { list_id: 'hub-shop', user_id: 'u1', tasklist: shop.id, wanted: true, dirty: false },
+    { list_id: 'hub-shop', user_id: 'u2', tasklist: 'theirs', wanted: true, dirty: false },
+  ];
+  const s = { google: fake.google, token: () => Promise.resolve('tok-g-alex'), later: () => {},
+    wake: (l: string[]) => { steps.push([l, db.rows.google_copies.map((c) => c.dirty)]); return Promise.resolve(); } };
+  assertEquals(await voiceRequest(db.client, s, KEY, { text: 'Milk to Shopping' }), { status: 200, text: 'Added “Milk” to Shopping.' });
+  assertEquals(steps, [[['hub-shop'], [true, false]]]);
+  assertEquals(await voiceRequest(db.client, s, 'tt_' + '0'.repeat(48), { text: 'Milk' }), { status: 401, text: SAY.key });
+});
+
+Deno.test('the database not answering isn’t a wrong key, nor being logged out', async () => {
+  const { fake } = await account();
+  const s = { google: fake.google, token: () => Promise.resolve('tok-g-alex'), wake: () => Promise.resolve(), later: () => {} };
+  for (const what of ['voice_keys', 'google_sub_of']) {
+    const db = await database();
+    db.failing.add(what);
+    await assertRejects(() => voiceRequest(db.client, s, KEY, { text: 'Milk' }), Error, 'no answer'); // "try again": functions/voice
+  }
+  const db = await database();
+  db.failing.add('google_tokens');
+  await assertRejects(() => tokenFor(db.client, 'g-alex'), Error, 'no answer');
 });

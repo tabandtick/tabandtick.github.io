@@ -15,11 +15,13 @@ Deno.serve(async (req) => {
 
     // Usually found by the user's ID, set the first time. That first time, Supabase is
     // asked which Google account the user is, to link the two.
-    let { data: row } = await db.from('google_tokens').select('google_sub, refresh_token').eq('user_id', userId).maybeSingle();
+    let { data: row, error } = await db.from('google_tokens').select('google_sub, refresh_token').eq('user_id', userId).maybeSingle();
+    if (error) throw error;
     if (!row) {
       const who = await caller(req, db);
       if (!who || who.user.id !== userId) return reply(req, 401, { error: 'signed_out' });
-      ({ data: row } = await db.from('google_tokens').select('google_sub, refresh_token').eq('google_sub', who.sub).maybeSingle());
+      ({ data: row, error } = await db.from('google_tokens').select('google_sub, refresh_token').eq('google_sub', who.sub).maybeSingle());
+      if (error) throw error;
     }
     if (!row) return reply(req, 401, { error: 'signed_out' });
     const sub = row.google_sub;

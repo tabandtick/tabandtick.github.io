@@ -41,11 +41,13 @@ Deno.serve(async (req) => {
     if (answer.refresh_token) {
       const { error } = await db.from('google_tokens').upsert({
         google_sub: sub, refresh_token: await seal(answer.refresh_token), scopes: answer.scope || '', last_used_at: new Date().toISOString(),
+        access_token: null, access_until: null, // one made from the old refresh token may no longer work
       });
       if (error) throw error;
       kept = true;
     } else {
-      const { data } = await db.from('google_tokens').select('google_sub').eq('google_sub', sub).maybeSingle();
+      const { data, error } = await db.from('google_tokens').select('google_sub').eq('google_sub', sub).maybeSingle();
+      if (error) throw error;
       kept = !!data;
       if (kept) await db.from('google_tokens').update({ scopes: answer.scope || '', last_used_at: new Date().toISOString() }).eq('google_sub', sub);
     }

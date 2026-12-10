@@ -3,18 +3,11 @@
 // tests. It reads only the list the widget shows (and, to choose one, your lists' names),
 // and keeps none of it.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
-import type { Google } from './copies.ts';
-import type { List } from './voice.ts';
+import { type Answer, refused } from './copies.ts';
+import { allLists, type Ask, asOwner, type Deps, findKey, type List, ownerOf, type Server } from './keys.ts';
 
 export type WidgetTask = { id: string; title: string; due: string | null; sub: boolean };
 export type Shown = { list: List; tasks: WidgetTask[]; more: number };
-
-export type WidgetDeps = {
-  google: Google;
-  token: () => Promise<string | null>; // the key's owner's Google token, or null if there's none
-  shared: (tasklist: string) => Promise<string | null>; // the shared list it's your copy of, if it is
-  wake: (lists: string[]) => Promise<unknown>; // the sync, so the others get a tick
-};
 
 // What went wrong, for the widget to say: 'google' (log in again in the app), 'gone'
 // (the list was deleted: choose another), 'busy' (try again later)
@@ -25,52 +18,46 @@ export class WidgetError extends Error {
 const MOST = 50; // tasks sent: more than the largest widget shows
 const enc = encodeURIComponent;
 
-function check(status: number, gone = false): void {
-  if (status >= 200 && status < 300) return;
-  if (status === 401 || status === 403) throw new WidgetError('google');
-  if (status === 404 && gone) throw new WidgetError('gone');
+function check(answer: Answer, gone = false): void {
+  if (answer.status >= 200 && answer.status < 300) return;
+  if (refused(answer)) throw new WidgetError('google');
+  if (answer.status === 404 && gone) throw new WidgetError('gone');
   throw new WidgetError('busy');
 }
 
-async function tokenOf(d: WidgetDeps): Promise<string> {
-  const token = await d.token();
-  if (!token) throw new WidgetError('google');
-  return token;
+async function asking(d: Deps): Promise<Ask> {
+  const ask = await asOwner(d);
+  if (!ask) throw new WidgetError('google');
+  return ask;
 }
 
 // Your lists, by name, to choose the widget's
-export async function widgetLists(d: WidgetDeps): Promise<List[]> {
-  const token = await tokenOf(d);
-  const lists: List[] = [];
-  let page = '';
-  do {
-    const answer = await d.google('GET', 'users/@me/lists?maxResults=100' + (page ? '&pageToken=' + enc(page) : ''), token);
-    check(answer.status);
-    for (const l of answer.body?.items || []) lists.push({ id: l.id, title: l.title || '' });
-    page = answer.body?.nextPageToken || '';
-  } while (page);
-  return lists;
+export async function widgetLists(d: Deps): Promise<List[]> {
+  const all = await allLists(await asking(d));
+  if ('lists' in all) return all.lists;
+  check(all.failed);
+  return [];
 }
 
 // A list's open tasks in order, each followed by its subtasks, as Tab & Tick shows them.
 // tasklist '' (or null) is the list chosen for Siri, else your first.
-export async function widgetList(d: WidgetDeps, tasklist: string | null, fallback: string | null): Promise<Shown> {
-  const token = await tokenOf(d);
+export async function widgetList(d: Deps, tasklist: string | null, fallback: string | null): Promise<Shown> {
+  const ask = await asking(d);
   let id = tasklist || fallback || '@default';
-  let about = await d.google('GET', 'users/@me/lists/' + enc(id), token);
+  let about = await ask('GET', 'users/@me/lists/' + enc(id));
   if (about.status === 404 && !tasklist && id !== '@default') { // the list chosen for Siri is gone
     id = '@default';
-    about = await d.google('GET', 'users/@me/lists/@default', token);
+    about = await ask('GET', 'users/@me/lists/@default');
   }
-  check(about.status, true);
+  check(about, true);
   const list: List = { id: about.body.id, title: about.body.title || '' };
 
   type G = { id: string; title?: string; due?: string; parent?: string; position?: string };
   const all: G[] = [];
   let page = '';
   do {
-    const answer = await d.google('GET', 'lists/' + enc(list.id) + '/tasks?maxResults=100&showCompleted=false&showHidden=false' + (page ? '&pageToken=' + enc(page) : ''), token);
-    check(answer.status, true);
+    const answer = await ask('GET', 'lists/' + enc(list.id) + '/tasks?maxResults=100&showCompleted=false&showHidden=false' + (page ? '&pageToken=' + enc(page) : ''));
+    check(answer, true);
     all.push(...(answer.body?.items || []));
     page = answer.body?.nextPageToken || '';
   } while (page && all.length < 1000);
@@ -92,11 +79,11 @@ export async function widgetList(d: WidgetDeps, tasklist: string | null, fallbac
 }
 
 // Ticks a task off, or (done false) back on, and tells the sync if it's a shared list's
-export async function widgetTick(d: WidgetDeps, tasklist: string, task: string, done: boolean): Promise<void> {
-  const token = await tokenOf(d);
+export async function widgetTick(d: Deps, tasklist: string, task: string, done: boolean): Promise<void> {
+  const ask = await asking(d);
   const body = done ? { status: 'completed' } : { status: 'needsAction', completed: null };
-  const answer = await d.google('PATCH', 'lists/' + enc(tasklist) + '/tasks/' + enc(task), token, body);
-  check(answer.status, true);
+  const answer = await ask('PATCH', 'lists/' + enc(tasklist) + '/tasks/' + enc(task), body);
+  check(answer, true);
   const hub = await d.shared(tasklist).catch(() => null);
   if (hub) await d.wake([hub]).catch(() => null);
 }
@@ -108,42 +95,19 @@ export async function widgetTick(d: WidgetDeps, tasklist: string, task: string, 
 // with Authorization: Bearer <the app's key>. Otherwise { error: 'key' | 'google' |
 // 'gone' | 'busy' | 'asked' }.
 
-export type Server = {
-  google: Google;
-  token: (sub: string) => Promise<string | null>;
-  wake: (lists: string[]) => Promise<unknown>;
-  later: (work: PromiseLike<unknown>) => void;
-};
-
-async function sha256(text: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
-  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 const ID = /^[\w@-]{1,200}$/; // Google's list and task ids
 
-export async function widgetRequest(db: SupabaseClient, s: Server, key: string, method: string, query: URLSearchParams, body: any): Promise<{ status: number; body: unknown }> {
+export async function widgetRequest(db: SupabaseClient, s: Server, given: string, method: string, query: URLSearchParams, body: any): Promise<{ status: number; body: unknown }> {
   const fail = (status: number, error: string) => ({ status, body: { error } });
-  if (!/^tt_[0-9a-f]{48}$/.test(key)) return fail(401, 'key');
-  const { data: row } = await db.from('voice_keys').select('id, user_id, tasklist, app').eq('hash', await sha256(key)).maybeSingle();
-  if (!row || !row.app) return fail(401, 'key'); // only the app's own key: a shortcut's only adds tasks
-  const { data: sub } = await db.rpc('google_sub_of', { u: row.user_id });
-  const d: WidgetDeps = {
-    google: s.google,
-    token: () => (sub ? s.token(sub) : Promise.resolve(null)),
-    shared: async (tasklist) => {
-      const { data } = await db.from('google_copies').select('list_id').eq('user_id', row.user_id).eq('tasklist', tasklist).eq('wanted', true).maybeSingle();
-      return data ? data.list_id : null;
-    },
-    wake: s.wake,
-  };
-  s.later(db.from('voice_keys').update({ last_used_at: new Date().toISOString() }).eq('id', row.id));
+  const key = await findKey(db, given);
+  if (!key || !key.app) return fail(401, 'key'); // only the app's own key: a shortcut's only adds tasks
+  const d = await ownerOf(db, s, key);
   try {
     if (method === 'GET' && query.has('lists')) return { status: 200, body: { lists: await widgetLists(d) } };
     if (method === 'GET') {
       const list = query.get('list') || '';
       if (list && !ID.test(list)) return fail(400, 'asked');
-      return { status: 200, body: await widgetList(d, list || null, row.tasklist) };
+      return { status: 200, body: await widgetList(d, list || null, key.tasklist) };
     }
     if (method === 'POST') {
       if (!body || typeof body.list !== 'string' || !ID.test(body.list) || typeof body.task !== 'string' || !ID.test(body.task) || typeof body.done !== 'boolean') return fail(400, 'asked');
