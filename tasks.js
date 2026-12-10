@@ -2468,21 +2468,25 @@ function saveTask(todo) {
   api(todo, id ? 'PATCH' : 'POST', id ? '/' + id : placement(todo), changes(todo), function(result) {
     el.saving = el.failed = false;
     el.saved = sent;
-    if (!id) {
-      todo.attr('id', result.id);
-      el.googleParent = result.parent;
-      $('ul.list .todo').each(function() { if (this.parentTask === el.localId) this.parentTask = result.id; });
-      if (el.gone) return deleteTask(todo);
-      if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
-      var box = todo.siblings('input[type=checkbox]');
-      if (box.prop('checked')) setCompleted(box);
-    }
+    if (!id) nowMade(todo, result);
     saveTask(todo); // it may have changed while saving
   }, function(status) {
     el.saving = false;
     el.failed = true;
     if (!el.gone) showFailure('Could not save your changes.', status, saveAll);
   });
+}
+
+// Google has made a new task: what was waiting for that.
+function nowMade(todo, result) {
+  var el = todo[0];
+  todo.attr('id', result.id);
+  el.googleParent = result.parent;
+  $('ul.list .todo').each(function() { if (this.parentTask === el.localId) this.parentTask = result.id; });
+  if (el.gone) return deleteTask(todo);
+  if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
+  var box = todo.siblings('input[type=checkbox]');
+  if (box.prop('checked')) setCompleted(box);
 }
 
 // Save shortly after typing stops, so closing the tab loses nothing.
@@ -3015,6 +3019,7 @@ function moveToList(todos, id, previous) {
 // Last chance as the page closes: requests that outlive it.
 function flush() {
   if (!signedIn()) return;
+  var started = session;
   var headers = { 'Authorization': 'Bearer ' + auth.token(), 'Content-Type': 'application/json' };
   function url(el) { return API + 'lists/' + encodeURIComponent(el.card[0].list) + '/tasks'; }
   function isSharedRow(el) { return el.card && shared.isCloud(el.card[0].list); }
@@ -3027,7 +3032,13 @@ function flush() {
     // (Under a task that isn't saved yet, it's made on its own: better than not at all)
     fetch(url(el) + (id ? '/' + id : isLocal(el.parentTask) ? '' : placement(todo)), { method: id ? 'PATCH' : 'POST', headers: headers, keepalive: true, body: JSON.stringify(changes(todo)) })
       .then(function(r) { if (!r.ok) throw r; return r.json(); })
-      .then(function(task) { todo.attr('id', task.id); el.saved = sent; })
+      .then(function(task) { // only heard if you came Back, to the page as it was left
+        el.saved = sent;
+        el.saving = false;
+        if (started !== session) return; // or it was for changing account
+        if (!id) nowMade(todo, task);
+        saveTask(todo);
+      })
       .catch(function() {})
       .then(function() { el.saving = false; });
   });

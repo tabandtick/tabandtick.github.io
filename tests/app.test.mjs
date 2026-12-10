@@ -914,6 +914,34 @@ check('closing the tab before a new task is saved, its subtask is saved on its o
   fetch = realFetch; auth.token = realToken; send = answeringSend; moves = [];
   return [sub, fetched];
 })()`), [true, ['POST lists/L1/tasks Its subtask']]);
+// Back can bring the page back as it was left, and Google's answers with it
+for (const switched of [false, true]) {
+  await js(`$('.claire .todo').not('[id]').parent().remove(); true`); // the last test's
+  await reset([{ id: 'g1', title: 'One', position: '1' }]);
+  await js(`focusRow('One'); window.answeringSend = send; window.held = []; send = function() { held.push(arguments); }; true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'New task' });
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Its subtask' });
+  await key('Tab');
+  await js(`(function() {
+    var realFetch = fetch, realToken = auth.token;
+    auth.token = function() { return 'a token'; };
+    fetch = function(url, options) { // makes the subtask, on its own
+      server.push({ id: 'alone' });
+      return Promise.resolve({ ok: true, json: function() { return { id: 'alone' }; } });
+    };
+    flush();
+    fetch = realFetch; auth.token = realToken;
+    sent = [];
+    ${switched ? `session++; moves = []; $('#cards .card').first().find('.claire').empty();` : ''}
+  })(); true`);
+  await wait(100);
+  await js(`send = answeringSend; ${switched ? '' : `held.forEach(function(args) { send.apply(null, args); });`} true`);
+  await wait(1500);
+  if (switched) check('...but not if you’ve changed account since', await js(`[sent, moves.length, serverErrors]`), [[], 0, []]);
+  else check('...and pressing Back, it goes under its task', await js(`[screenOrder() === serverOrder(), screenOrder().replace(/n\\d+/, 'new'), moves.length, serverErrors]`), [true, 'g1 new -alone', 0, []]);
+}
 await reset([{ id: 'd2', title: 'Call tomorrow', position: '1' }]);
 await js(`focusRow('Call tomorrow')`); await key('Enter');
 await cdp('Input.insertText', { text: 'Dentist tomorrow' });
