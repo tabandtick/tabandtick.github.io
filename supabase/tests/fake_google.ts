@@ -1,8 +1,10 @@
 // A Google Tasks API in memory, for testing the sync (copies.ts), behaving as Google
 // was seen to on 2026-11-28: positions are renumbered when anything moves, and moving
-// doesn't change a task's updated time; deleting a task deletes its subtasks; clearing
-// hides completed tasks; due keeps only the date; titles up to 1024 characters and notes
-// up to 8192. Each token is an account. It counts requests.
+// doesn't change a task's updated time; deleting a task deletes its subtasks; due keeps
+// only the date; titles up to 1024 characters and notes up to 8192. And on 2026-12-10:
+// ticking a task in Google's own apps hides it and its subtasks, as clearing the list
+// does; nothing can be put under or after a hidden one; a deleted one can still be
+// changed, and stays deleted. Each token is an account. It counts requests.
 
 import type { Answer, Google } from '../functions/_shared/copies.ts';
 
@@ -52,7 +54,7 @@ export class FakeGoogle {
         if (!kid.deleted && !kid.hidden && kid.status !== 'completed') out.push('  ' + kid.title);
       }
     }
-    const done = [...list.tasks.values()].filter((t) => !t.deleted && !t.hidden && t.status === 'completed').map((t) => 'x ' + t.title).sort();
+    const done = [...list.tasks.values()].filter((t) => !t.deleted && t.status === 'completed').map((t) => 'x ' + t.title).sort();
     return out.concat(done);
   }
 
@@ -60,6 +62,21 @@ export class FakeGoogle {
     const t = [...this.account(token).get(listId)!.tasks.values()].find((x) => x.title === title && !x.deleted);
     if (!t) throw new Error('no task ' + title);
     return t;
+  }
+
+  // Ticked in Google's own apps
+  tick(token: string, listId: string, title: string) {
+    const list = this.account(token).get(listId)!, t = this.find(token, listId, title);
+    for (const x of [t, ...[...list.tasks.values()].filter((k) => k.parent === t.id && !k.deleted)]) {
+      Object.assign(x, { status: 'completed', completed: this.now(), hidden: true, updated: this.now() });
+    }
+  }
+
+  // "Delete all completed tasks" in Google's own apps
+  deleteCompleted(token: string, listId: string) {
+    for (const t of this.account(token).get(listId)!.tasks.values()) {
+      if (t.status === 'completed' && !t.deleted) Object.assign(t, { deleted: true, hidden: undefined, updated: this.now() });
+    }
   }
 
   // Calls as the API would, without counting
@@ -131,6 +148,8 @@ export class FakeGoogle {
       const page = all.slice(from, from + max);
       return answer(200, { items: page, ...(from + max < all.length ? { nextPageToken: String(from + max) } : {}) });
     }
+    const hidden = (name: string) => { const x = list.tasks.get(q.get(name) || ''); return !!x && !!x.hidden; };
+    if (method === 'POST' && !q.get('destinationTasklist') && (hidden('parent') || hidden('previous'))) return notFound();
     if (!taskId && method === 'POST') {
       const bad = this.check(body);
       if (bad) return answer(400, { error: { message: bad } });
@@ -141,7 +160,7 @@ export class FakeGoogle {
       return answer(200, this.taskOf(list, t));
     }
     const t = list.tasks.get(taskId);
-    if (!t || (t.deleted && method !== 'GET')) return notFound();
+    if (!t || (t.deleted && method !== 'GET' && method !== 'PATCH')) return notFound();
     if (parts[4] === 'move' && method === 'POST') {
       const to = q.get('destinationTasklist');
       if (to && to !== list.id) { // to another list: with its subtasks, as a new task there
@@ -167,6 +186,10 @@ export class FakeGoogle {
       if (bad) return answer(400, { error: { message: bad } });
       this.fields(t, body);
       t.updated = this.now();
+      if (t.hidden && t.status !== 'completed') {
+        delete t.hidden;
+        if (t.parent && list.tasks.get(t.parent)?.hidden) { this.unplace(list, t); this.place(list, t); }
+      }
       return answer(200, this.taskOf(list, t));
     }
     if (method === 'DELETE') {

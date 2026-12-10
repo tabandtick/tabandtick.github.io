@@ -8,17 +8,21 @@
 //      an edit beats a delete; a new task on either side is made on the other;
 //   3. matches the order (Google doesn't say when a task moves, so the order of open
 //      tasks is read now and then);
-//   4. saves the hub's side in one go, as the member, then changes Google to match.
+//   4. saves the hub's side in one go, as the member, then changes Google to match. If
+//      the hub changed while it was working, it starts again instead.
 //
 // Google's things: a list's tasks, each with title, notes, due (a date), status,
-// completed, parent (one level) and position. "Hidden" (cleared when completed) is
-// taken as deleted. See supabase/migrations/…_google_copies.sql for the tables.
+// completed, parent (one level) and position. A task ticked in Google's own apps comes
+// back as "hidden", and one deleted as "deleted". See
+// supabase/migrations/…_google_copies.sql for the tables.
 
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 export const TITLE_MAX = 1024;
 export const NOTES_MAX = 8192;
 const ORDER_EVERY = 5 * 60 * 1000; // when idle, how often to read the order
+const MAKE_FOR = 80 * 1000; // a run stops making tasks in Google after this, and goes on in the next: a copy is only claimed for two minutes
+const POSITION_LONG = 100;  // the database holds 200 characters
 
 // ---- Talking to Google
 
@@ -46,6 +50,7 @@ export const google: Google = async (method, path, token, body) => {
 export class Busy extends Error {}         // Google asks us to wait, or can't be reached
 export class NoPermission extends Error {} // the token's refused
 class ListGone extends Error {}            // the copy was deleted in Google
+class Changed extends Busy {}              // the hub changed while a sync worked from what it was
 
 // Whether Google won't have the token. A 403 can also mean too many requests.
 export function refused({ status, body }: Answer): boolean {
@@ -193,6 +198,12 @@ export function staying(ranks: number[]): boolean[] {
   return out;
 }
 
+// Positions for this many tasks, in order, with room between them
+export function spread(count: number): string[] {
+  const digits = String(count).length + 1, step = Math.floor(10 ** digits / (count + 1));
+  return Array.from({ length: count }, (_, i) => String((i + 1) * step).padStart(digits, '0').replace(/0+$/, ''));
+}
+
 function byPlace(a: { pos: string; id: string }, b: { pos: string; id: string }): number {
   return a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -213,6 +224,7 @@ export type Deps = {
   google: Google;
   token: (sub: string) => Promise<string | null>; // a Google token for that account, or null if none
   forgetToken?: (sub: string) => Promise<void>;     // the token was refused
+  enough?: () => boolean; // whether a run's gone on long enough, in place of MAKE_FOR, for tests
 };
 
 export type Outcome = { state: string; tasklist: string | null; calls: number };
@@ -234,7 +246,14 @@ export async function syncCopy(d: Deps, c: Copy, asked = false): Promise<Outcome
       calls++;
       return await d.google(method, path, token, body);
     };
-    const result = await sync(d, c, g, asked);
+    let result;
+    for (let tries = 1; !result; tries++) {
+      try {
+        result = await sync(d, c, g, asked);
+      } catch (error) {
+        if (!(error instanceof Changed) || tries === 4) throw error;
+      }
+    }
     await done({ ...result, state: 'on', error: null, next_try: null, synced_at: new Date().toISOString() });
     return { state: 'on', tasklist: result.tasklist, calls };
   } catch (error) {
@@ -272,8 +291,24 @@ async function readTasks(g: G, tasklist: string, query: string): Promise<GTask[]
   return out;
 }
 
+// All of a table's rows that match, however many: the database gives at most so many
+// (1,000) at a time. key: a column that's different in each.
+// deno-lint-ignore no-explicit-any
+async function readAll<T>(key: string, query: () => any): Promise<T[]> {
+  const out: T[] = [];
+  let last: unknown = null;
+  for (;;) {
+    const { data, error, count } = await (last === null ? query() : query().gt(key, last)).order(key).limit(1000);
+    if (error) throw error;
+    out.push(...data);
+    if (!data.length || data.length >= (count ?? 0)) return out;
+    last = data[data.length - 1][key];
+  }
+}
+
 async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   const db = d.db, now = new Date().toISOString();
+  const stopAt = Date.now() + MAKE_FOR, enough = d.enough ?? (() => Date.now() > stopAt);
 
   // ---- The list, and its name
   const { data: list, error: listError } = await db.from('lists').select('title').eq('id', c.list_id).maybeSingle();
@@ -286,6 +321,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     made = true;
     // Saved at once, so a run that stops here doesn't make another
     await db.from('google_copies').update({ tasklist, title_seen: title }).eq('list_id', c.list_id).eq('user_id', c.user_id);
+    Object.assign(c, { tasklist, title_seen: title });
   } else {
     const answer = await g('GET', `users/@me/lists/${enc(tasklist)}`);
     if (answer.status === 404) throw new ListGone();
@@ -301,14 +337,14 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   }
 
   // ---- Both sides
-  const [hubAnswer, linkAnswer] = await Promise.all([
-    db.from('tasks').select('id,parent,title,notes,due,status,completed,position,updated,deleted_at').eq('list_id', c.list_id).limit(10000),
-    db.from('google_copy_tasks').select('task_id,google_id,base').eq('list_id', c.list_id).eq('user_id', c.user_id).limit(10000),
+  const [hubRows, linkRows] = await Promise.all([
+    readAll<Hub>('id', () => db.from('tasks').select('id,parent,title,notes,due,status,completed,position,updated,deleted_at', { count: 'exact' }).eq('list_id', c.list_id)),
+    readAll<Link>('task_id', () => db.from('google_copy_tasks').select('task_id,google_id,base', { count: 'exact' }).eq('list_id', c.list_id).eq('user_id', c.user_id)),
   ]);
-  if (hubAnswer.error) throw hubAnswer.error;
-  if (linkAnswer.error) throw linkAnswer.error;
-  const hub = new Map<string, Hub>((hubAnswer.data as Hub[]).map((h) => [h.id, h]));
-  const links = new Map<string, Link>((linkAnswer.data as Link[]).map((l) => [l.task_id, l]));
+  const hub = new Map<string, Hub>(hubRows.map((h) => [h.id, h]));
+  const links = new Map<string, Link>(linkRows.map((l) => [l.task_id, { ...l }]));
+  const before = new Map<string, Link>(linkRows.map((l) => [l.task_id, l])); // as they were
+  const seen = new Map<string, string>(hubRows.map((h) => [h.id, h.updated])); // when each had last changed
   const fresh = !links.size && !c.pulled_to; // first time: everything in Google is new
   const changed: GTask[] = made ? [] : fresh
     ? await readTasks(g, tasklist, 'showCompleted=true')
@@ -331,7 +367,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   function settle(l: Link, t: GTask | null, h: Hub | undefined) {
     handled.add(l.task_id);
     const base = l.base;
-    const gGone = !!t && !!(t.deleted || t.hidden);
+    const gGone = !!t && !!t.deleted; // (hidden: ticked in Google's own apps)
     const gf = t ? ofGoogle(t, base) : base;
     if (gGone) googleChanged = true;
     if (!h) { // gone from the hub altogether (deleted over 30 days ago)
@@ -417,14 +453,14 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     unmade || hubMoved || !c.order_seen || Date.now() - time(c.order_seen) > ORDER_EVERY);
   const open = readOrder ? await readTasks(g, tasklist, 'showCompleted=false') : [];
   if (readOrder) {
-    const seen = new Set(changed.map((t) => t.id)), there = new Set(open.map((t) => t.id));
+    const told = new Set(changed.map((t) => t.id)), there = new Set(open.map((t) => t.id));
     // Moved here from another list
     for (const t of open.filter((x) => !x.parent).concat(open.filter((x) => x.parent))) {
       if (!byGoogle.has(t.id) && !fromGoogle.has(t.id) && !t.deleted && !t.hidden) bringIn(t);
     }
     // Moved away to another list: as if deleted there
     for (const l of [...links.values()]) {
-      if (!l.google_id || there.has(l.google_id) || seen.has(l.google_id) || unlink.has(l.task_id)) continue;
+      if (!l.google_id || there.has(l.google_id) || told.has(l.google_id) || unlink.has(l.task_id)) continue;
       if (l.base.status !== 'needsAction' || !l.base.pos) continue; // completed (not in open tasks), or new
       settle(l, { id: l.google_id, deleted: true, updated: now }, hub.get(l.task_id));
     }
@@ -480,13 +516,39 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     setHub({ ...h, position: between(last ? last.position : '', null) });
   }
 
+  const siblings = (parent: string | null) => [...hub.values()].filter((x) => !x.deleted_at && (x.parent || '') === (parent || ''))
+    .sort((a, b) => byPlace({ pos: a.position, id: a.id }, { pos: b.position, id: b.id }));
+  // Google's apps won't show a list that has subtasks of subtasks, as when one person
+  // puts A under B while another puts B under C. A goes under C too, after B.
+  for (const id of [...hub.keys()]) {
+    const h = live(id), up = live(h?.parent);
+    if (!h || !up || !live(up.parent)) continue;
+    const passed = new Set([h.id]);
+    let top = up;
+    while (!passed.has(top.id) && live(top.parent)) {
+      passed.add(top.id);
+      top = live(top.parent)!;
+    }
+    const parent = passed.has(top.id) ? null : top.id; // null if they're each under the other
+    const after = siblings(parent).find((x) => x.id !== id && x.position > up.position);
+    setHub({ ...h, parent, position: between(up.position, after ? after.position : null) });
+  }
+  // Positions get longer as tasks are added, and would end up too long to save: shared
+  // out again before then
+  for (const parent of new Set([...hub.values()].filter((h) => !h.deleted_at && h.position.length > POSITION_LONG).map((h) => h.parent))) {
+    const group = siblings(parent), places = spread(group.length);
+    group.forEach((h, i) => { if (h.position !== places[i]) setHub({ ...h, position: places[i] }); });
+  }
+
   // ---- Save the hub's side, as the member
   if (write.size) {
     const rows = [...write.values()].map((h) => ({
       id: h.id, parent: h.parent, title: h.title, notes: h.notes, due: h.due, status: h.status,
       completed: h.completed, position: h.position || '5', deleted_at: h.deleted_at,
+      seen: seen.get(h.id) ?? null,
     }));
     const { data, error } = await db.rpc('apply_copy_changes', { l: c.list_id, u: c.user_id, rows });
+    if (error?.code === 'PT409') throw new Changed('changed meanwhile');
     if (error) throw error;
     for (const r of (data || []) as { id: string; updated: string }[]) { const h = hub.get(r.id); if (h) h.updated = r.updated; }
   }
@@ -499,7 +561,12 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   for (const [id, body] of patches) {
     if (!Object.keys(body).length) continue;
     const answer = await g('PATCH', `lists/${enc(tasklist)}/tasks/${enc(id)}`, body);
-    if (answer.status !== 404) ok(answer, 'change task'); // deleted meanwhile: seen next time
+    const l = byGoogle.get(id);
+    if (l && (answer.status === 404 || answer.body?.deleted)) { // moved to another list, or deleted meanwhile: made again, as an edit beats a delete
+      l.google_id = null;
+      byGoogle.delete(id);
+      toMake.add(l.task_id);
+    } else ok(answer, 'change task');
   }
   // Recorded before making them, so a run that stops halfway doesn't make them twice
   if (toMake.size) {
@@ -519,6 +586,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     hubGroups.set(parent, [...(hubGroups.get(parent) || []), h.id]);
   }
   const groups = [...hubGroups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0));
+  const left = new Set<string>(); // for the next run, as this one's taken long enough
   for (const [parent, ids] of groups) {
     ids.sort((a, b) => byPlace({ pos: hub.get(a)!.position, id: a }, { pos: hub.get(b)!.position, id: b }));
     const parentGoogle = parent ? googleOf(parent) : null;
@@ -530,9 +598,15 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     let previous: string | null = null;
     for (const id of ids) {
       const h = hub.get(id)!, l = links.get(id)!;
+      if (enough()) {
+        left.add(id);
+        continue;
+      }
       const where = (parentGoogle ? 'parent=' + enc(parentGoogle) + '&' : '') + (previous ? 'previous=' + enc(previous) : '');
       if (toMake.has(id)) {
-        const answer = await g('POST', `lists/${enc(tasklist)}/tasks?${where}`, bodyOf(ofHub(h)));
+        let answer = await g('POST', `lists/${enc(tasklist)}/tasks?${where}`, bodyOf(ofHub(h)));
+        // Google won't put one under or after a task that's since been ticked in its own apps
+        if (where && answer.status === 404) answer = await g('POST', `lists/${enc(tasklist)}/tasks?`, bodyOf(ofHub(h)));
         l.google_id = ok(answer, 'make task').id;
       } else if (readOrder && !placed.has(id) && h.status !== 'completed' && l.google_id) {
         const answer = await g('POST', `lists/${enc(tasklist)}/tasks/${enc(l.google_id)}/move?${where}`);
@@ -548,25 +622,30 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     const h = live(l.task_id);
     if (!h || !l.google_id) continue;
     const base = baseOf(h);
-    const old = linkAnswer.data!.find((x: Link) => x.task_id === l.task_id) as Link | undefined;
-    if (!old || old.google_id !== l.google_id || JSON.stringify(old.base) !== JSON.stringify(base)) {
+    if (left.has(l.task_id)) Object.assign(base, { parent: l.base.parent, pos: l.base.pos }); // not moved yet
+    const old = before.get(l.task_id);
+    if (!old || old.google_id !== l.google_id || !sameBase(old.base, base)) {
       rows.push({ list_id: c.list_id, user_id: c.user_id, task_id: l.task_id, google_id: l.google_id, base });
     }
   }
-  const gone = (linkAnswer.data as Link[]).filter((x) => !links.has(x.task_id) || !live(x.task_id)).map((x) => x.task_id);
-  if (gone.length) {
-    const { error } = await db.from('google_copy_tasks').delete().eq('list_id', c.list_id).eq('user_id', c.user_id).in('task_id', gone);
+  const gone = linkRows.filter((x) => !links.has(x.task_id) || !live(x.task_id)).map((x) => x.task_id);
+  for (let i = 0; i < gone.length; i += 100) { // they go in the address, which can't be too long
+    const { error } = await db.from('google_copy_tasks').delete().eq('list_id', c.list_id).eq('user_id', c.user_id).in('task_id', gone.slice(i, i + 100));
     if (error) throw error;
   }
   if (rows.length) {
     const { error } = await db.from('google_copy_tasks').upsert(rows);
     if (error) throw error;
   }
-  return { tasklist, title_seen: title, pulled_to: pulledTo, order_seen: readOrder ? now : c.order_seen };
+  return { tasklist, title_seen: title, pulled_to: pulledTo, order_seen: readOrder ? now : c.order_seen, ...(left.size ? { dirty: true } : {}) };
 }
 
 function baseOf(h: Hub): Base {
   return { ...ofHub(h), parent: h.parent, pos: h.position };
+}
+
+function sameBase(a: Base, b: Base): boolean {
+  return same(a, b) && time(a.completed) === time(b.completed) && (a.parent || null) === (b.parent || null) && a.pos === b.pos;
 }
 
 // ---- Runs
