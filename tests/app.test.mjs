@@ -1021,6 +1021,21 @@ await dragDone('Paid', alphaBox[3] - 2, 40);
 await wait(300);
 check('dragged to the right, it’s reopened as a subtask', (await cardState()).open, 'Alpha -Paid Bravo');
 check('...under that task at Google', await js('sent'), ['lists/L1/tasks/x1/move?parent=m1']);
+await js(`sent = []; patches = []; undoLast(); true`);
+await wait(600);
+check('...and Undo puts it back in Completed, not ticked in that family', await cardState(), { open: 'Alpha Bravo', done: '✓Paid ✓Packed -✓Socks', header: 'Completed (3)' });
+check('...moved out of it at Google first, then ticked', [await js('sent'), await js('patches'), await js('serverErrors')],
+  [['lists/L1/tasks/x1/move?previous=m1'], ['lists/L1/tasks/x1 {"status":"completed"}'], []]);
+
+await doneReset();
+await js(`patchDelay = 400; true`);
+alphaBox = await box(rowOf('Alpha'));
+await dragDone('Paid', alphaBox[3] - 2, 40);
+await js(`undoLast(); true`);
+await wait(1200);
+check('undone before Google has reopened it, it’s never put under that task', [await cardState(), await js('sent'), await js('serverErrors')],
+  [{ open: 'Alpha Bravo', done: '✓Paid ✓Packed -✓Socks', header: 'Completed (3)' }, [], []]);
+await js(`patchDelay = 0; true`);
 
 await doneReset();
 alphaBox = await box(rowOf('Alpha'));
@@ -1067,7 +1082,13 @@ check('a completed task with open subtasks can’t be moved, as they’d go too'
   ['Alpha Bravo Left open', 'That task still has open subtasks, so it can’t be moved.', [], []]);
 await click(pmx, pmy);
 check('...nor does its menu offer to', await js(`$('.menu-open [data-to]').length`), 0);
-await js(`closeMenu(); true`);
+await js(`closeMenu(); sent = []; hideMessage();
+  touchPick($(${doneOf('Packed')})); togglePick($(${doneOf('Paid')}));
+  movePickedToList('L2'); true`);
+await wait(300);
+check('...nor can it go with others picked', [(await cardState()).done, await js(`$('#message span').text()`), await js('sent')],
+  ['✓Paid ✓Packed -✓Socks', 'That task still has open subtasks, so it can’t be moved.', []]);
+await js(`stopPicking(); true`);
 
 // To another list, from the menu
 await doneReset();
@@ -1352,6 +1373,17 @@ check('logging out ends the cloud sessions too', await js(`Object.keys(sessions)
 check('...telling the server once each, without forgetting, so shared lists stay in sync', await js('signOuts'), ['sam@example.com', 'alex@example.com']);
 check('logging out of the last shows the home page again', [await homeNow(), await js(`loggedOut()`), await js(`accounts().length`)], [[true, false, true], true, 0]);
 
+// ---- Allow, for the server to add to your Google Tasks: logging in again makes a new
+// session with the server, which what's next waits for
+await js(`window.realAllow = auth.allowServer; window.realReady = cloud.ready; window.steps = [];
+  auth.allowServer = function(email, done) { done(true); };
+  cloud.ready = function(email, done) { steps.push('waits'); window.sessionMade = done; };
+  currentAccount('alex@example.com');
+  allowServer(function() { steps.push('goes on'); }); true`);
+check('Allow waits for the server’s new session', await js('steps'), ['waits']);
+await js(`sessionMade(); auth.allowServer = realAllow; cloud.ready = realReady; currentAccount(''); true`);
+check('...then goes on', await js('steps'), ['waits', 'goes on']);
+
 // ---- Deleting your account, from the account menu (functions/delete-account)
 await js(`localStorage.removeItem('tabandtick-logged-out'); choose = 'alex@example.com'; $('#home .log-in-button').click(); true`);
 await wait(400);
@@ -1458,6 +1490,19 @@ await js(`window.allowed = []; cloud.allow = function(code, redirect, done) { al
 await wait(100);
 check('allowing the server to keep shared lists in Google Tasks asks Google for a code, which the server swaps', [await js('allowOk'), await js('codeFlows'), await js('allowed')],
   [true, [['consent', 'offline', 'main@example.com']], [['code-main@example.com', 'https://fake.chromiumapp.org/']]]);
+await js(`window.realDelete = cloud.deleteAccount; window.realSession = auth.cloudSession; window.realEnd = endSession; window.steps = [];
+  cloud.deleteAccount = function(email, done) { steps.push('delete ' + email); steps.length < 3 ? done(false, 'signed_out') : done(true); };
+  auth.cloudSession = function(email, interactive, done) { steps.push((interactive ? 'ask ' : 'quietly ') + email); done(true); };
+  endSession = function() { steps.push('logged out'); };
+  deleteAccount(); $('#dialog .ok').click(); true`);
+await wait(300);
+check('deleting the account with no session with the server: Google’s page makes one first', await js('steps'),
+  ['delete main@example.com', 'ask main@example.com', 'delete main@example.com', 'logged out']);
+await js(`steps = []; auth.cloudSession = function(email, interactive, done) { steps.push('ask'); done(false); }; deleteAccount(); $('#dialog .ok').click(); true`);
+await wait(300);
+check('...and if that’s closed, it says so', [await js('steps'), await js(`$('#message span').text()`)],
+  [['delete main@example.com', 'ask'], 'Could not delete your account: couldn’t connect to Tab & Tick’s server. Try again later.']);
+await js(`cloud.deleteAccount = realDelete; auth.cloudSession = realSession; endSession = realEnd; hideMessage(); true`);
 await js(`chooseNext = 'work@example.com'; $('#add-account').click(); true`);
 await wait(500);
 check('adding one goes through Google’s page, choosing the account', [await ext(), await js('flows')], [{ lists: 'work’s list', me: 'work@example.com', others: ['main@example.com'] }, ['select_account -']]);
@@ -1529,7 +1574,9 @@ await js(`tabandtickApp.answer(appPosts[0].id, null); true`);
 check('closing Google’s page logs nothing in', await js('loginResult'), [false, 'closed']);
 await js(`appPosts = []; window.keyCalls = []; currentAccount('alex@example.com');
   window.keysMade = 0;
-  shared.makeVoiceKey = function(list, label, done, failed, app) { keyCalls.push('make ' + label + (app ? ', the app’s own' : '')); done({ id: 'k' + ++keysMade, key: 'tt_' + 'a'.repeat(48) }); };
+  window.keyRows = [];
+  shared.voiceKeys = function(done) { done(keyRows); };
+  shared.makeVoiceKey = function(list, label, done, failed, app) { keyCalls.push('make ' + label + (app ? ', the app’s own' : '') + (list ? ', for ' + list : '')); done({ id: 'k' + ++keysMade, key: 'tt_' + 'a'.repeat(48) }); };
   shared.removeVoiceKey = function(id, done) { keyCalls.push('remove ' + id); done(); };
   window.realReady = cloud.ready; cloud.ready = function(email, done) { keyCalls.push('ready ' + email); window.sessionMade = done; };
   tabandtickApp.tell({ type: 'needSiriKey' }); true`);
@@ -1542,6 +1589,23 @@ check('if the app asks again, having lost it, the old one goes', await js('keyCa
 await js(`appPosts = []; keyCalls = []; forgetAppSiriKey(function() { window.forgot = true; }); true`);
 check('logging out removes it, and tells the app to forget it', await js(`[keyCalls, forgot, appPosts.map(function(m) { return m.type + ':' + m.key; })]`),
   [['remove k2'], true, ['siriKey:null']]);
+await js(`keyCalls = []; window.realFetch = fetch; window.realLists = showLists; showLists = function() {};
+  window.fetch = function() { return Promise.resolve(new Response(JSON.stringify({ email: 'alex@example.com', name: 'Alex' }))); };
+  currentAccount(''); tabandtickApp.tell({ type: 'needSiriKey' }); window.early = keyCalls.slice(); loadProfile(); true`);
+await wait(200);
+check('asked just after logging in, before it’s known who you are, it makes one once it is', [await js('early'), await js('keyCalls')], [[], ['make iPhone app, the app’s own']]);
+await js(`fetch = realFetch; showLists = realLists; keyCalls = []; keyRows = [{ id: 'k3', tasklist: 'L2' }]; checkAppSiriKey(); true`);
+check('its key is still on the server: left alone', await js('keyCalls'), []);
+await js(`keyRows = [{ id: 'other', tasklist: 'L2' }]; checkAppSiriKey(); true`);
+check('its key was removed, on another device perhaps: a new one, for the list chosen for Siri', await js('keyCalls'), ['make iPhone app, the app’s own, for L2', 'remove k3']);
+await js(`keyCalls = []; keyRows = []; window.realSettle = settle; window.realEnd = endSession; window.anyway = null;
+  settle = function(text, done) { anyway = done; }; endSession = function() { keyCalls.push('logged out'); };
+  logOut(); true`);
+check('logging out with changes unsaved: Siri and the widget go on until you log out anyway', await js('keyCalls'), []);
+await js(`anyway(); settle = realSettle; endSession = realEnd; true`);
+check('...then stop', await js('keyCalls'), ['remove k4', 'logged out']);
+await js(`keyCalls = []; giveAppSiriKey(); true`);
+check('logged in again, Siri’s list is still the one you chose', await js('keyCalls'), ['make iPhone app, the app’s own, for L2']);
 await js(`window.opened = []; window.realOpen = { chooseTab: chooseTab, newTask: newTask, showList: showList, findList: findList, cardFor: cardFor, isHidden: isHidden, currentCard: currentCard };
   findList = function(id) { return id === 'L2' || id === 'L3' ? { id: id } : null; };
   isHidden = function(id) { return id === 'L3'; };
