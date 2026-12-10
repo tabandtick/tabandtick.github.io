@@ -438,6 +438,39 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     }
   });
 
+  await t.step('...though Google won\'t move it', async () => {
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    await as(SAM, `update public.tasks set parent = null where list_id = '${list}' and title = 'Candles' and deleted_at is null`);
+    let refused = 0;
+    d.google = async (method, path, token, body) =>
+      /\/move$/.test(path) && ++refused ? { status: 400, body: null } : await fake.google(method, path, token, body);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    assertEquals(refused, 2); // once for each of them
+    d.google = fake.google;
+    await as(SAM, `update public.tasks set deleted_at = now() where list_id = '${list}' and title = 'Cake' and deleted_at is null`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'x Candles']);
+    await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Candles').id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
+  await t.step('a completed subtask reopened under another task stays there', async () => {
+    const jam = fake.find(A, shop.id, 'Jam').id, eggs = fake.find(A, shop.id, 'Eggs').id;
+    const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${jam}`, { title: 'Cake' });
+    const candles = await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'x Candles']);
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${candles.id}/move`);
+    await fake.as(A, 'PATCH', `lists/${shop.id}/tasks/${candles.id}`, { status: 'needsAction' });
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${candles.id}/move?parent=${eggs}`);
+    await both(['Oat milk', 'Bread', 'Eggs', '  Candles', 'Jam', 'Cake']);
+    // ...or at the end of the list
+    await fake.as(A, 'POST', `lists/${shop.id}/tasks/${candles.id}/move?previous=${cake.id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', 'Candles']);
+    for (const id of [cake.id, candles.id]) await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${id}`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
   await t.step('a task added in Google isn\'t brought in twice, though a sync stops halfway', async () => {
     await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Lemons' });
     await as(SAM, `update public.tasks set title = 'Brown bread' where list_id = '${list}' and title = 'Bread' and deleted_at is null`);
@@ -447,7 +480,9 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     assertEquals((await sync(ALEX))!.state, 'error');
     d.google = fake.google;
     assertEquals(refused, 1);
-    await both(['Oat milk', 'Brown bread', 'Eggs', 'Jam', 'Lemons']);
+    // ...nor put back where it was, if someone moves it before the next
+    await as(SAM, `update public.tasks set parent = (select id from public.tasks where list_id = '${list}' and title = 'Eggs' and deleted_at is null), position = '5' where list_id = '${list}' and title = 'Lemons' and deleted_at is null`);
+    await both(['Oat milk', 'Brown bread', 'Eggs', '  Lemons', 'Jam']);
     await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Lemons').id}`);
     await fake.as(A, 'PATCH', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Brown bread').id}`, { title: 'Bread' });
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
