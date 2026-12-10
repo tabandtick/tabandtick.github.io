@@ -27,6 +27,9 @@ does, without a new app.
   (`targets/widget`, made a target by `@bacons/apple-targets`), fetching every 15 minutes
   or so, and when you leave the app; on Android it's `react-native-android-widget`
   (`widget/`), every 30 minutes, and when you leave the app.
+- **Reopened on Android.** From Recents, or after closing an app to save memory, Android
+  gives it again whatever first opened it. `plugins/withFreshLaunch.js` stops a tap on
+  the widget, or something shared, being done again.
 - **Links** away from the app itself (help, privacy, other sites) open in the phone's
   browser.
 

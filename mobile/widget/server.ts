@@ -91,6 +91,13 @@ export async function keepShown(widget: number, shown: Shown): Promise<void> {
   await AsyncStorage.setItem(shownKey(widget), JSON.stringify(shown)).catch(() => {});
 }
 
+// The app's key has changed, so it may be someone else who's logged in: what the widgets
+// last showed isn't shown again
+export async function forgetShown(): Promise<void> {
+  const keys = await AsyncStorage.getAllKeys().catch(() => []);
+  await AsyncStorage.multiRemove(keys.filter((key) => /^widget:\d+:shown$/.test(key))).catch(() => {});
+}
+
 export async function forgetWidget(widget: number): Promise<void> {
   await AsyncStorage.multiRemove([chosenKey(widget), shownKey(widget)]).catch(() => {});
 }

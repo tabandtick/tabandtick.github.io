@@ -34,7 +34,10 @@ struct AddTaskIntent: AppIntent {
     day.dateFormat = "yyyy-MM-dd"
     request.httpBody = try JSONSerialization.data(withJSONObject: ["text": task, "today": day.string(from: Date())])
     do {
-      let (data, _) = try await URLSession.shared.data(for: request)
+      let (data, response) = try await URLSession.shared.data(for: request)
+      if (response as? HTTPURLResponse)?.statusCode == 401 { // the app makes a new key when it's opened
+        return .result(dialog: "Open Tab & Tick, then try again.")
+      }
       let said = String(data: data, encoding: .utf8) ?? ""
       return .result(dialog: "\(said.isEmpty ? "Tab & Tick didn’t answer. Try again in a moment." : said)")
     } catch {
