@@ -674,6 +674,7 @@ var shared = (function() {
     var ref = task ? refOf(f, task) : null, parent = refOf(f, query.parent), previous = refOf(f, query.previous);
     if (method === 'POST' && !task) {
       if (!result || !result.id || parent === undefined || previous === undefined) return;
+      if (result.status === 'completed') return; // one moved here: they show open tasks as they arrive
       (f.made || (f.made = {}))[result.id] = Date.now();
       return say(f, { op: 'add', ref: { key: result.id }, parent: parent, previous: previous, change: fieldsOf(result) });
     }
@@ -948,17 +949,22 @@ var shared = (function() {
 
   // Moving a task between a shared list and another list: made in the one, then
   // deleted from the other, as neither the server nor Google can move it across.
-  function move(from, taskId, to, previous, done, failed) {
+  // first(copy, ok, bad), if given, does what's needed before the task's deleted from where it was.
+  function move(from, taskId, to, previous, done, failed, first) {
     var base = 'lists/' + encodeURIComponent(from) + '/tasks/' + encodeURIComponent(taskId);
     send('GET', base, null, function(task) {
       var body = { title: task.title || '', notes: task.notes || null, due: task.due || null, status: task.status };
       if (task.status === 'completed' && task.completed) body.completed = task.completed;
       send('POST', 'lists/' + encodeURIComponent(to) + '/tasks' + (previous ? '?previous=' + encodeURIComponent(previous) : ''), body, function(made) {
-        send('DELETE', base, null, function() { done(made); }, function(status) {
-          if (status === 404) return done(made);
-          send('DELETE', 'lists/' + encodeURIComponent(to) + '/tasks/' + encodeURIComponent(made.id), null); // not both
+        function undo(status) { // not both
+          send('DELETE', 'lists/' + encodeURIComponent(to) + '/tasks/' + encodeURIComponent(made.id), null);
           failed(status);
-        });
+        }
+        function finish() {
+          send('DELETE', base, null, function() { done(made); }, function(status) { status === 404 ? done(made) : undo(status); });
+        }
+        if (first) first(made, finish, undo);
+        else finish();
       }, failed);
     }, failed);
   }

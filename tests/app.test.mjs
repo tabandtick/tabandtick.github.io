@@ -893,6 +893,18 @@ await key('Enter');
 await wait(100);
 check('a pause before leaving it, so it’s saved by then, makes no difference', [savedFirst, await dated()], ['Dentist tomorrow', ['Dentist', await js(`dayFrom(1)`)]]);
 check('...and a title left as it was isn’t read', await js(`$(${rowOf('Call tomorrow')}).find('.due').val()`), '');
+// Renamed elsewhere while you're in it, and loaded again
+await js(`$('#cards .claire').first().empty(); true`); // the blank one Enter made
+await reset([{ id: 'd3', title: 'Meeting', position: '1' }, { id: 'd4', title: 'Other', position: '2' }]);
+await js(`focusRow('Meeting'); window.wasToken = auth.token; auth.token = function() { return 'test'; };
+  answerGet = function(path) { return /tasks\\?.*showCompleted=false/.test(path) ? { items: [{ id: 'd3', title: 'Meeting tomorrow', position: '1' }, { id: 'd4', title: 'Other', position: '2' }] } : null; };
+  window.reloaded = reload($('#cards .card').first()); true`);
+await wait(300);
+const meeting = () => js(`(function() { var t = $(${rowOf('Meeting tomorrow')}).children('.todo'); return [t.val(), t.parent().find('.due').val()]; })()`);
+check('(the new title’s shown, with the cursor still in it)', [await js('reloaded'), await js('document.activeElement.value')], [true, 'Meeting tomorrow']);
+await js(`focusRow('Other'); answerGet = null; auth.token = wasToken; true`);
+await wait(100);
+check('a date in someone else’s new title isn’t read as you leave it', await meeting(), ['Meeting tomorrow', '']);
 
 // ---- Shared to Tab & Tick from another app on the phone (addFromShare; see mobile/)
 await reset([{ id: 's1', title: 'Older', position: '1' }]);
@@ -1146,6 +1158,28 @@ await js(`window.realShared = shared.isShared; shared.isShared = function(list) 
 await wait(800);
 check('a completed task moved out of a shared list is made in the other, then deleted from it', await js('calls'),
   ['POST lists/L2/tasks Paid completed', 'DELETE lists/L1/tasks/x1']);
+// With a subtask: deleting a task deletes its subtasks, so they're made there first
+await doneReset();
+await js(`answerGet = function(path) {
+    if (/tasks\\/x2$/.test(path)) return { id: 'x2', title: 'Packed', status: 'completed', completed: '2026-12-01T10:00:00.000Z' };
+    if (/tasks\\/x3$/.test(path)) return { id: 'x3', title: 'Socks', parent: 'x2', status: 'completed', completed: '2026-12-01T10:00:00.000Z' };
+  };
+  calls = []; made = 100; moveToList($(${doneOf('Packed')}).children('.todo'), 'L2'); true`);
+await wait(1200);
+check('...and one with a subtask has that made there too, before it’s deleted', await js('calls'),
+  ['POST lists/L2/tasks Packed completed', 'POST lists/L2/tasks?parent=n101 Socks completed', 'DELETE lists/L1/tasks/x2', 'DELETE lists/L1/tasks/x3']);
+await doneReset();
+await js(`calls = []; made = 200; window.sentNow = send; send = function(method, path, body, done, failed) {
+    if (method !== 'POST' || path.indexOf('parent=') < 0) return sentNow.apply(this, arguments);
+    setTimeout(function() { failed(500); }, 10); // it can't be made
+  };
+  moveToList($(${doneOf('Packed')}).children('.todo'), 'L2'); true`);
+await wait(1200);
+check('if that can’t be, nothing’s deleted but the copy', await js('calls'), ['POST lists/L2/tasks Packed completed', 'DELETE lists/L2/tasks/n201']);
+await js(`send = sentNow; true`);
+// Someone else's, copied to a list you share: not an open task
+await js(`heardNew('L1', 'sam:n1', { title: 'Done elsewhere', status: 'completed' }); heardNew('L1', 'sam:n2', { title: 'Open elsewhere', status: 'needsAction' }); true`);
+check('a completed task someone moves into a shared list isn’t shown among your open ones', await js(`cardFor('L1').find('.claire .arriving .todo').map(function() { return this.value; }).get()`), ['Open elsewhere']);
 await js(`shared.isShared = realShared; send = sentBefore; answerGet = null; hideMessage(); true`);
 // Deleting completed tasks goes on to the next one, and after the last, to the open task above
 await doneReset();
@@ -1244,7 +1278,8 @@ check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared
     return { auth: {
       signInWithIdToken: function(o) { localStorage.setItem(storageKey, 'x'); stored.session = 'jwt-1'; stored.idToken = o.token.split('.')[1] === payload; return Promise.resolve({}); },
       getSession: function() { return Promise.resolve({ data: { session: stored.session ? { access_token: stored.session } : null } }); },
-      signOut: function() { stored.session = null; return Promise.resolve({}); }
+      signOut: function() { stored.session = null; return Promise.resolve({}); },
+      admin: { signOut: function(jwt, which) { posted.push('end ' + jwt + ' ' + which); return Promise.resolve({}); } }
     } };
   } };
   return new Promise(function(resolve) {
@@ -1261,7 +1296,7 @@ check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared
     });
   });
 })()`), ['g1', 'kim@example.com', true, true, 'g2', 'T1', false,
-  ['google-sign-in key {"code":"code-9"}', 'google-token session {}', 'google-copies session {"list":"L1"}', 'google-sign-out session {"forget":false}']]);
+  ['google-sign-in key {"code":"code-9"}', 'google-token session {}', 'google-copies session {"list":"L1"}', 'google-sign-out session {"forget":false}', 'end jwt-1 local']]);
 check('cloud.js: answers as soon as the server has, and makes the session meanwhile; what needs it waits for it', await js(`(function() {
   var order = [], finish, session = null;
   var payload = btoa(JSON.stringify({ email: 'lee@example.com', sub: '43' })).replace(/=+$/, '');
@@ -1280,7 +1315,8 @@ check('cloud.js: answers as soon as the server has, and makes the session meanwh
         });
       },
       getSession: function() { return Promise.resolve({ data: { session: session ? { access_token: session } : null } }); },
-      signOut: function() { session = null; return Promise.resolve({}); }
+      signOut: function() { session = null; return Promise.resolve({}); },
+      admin: { signOut: function() { return Promise.resolve({}); } }
     } };
   } };
   return new Promise(function(resolve) {
@@ -1367,7 +1403,9 @@ check('logging in here for the first time, a link to a shared list waits until i
   [await js('sharedFor'), await js(`$('#message span').text()`), await js('linkToOpen')], [['alex@example.com'], 'Opened “alex’s list”.', null]);
 await js(`noCloud = true; linkToOpen = 'cloud:other'; openLink(); true`);
 check('a link with no session with the server asks you to log in again', [await js(`$('#message span').text()`), await js('linkToOpen')], ['To open shared lists, log in again.', 'cloud:other']);
-await js(`noCloud = false; linkToOpen = 'cloud:abc123'; $('#message button').click(); true`);
+await js(`hideMessage(); openLink(); true`);
+check('...once, not each time you come back to the tab', [await js(`$('#message').is(':visible')`), await js('linkToOpen')], [false, 'cloud:other']);
+await js(`noCloud = false; linkToOpen = 'cloud:abc123'; handleAuthClick(); true`);
 await wait(200);
 check('...which then opens it', [await js(`$('#message span').text()`), await js('linkToOpen')], ['Opened “alex’s list”.', null]);
 await js(`shared.start = realStart; shared.inCloud = realInCloud; shared.visibleId = realVisible; noCloud = false; hideMessage(); cloud.db = function() { return null; }; true`);
@@ -1397,6 +1435,25 @@ await click(700, 500);
 await wait(300);
 check('...for a tap, which renews it', [await js(`auth.token()`), await js('gets')], ['token-alex@example.com', 1]);
 await js(`Date.now = realNow; send = countedSend; hideMessage(); true`);
+// Lists that were shared last time show so at once, before the server has said
+await js(`localStorage.setItem('tabandtick-copies:alex@example.com', JSON.stringify({ 'alex-list': ['hub1', false] }));
+  shared.start = function() {}; resetSession(); useAccount('alex@example.com'); true`);
+await wait(300);
+check('a shared list is shown as one as soon as it’s shown, with who’s changed what since', await js(`(function() { var c = cardFor('alex-list');
+  return [c.hasClass('shared'), $('#lists .shared-icon').length, c.find('[data-list-do=delete]').text(), c[0].seenBefore > 0]; })()`), [true, 1, 'Leave list', true]);
+await js(`localStorage.removeItem('tabandtick-copies:alex@example.com'); shared.start = realStart; resetSession(); useAccount('alex@example.com'); true`);
+await wait(300);
+// Logging in again, when the hour's up and it can't be renewed, as someone else
+await js(`window.realInit = google.accounts.oauth2.initCodeClient;
+  google.accounts.oauth2.initCodeClient = function(config) { return { requestCode: function() { config.callback({ code: 'code-kim@example.com' }); } }; };
+  handleAuthClick(); true`);
+await wait(600);
+check('logging in again as someone else switches to their lists, not mixing the two', [await accountsNow(), await js('auth.token()'), await js('currentAccount()')],
+  [{ lists: 'kim’s list', others: ['alex@example.com'], me: 'kim@example.com', all: ['alex@example.com', 'kim@example.com'] }, 'token-kim@example.com', 'kim@example.com']);
+await js(`google.accounts.oauth2.initCodeClient = realInit; logOut(); true`);
+await wait(400);
+check('...and the first’s are as they were', [await accountsNow(), await js('auth.token()')], [{ lists: 'alex’s list', others: [], me: 'alex@example.com', all: ['alex@example.com'] }, 'token-alex@example.com']);
+await js(`signOuts = []; true`);
 check('the menu offers another account', await js(`$('#add-account').is(':visible') || $('#add-account').css('display') !== 'none'`), true);
 await js(`choose = 'sam@example.com'; $('#add-account').click(); true`);
 await wait(400);

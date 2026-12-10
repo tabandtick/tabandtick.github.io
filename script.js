@@ -1063,7 +1063,8 @@ $(document).ready(function() {
 		var renewed = function(ok) {
 			if (!ok || loggedOut()) return;
 			if ($('#message button').text() === 'Log in') hideMessage(); // asked to, when it ran out
-			handleAuthResult(true); // saves what couldn't be, or loads your lists
+			if (tasksLoaded) loggedInAgain(); // saves what couldn't be
+			else handleAuthResult(true); // loads your lists
 		};
 		document.addEventListener('pointerdown', function(event) {
 			if (!$(event.target).closest('#authorize-button').length) auth.renew(renewed); // that logs in itself
