@@ -38,7 +38,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check the tag matches manifest.json
         if: github.event_name == 'push'
@@ -50,7 +50,7 @@ jobs:
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: github.event_name == 'push'
         with:
           node-version: 24
@@ -65,7 +65,7 @@ jobs:
 
       - name: Keep the package with the run
         if: github.event_name == 'push'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tab-and-tick-${{ env.VERSION }}
           path: tab-and-tick.zip
