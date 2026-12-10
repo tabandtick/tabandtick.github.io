@@ -1548,6 +1548,13 @@ check('...and the other, opened again, has its own sign-in, not the one just ren
   other.silent(function(yes) { ok = yes; });
   return [ok, other.token()];
 })()`), [true, 'token-sam@example.com']);
+check('logged out of in another tab, there’s no account here, so nothing logs it in again', await js(`(function() {
+  var all = accounts();
+  accounts(all.filter(function(a) { return a.email !== 'alex@example.com'; }));
+  var here = currentAccount();
+  accounts(all);
+  return [here, currentAccount()];
+})()`), ['', 'alex@example.com']);
 await js(`localStorage.setItem('tabandtick-account', JSON.stringify('alex@example.com')); true`);
 check('each account has its own hidden lists', await js(`$('#lists input').map(function() { return this.checked; }).get()`), [true]);
 await js(`switchAccount('sam@example.com'); true`);

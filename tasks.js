@@ -47,7 +47,14 @@ function ifSameAccount(then) {
     if (!was || !email || email === was) return then();
     auth.remember(email); // it's theirs
     auth.back(was);       // and not for what's on screen, whose last changes need its own
-    auth.silent(function() { if (started === session) switchAccount(email); });
+    var gone = false;
+    function go() {
+      if (gone || started !== session) return;
+      gone = true;
+      switchAccount(email);
+    }
+    auth.silent(go);
+    setTimeout(go, 5000); // as it sometimes never answers
   });
 }
 
@@ -538,6 +545,8 @@ var PEOPLE = '<svg class="shared-icon" width="18" height="18" viewBox="0 0 20 20
 function forNewShared(then, toDoWhat) {
   if (shared.inCloud()) return then();
   function again() { showMessage('To ' + (toDoWhat || 'share lists') + ', log in again.', 'Log in', handleAuthClick); }
+  // Just after logging in on the website, the server's session is still being made
+  if (window.cloud && cloud.making && cloud.making(currentAccount())) return cloud.ready(currentAccount(), function() { forNewShared(then, toDoWhat); });
   if (!auth.cloudSession) return again();
   connectServer(then, function() { showMessage('Couldn’t connect to Tab & Tick’s server to share lists. Try again later.', null, null, 8000); });
 }
@@ -1110,6 +1119,8 @@ var accountHere;
 
 function currentAccount(email) {
   if (email !== undefined || accountHere === undefined) accountHere = stored('tabandtick-account', email) || '';
+  // Logged out of in another tab: none
+  if (stored('tabandtick-account') !== accountHere && !accounts().some(function(a) { return a.email === accountHere; })) return '';
   return accountHere;
 }
 
@@ -3083,8 +3094,10 @@ function bringUp(id) {
 }
 
 function newTask(card) {
-  // (If the sign-in's hour is up, it's renewed when the task's saved, usually without asking)
-  if (!tasksLoaded && !signedIn()) return handleAuthClick();
+  if (!signedIn()) {
+    if (!tasksLoaded) return handleAuthClick();
+    auth.silent(function() {}); // its hour is up: renewed, usually without asking, for when the task's saved
+  }
   if (!card || !card.length) card = $('#cards .card').first();
   if (!card.length) return showMessage('Show a list first.', null, null, 4000);
   var row = taskRow({}, card);

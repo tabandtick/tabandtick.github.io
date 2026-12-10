@@ -1043,10 +1043,15 @@ var shared = (function() {
   }
 
   // Yours is deleted, for everyone; one shared with you is left.
-  function remove(listId) {
+  function remove(listId, asked) {
     var hub = hubOf(listId);
     if (!hub) return;
-    var f = entry(hub), list = f.list.title ? f.list : findList(listId) || f.list, mine = isCloud(listId) ? null : listId;
+    var f = entry(hub), list = f.list, mine = isCloud(listId) ? null : listId;
+    if (list.owned === undefined) { // the server hasn't said whose it is yet
+      if (!asked) return start(function() { remove(listId, true); });
+      lastReason = '';
+      return showFailure('Could not reach Tab & Tick’s server.', client() ? undefined : 401);
+    }
     ask(list.owned ? {
       title: 'Delete “' + list.title + '”?',
       text: 'It’s deleted for everyone it’s shared with, from Tab & Tick and their Google Tasks, and can’t be got back.',
