@@ -896,6 +896,7 @@ main {
   padding: 18vh 0;
   color: var(--muted);
   text-align: center;
+  text-wrap: balance;
 }
 
 #welcome {
@@ -1869,9 +1870,13 @@ dialog input:focus {
 
 @media (max-width: 600px) {
   .signed-in #side-toggle,
-  .signed-in #side,
   .signed-in .new-task {
     display: none !important;
+  }
+
+  /* The lists' panel, opened by the Hidden lists tab: under the tabs */
+  .signed-in #side {
+    top: calc(117px + var(--top)); /* just below the line under the tabs */
   }
 
   /* Logo and name in the middle; search as an icon on the left that opens out */

@@ -47,7 +47,8 @@ server or build step. Not made or endorsed by Google.
 - **Lists** appear side by side. Untick one in the sidebar to hide it, and the chevron by
   Lists folds them away. **☰** hides the sidebar. The menu on a
   card renames, hides or deletes it, and a task's menu, or dragging, moves it to
-  another list.
+  another list. A phone shows one list at a time, with a tab for each; once a list is
+  hidden, **Hidden lists** at the end of the tabs opens the lists, to show it again.
 
 **Shared lists** can be shared with anyone with a Google
 account, to see and change together, such as a household's shopping. Google Tasks can't

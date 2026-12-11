@@ -916,7 +916,11 @@ $(document).ready(function() {
 	});
 	$('#new-list').click(askNewList);
 	$('#list-tabs').on('click', '.tab[data-list]', function() { chooseTab($(this).attr('data-list')); })
-		.on('click', '.new-list-tab', askNewList);
+		.on('click', '.new-list-tab', askNewList)
+		.on('click', '.hidden-tab', function() { // on a phone: the lists' panel, to show a hidden one
+			$('body').toggleClass('side-open');
+			$(this).attr('aria-expanded', String($('body').hasClass('side-open')));
+		});
 	$('#fab').click(function() { newTask(currentCard()); });
 	$('#new-shared').click(askSharedList);
 	$('#dialog .cancel').click(function() { $('#dialog')[0].close(); });
@@ -1052,7 +1056,10 @@ $(document).ready(function() {
 
 	// On a narrow screen, tapping outside the lists' panel closes it
 	$(document).on('click', function(event) {
-		if ($('body').hasClass('side-open') && !$(event.target).closest('#side, #side-toggle').length) $('body').removeClass('side-open');
+		if ($('body').hasClass('side-open') && !$(event.target).closest('#side, #side-toggle, .hidden-tab').length) {
+			$('body').removeClass('side-open');
+			$('#side-toggle, .hidden-tab').attr('aria-expanded', 'false');
+		}
 	});
 	document.addEventListener('keydown', pickingKey);
 	document.addEventListener('copy', copyPicked);
