@@ -51,7 +51,7 @@ var shared = (function() {
     remove: remove,
     move: move,
     unsaved: unsaved,
-    flush: function() {},
+    flush: flush,
     check: check,
     link: link,
     people: people,
@@ -340,8 +340,11 @@ var shared = (function() {
     return $.map(known, function(f) { return f.gone || !f.list.title ? null : f.list; });
   }
 
+  var closing = false; // the page is closing, so there's no later: see flush()
+
   function later(f, value) {
-    if (f) setTimeout(function() { f(value); }, 0);
+    if (f && closing) f(value);
+    else if (f) setTimeout(function() { f(value); }, 0);
   }
 
   // A Supabase answer as done(data) or failed(status): status is undefined when the
@@ -1024,6 +1027,36 @@ var shared = (function() {
       lastReason = '';
       showFailure('Could not save that change to “' + f.list.title + '”.', status);
       fetchTasks(f, function() { f.stale = true; show(f); }, function() { start(); });
+    });
+  }
+
+  // The page is closing, or this account's being left. last() makes the last changes,
+  // and then all that's waiting is sent in requests that outlive the page. They're sent
+  // at once, so may arrive in any order: each task's changes are put together. A new
+  // task's are in what makes it, and sent too, in case it had been made already.
+  function flush(last) {
+    closing = true;
+    try {
+      last();
+    } finally {
+      closing = false;
+    }
+    var jwt = window.cloud && cloud.jwt && cloud.jwt(currentAccount());
+    if (!jwt) return;
+    function ask(method, query, row) {
+      fetch(cloud.url + '/rest/v1/tasks' + query, { method: method, keepalive: true, body: JSON.stringify(row), headers: {
+        'apikey': cloud.key, 'Authorization': 'Bearer ' + jwt, 'Content-Type': 'application/json',
+        'Prefer': 'return=minimal' + (method === 'POST' ? ',resolution=ignore-duplicates' : '')
+      } }).catch(function() {});
+    }
+    $.each(known, function(id, f) {
+      var made = {}, changed = {};
+      $.each(f.queue, function(i, op) {
+        if (op.insert) made[op.task] = op.insert;
+        else changed[op.task] = $.extend(changed[op.task] || {}, op.update);
+      });
+      $.each(made, function(task, row) { ask('POST', '', $.extend({}, row, changed[task])); });
+      $.each(changed, function(task, row) { ask('PATCH', '?list_id=eq.' + id + '&id=eq.' + encodeURIComponent(task), row); });
     });
   }
 

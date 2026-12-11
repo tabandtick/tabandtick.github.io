@@ -19,6 +19,8 @@
 //   db(email)            the Supabase client for that account, for shared lists; null while
 //                         its session is being made
 //   making(email)        whether it's being made
+//   jwt(email)           that account's access to the server, at once, or null
+//   url, key             where the server is, and the project's public key
 //   withIdToken(email, idToken, nonce, done)  a session from Google's ID token, as the
 //                         extension gets one: done(ok)
 //   allow(code, redirect, done)  the extension's code from Google's page, so the server
@@ -103,6 +105,13 @@ var cloud = (function() {
     db: function(email) { return making[email] ? null : client(email); },
 
     making: function(email) { return !!making[email]; },
+
+    jwt: function(email) {
+      try { return JSON.parse(localStorage.getItem(storageKey(email))).access_token || null; } catch (e) { return null; }
+    },
+
+    url: URL,
+    key: KEY,
 
     ready: ready,
 
