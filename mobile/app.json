@@ -12,7 +12,7 @@
     "ios": {
       "bundleIdentifier": "com.tabandtick.app",
       "appleTeamId": "TA676U3VV6",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false

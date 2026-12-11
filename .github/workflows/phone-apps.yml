@@ -42,7 +42,7 @@ env:
 jobs:
   iphone:
     if: inputs.app != 'android'
-    runs-on: macos-26
+    runs-on: xcode-27  # a Mac with Xcode 27, which Apple requires from April 2027
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
