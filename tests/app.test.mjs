@@ -944,6 +944,97 @@ for (const switched of [false, true]) {
   if (switched) check('...but not if you’ve changed account since', await js(`[sent, moves.length, serverErrors]`), [[], 0, []]);
   else check('...and pressing Back, it goes under its task', await js(`[screenOrder() === serverOrder(), screenOrder().replace(/n\\d+/, 'new'), moves.length, serverErrors]`), [true, 'g1 new -alone', 0, []]);
 }
+// Closing the tab, with Google answering nothing: what was sent, and the notes left
+const closing = () => js(`(function() {
+  var realFetch = fetch, realToken = auth.token, fetched = [];
+  auth.token = function() { return 'a token'; };
+  fetch = function(url, options) { fetched.push(options.method + ' ' + String(url).replace(API, '') + ' ' + (options.body ? JSON.parse(options.body).title : '')); return new Promise(function() {}); };
+  flush();
+  fetch = realFetch; auth.token = realToken;
+  return [fetched, apart().map(function(n) { return [n.title || n.id, n.under]; })];
+})()`);
+const unanswered = async tasks => { // Google isn't answering
+  await js(`$('.claire .todo').not('[id]').parent().remove(); apart([]); moves = []; true`); // the last test's
+  await reset(tasks);
+  await js(`window.answeringSend = send; send = function() {}; true`);
+};
+const two = [{ id: 'k1', title: 'One', position: '1' }, { id: 'k2', title: 'Two', position: '2' }];
+await unanswered(two);
+await js(`focusRow('One')`);
+await key('Enter');
+await cdp('Input.insertText', { text: 'New task' });
+await js(`focusRow('Two')`);
+await key('Tab');
+check('closing the tab, with a task that was there put under one not made yet: there’s a note of it', [await closing(), await js('moves.length')], [[[], [['k2', 'New task']]], 1]);
+await js(`send = answeringSend; true`);
+await unanswered(two);
+await js(`focusRow('One')`);
+await key('Enter');
+await cdp('Input.insertText', { text: 'Shop' });
+await wait(1200); // being made, as that
+await cdp('Input.insertText', { text: 'ping' });
+await key('Enter');
+await cdp('Input.insertText', { text: 'Milk' });
+await key('Tab');
+check('...and the note has the title the new one’s being made with', await closing(), [['POST lists/L1/tasks Milk'], [['Milk', 'Shop']]]);
+await js(`send = answeringSend; true`);
+// Back, and typing on before Google's answered
+await unanswered(two);
+await js(`focusRow('One')`);
+await cdp('Input.insertText', { text: ' and' });
+await js(`(function() {
+  var realFetch = fetch, realToken = auth.token;
+  window.underway = 0; window.mostUnderway = 0; window.lastTitle = '';
+  send = function(method, path, body, done) {
+    mostUnderway = Math.max(mostUnderway, ++underway);
+    setTimeout(function() { underway--; lastTitle = body.title; if (done) done(body); }, 1500);
+  };
+  auth.token = function() { return 'a token'; };
+  fetch = function() { return new Promise(function(answer) { window.answerFlush = function() { answer({ ok: true, json: function() { return { id: 'k1' }; } }); }; }); };
+  flush();
+  fetch = realFetch; auth.token = realToken;
+})(); true`);
+await cdp('Input.insertText', { text: ' a' });
+await js(`answerFlush(); true`);
+await wait(100);
+await cdp('Input.insertText', { text: ' half' });
+await wait(4000);
+check('Back, and typing on: it’s saved one change at a time', await js('[mostUnderway, lastTitle]'), [1, 'One and a half']);
+await js(`send = answeringSend; true`);
+// A new task that can't be made, with a subtask waiting for it
+await unanswered(two);
+await js(`window.posts = []; send = function(method, path, body, done, failed) { posts.push(method + ' ' + (body && body.title)); setTimeout(function() { if (window.mend) done({ id: 'm' + posts.length, title: body && body.title, parent: new URLSearchParams(path.split('?')[1]).get('parent') || undefined }); else failed(503); }, 50); }; true`);
+await js(`focusRow('One')`);
+await key('Enter');
+await cdp('Input.insertText', { text: 'New task' });
+await key('Enter');
+await cdp('Input.insertText', { text: 'Its subtask' });
+await key('Tab');
+await wait(1500);
+const tried = await js('posts.length');
+await wait(3000);
+check('a new task that couldn’t be made isn’t sent again and again for its subtask', [await js('posts.length') - tried, await js(`$('#message button').text()`)], [0, 'Retry']);
+await js(`posts = []; window.mend = true; $('#message button').click(); true`);
+await wait(2500);
+check('...and with Retry, both are made', [await js('posts'), await js(`screenOrder().replace(/m\\d+/g, 'new')`)], [['POST New task', 'POST Its subtask'], 'k1 new -new k2']);
+await js(`delete window.mend; send = answeringSend; hideMessage(); true`);
+// Logging in again, after the hour ran out, with something not saved
+await unanswered(two);
+await js(`(function() {
+  window.was = { reload: reload, fetchLists: fetchLists, token: auth.token, loaded: tasksLoaded };
+  window.reloaded = [];
+  fetchLists = function() {};
+  auth.token = function() { return 'a token'; };
+  reload = function(card) { reloaded.push(!busy()); };
+  send = function(method, path, body, done) { setTimeout(function() { if (done) done(body); }, 300); };
+  tasksLoaded = outOfDate = true;
+})(); true`);
+await js(`focusRow('One')`);
+await cdp('Input.insertText', { text: ' more' });
+await js(`handleAuthResult(true); true`);
+await wait(1200);
+check('logging in again saves what wasn’t, and then shows what’s changed elsewhere', [await js('reloaded.length > 0 && reloaded.every(Boolean)'), await js(`$('#k1')[0].saved.title`), await js('outOfDate')], [true, 'One more', false]);
+await js(`reload = was.reload; fetchLists = was.fetchLists; auth.token = was.token; tasksLoaded = was.loaded; send = answeringSend; hideMessage(); true`);
 // The list loaded again, as on opening a new tab: the note's followed, once
 const ago = ms => new Date(Date.now() - ms).toISOString();
 const noted = notes => js(`$('.claire .todo').not('[id]').parent().remove(); moves = []; sent = []; serverErrors = []; apart(${JSON.stringify(notes)}); true`);
@@ -955,13 +1046,19 @@ await noted([note('Its subtask', 'New task'), note('Second', 'New task'), note('
 await reset(reopened);
 check('the list loaded again, they go under it, in order, and another list’s note is kept', await outcome(), ['h1 h2 -h3 -h4 h5', 'h1 h2 -h3 -h4 h5', 0, 1]);
 await js(`undoStack.length`).then(n => check('...which isn’t for Cmd+Z', n, 0));
-const left = 'h3 h1 h2 h4 h5';
+await noted([note('', 'New task', { id: 'h5' })]);
+await reset(reopened);
+check('...and so does one that was there already', await outcome(), ['h3 h1 h2 -h5 h4', 'h3 h1 h2 -h5 h4', 0, 0]);
+await noted([note('', 'New task', { id: 'h5', from: 'h1' })]);
+await reset(reopened.map(t => t.id === 'h5' ? { ...t, parent: 'h1' } : t));
+check('...though it was under another task before', await outcome(), ['h3 h1 h2 -h5 h4', 'h3 h1 h2 -h5 h4', 0, 0]);
 for (const [label, notes, tasks, kept] of [
   ['an older task of that name is left where it is', [note('One', 'New task')], reopened, 1],
   ['...and one that’s a subtask already', [note('Its subtask', 'New task')], reopened.map(t => t.id === 'h3' ? { ...t, parent: 'h1' } : t), 1],
   ['...and both, if there are two of that name', [note('Its subtask', 'New task')], reopened.map(t => t.id === 'h4' ? { ...t, title: 'Its subtask' } : t), 1],
   ['not at Google yet: it’s looked for again next time', [note('Not there yet', 'New task')], reopened, 1],
   ['...but not for long', [note('Not there yet', 'New task', { when: Date.now() - 120000 })], reopened, 0],
+  ['one that was there already, but has been put under another task since, is left', [note('', 'New task', { id: 'h5' })], reopened.map(t => t.id === 'h5' ? { ...t, parent: 'h1' } : t), 1],
   ['after a week, notes aren’t followed', [note('Its subtask', 'New task', { when: Date.now() - 8 * 864e5 })], reopened, 0],
   ['...and are forgotten, whichever list they’re for', [note('Elsewhere', 'Other', { list: 'L9', when: Date.now() - 8 * 864e5 })], reopened, 0],
 ]) {
@@ -978,11 +1075,16 @@ const tooSoon = await js('lookedAgain.length');
 await wait(1500);
 check('just left, and Google hasn’t made it yet: the list’s loaded again soon after', [tooSoon, await js('lookedAgain')], [0, ['L1']]);
 await js(`reload = realReload; true`);
-await noted([note('Its subtask', 'New task')]);
-await js(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })); true`);
+await noted([note('Its subtask', 'New task', { page: await js('thisPage') }), note('Another tab’s', 'New task', { page: 'another' })]);
+await js(`unanswered = 0; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false })); true`);
 const opened = await js('apart().length');
 await js(`window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); true`);
-check('Back to the page as it was left: it knows where it goes without the note', [opened, await js('apart().length')], [1, 0]);
+check('Back to the page as it was left: it knows where it goes without its note, but another tab’s is kept', [opened, await js('apart().map(function(n) { return n.title; })')], [2, ['Another tab’s']]);
+await noted([note('Its subtask', 'New task', { page: await js('thisPage') })]);
+await js(`window.realStart = startAfresh; window.afresh = 0; startAfresh = function() { afresh++; }; unanswered = 1; window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); true`);
+await wait(6000);
+check('...and if Google’s answer is never heard, it’s loaded afresh, with its notes', [await js('afresh'), await js('apart().length')], [1, 1]);
+await js(`unanswered = 0; startAfresh = realStart; true`);
 await noted([note('Its subtask', 'New task')]);
 await js(`accountHere = 'other@x.com'; localStorage.setItem('tabandtick-account', '"other@x.com"'); localStorage.setItem('tabandtick-accounts', '[{"email":"me@x.com"},{"email":"other@x.com"}]'); true`);
 await reset(reopened);
