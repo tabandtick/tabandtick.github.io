@@ -951,7 +951,7 @@ const closing = () => js(`(function() {
   fetch = function(url, options) { fetched.push(options.method + ' ' + String(url).replace(API, '') + ' ' + (options.body ? JSON.parse(options.body).title : '')); return new Promise(function() {}); };
   flush();
   fetch = realFetch; auth.token = realToken;
-  return [fetched, apart().map(function(n) { return [n.title || n.id, n.under]; })];
+  return [fetched, apart().map(function(n) { return [n.title || n.id, n.under || n.since]; })];
 })()`);
 const unanswered = async tasks => { // Google isn't answering
   await js(`$('.claire .todo').not('[id]').parent().remove(); apart([]); moves = []; true`); // the last test's
@@ -976,7 +976,7 @@ await cdp('Input.insertText', { text: 'ping' });
 await key('Enter');
 await cdp('Input.insertText', { text: 'Milk' });
 await key('Tab');
-check('...and the note has the title the new one’s being made with', await closing(), [['POST lists/L1/tasks Milk'], [['Milk', 'Shop']]]);
+check('...and the note has the title the new one’s being made with, and there’s one of what it’s been changed to', await closing(), [['POST lists/L1/tasks Milk'], [['Shop', { title: 'Shopping' }], ['Milk', 'Shop']]]);
 await js(`send = answeringSend; true`);
 // Back, and typing on before Google's answered
 await unanswered(two);
@@ -1067,6 +1067,20 @@ for (const [label, notes, tasks, kept] of [
   await wait(300);
   check(label, [await js('sent'), await js('apart().length')], [[], kept]);
 }
+// ...and what a new task was changed to as it was being made
+for (const [label, task, found] of [
+  ['a new task changed as the tab closed is changed at Google', {}, true],
+  ['...and if it’s a subtask', { parent: 'h1' }, true],
+  ['...but not an older task of that name', { updated: ago(9e8) }, false],
+]) {
+  await noted([{ list: 'L1', title: 'Second', since: { title: 'Second thoughts', due: '2027-01-05' }, when: Date.now() - 15000 }]);
+  await js(`window.patched = []; window.sendAsUsual = send; send = function(method, path, body) { if (method === 'PATCH') patched.push(path, body); return sendAsUsual.apply(this, arguments); }; true`);
+  await reset(reopened.map(t => t.id === 'h4' ? { ...t, ...task } : t));
+  await wait(300);
+  check(label, [await js(`$('#h4').val()`), await js('patched'), await js('apart().length')],
+    found ? ['Second thoughts', ['lists/L1/tasks/h4', { title: 'Second thoughts', due: '2027-01-05T00:00:00.000Z' }], 0] : ['Second', [], 1]);
+  await js(`send = sendAsUsual; true`);
+}
 await noted([note('Not there yet', 'New task', { when: Date.now() })]);
 await js(`window.realReload = reload; window.lookedAgain = []; reload = function(card) { lookedAgain.push(card[0].list); }; true`);
 await reset(reopened);
@@ -1085,6 +1099,65 @@ await js(`window.realStart = startAfresh; window.afresh = 0; startAfresh = funct
 await wait(6000);
 check('...and if Google’s answer is never heard, it’s loaded afresh, with its notes', [await js('afresh'), await js('apart().length')], [1, 1]);
 await js(`unanswered = 0; startAfresh = realStart; true`);
+// A shared list that's shown from Tab & Tick's server, as it's not in your Google Tasks:
+// closing the tab just after changing it
+await js(`(async function() {
+  window.was = { has: cloud.has, db: cloud.db, jwt: cloud.jwt, send: send };
+  var row = function(id, position) { return { id: id, title: id, status: 'needsAction', position: position }; };
+  var tables = { tasks: [row('One', '3'), row('Two', '5'), row('Three', '7')] }, never = new Promise(function() {});
+  var query = function(answer) {
+    var q = { then: function(ok, no) { return answer.then(ok, no); } };
+    ['select', 'eq', 'is', 'order', 'limit'].forEach(function(name) { q[name] = function() { return q; }; });
+    q.insert = q.update = function() { return query(never); }; // it's not answering yet
+    return q;
+  };
+  var channel = { on: function() { return channel; }, subscribe: function() { return channel; } };
+  var db = {
+    from: function(table) { return query(Promise.resolve({ data: tables[table] || [], count: (tables[table] || []).length })); },
+    rpc: function() { return query(Promise.resolve({ data: [] })); },
+    channel: function() { return channel; }, removeChannel: function() {},
+    realtime: { setAuth: function() { return never; } },
+    auth: { getSession: function() { return Promise.resolve({ data: { session: { user: { id: 'me' } } } }); } }
+  };
+  cloud.has = function() { return true; };
+  cloud.db = function() { return db; };
+  cloud.jwt = function() { return 'a session'; };
+  send = function(method, path, body, done, failed) { shared.request(method, path, body, done || $.noop, failed || $.noop); };
+  var card = $('#cards .card').first();
+  card[0].list = 'cloud:hub';
+  await new Promise(function(done) { send('GET', 'lists/cloud%3Ahub/tasks', null, function(r) { showTasks(card, r.items); done(); }); });
+})()`);
+await js(`focusRow('One')`);
+await key('Enter');
+await cdp('Input.insertText', { text: 'New' });
+await key('Enter');
+await cdp('Input.insertText', { text: 'Its subtask' });
+await key('Tab');
+const last = await js(`(function() { // the rest within a moment of closing it
+  var realFetch = fetch, realToken = auth.token, asked = [], made = $(${rowOf('New')}).children('.todo');
+  auth.token = function() { return 'a token'; };
+  fetch = function(url, options) { asked.push({ method: options.method, url: String(url), keepalive: options.keepalive, row: JSON.parse(options.body) }); return new Promise(function() {}); };
+  $('#One').val('One and a half');
+  made.val('New one');
+  place($('#Three'), $(), made[0].id);
+  removeRow($('#Two'));
+  flush();
+  fetch = realFetch; auth.token = realToken;
+  return asked;
+})()`);
+const atServer = (() => { // what the server then has, starting with those three
+  const tasks = Object.fromEntries([['One', '3'], ['Two', '5'], ['Three', '7']].map(([title, position]) => [title, { id: title, title, position }]));
+  for (const { method, url, row } of last) {
+    const id = method === 'POST' ? row.id : new URL(url).searchParams.get('id').slice(3);
+    if (method === 'POST' || tasks[id]) tasks[id] = { ...tasks[id], ...row };
+  }
+  const under = parent => Object.values(tasks).filter(t => !t.deleted_at && (t.parent || null) === parent).sort((a, b) => a.position < b.position ? -1 : 1);
+  return under(null).map(t => [t.title, ...under(t.id).map(s => '-' + s.title)].join(' ')).join(', ');
+})();
+check('closing the tab just after changing a list shown from Tab & Tick’s server: it all gets there', atServer, 'One and a half, New one -Its subtask -Three');
+check('...in requests that outlive the page, with a new task’s changes in what makes it',
+  [last.every(r => r.keepalive && r.url.startsWith('https://kmaekpihwhuzsbumlafb.supabase.co/rest/v1/tasks')), last.filter(r => r.method === 'POST').map(r => r.row.title)], [true, ['New one', 'Its subtask']]);
+await js(`shared.reset(); cloud.has = was.has; cloud.db = was.db; cloud.jwt = was.jwt; send = was.send; $('#cards .card').first()[0].list = 'L1'; moves = []; hideMessage(); true`);
 await noted([note('Its subtask', 'New task')]);
 await js(`accountHere = 'other@x.com'; localStorage.setItem('tabandtick-account', '"other@x.com"'); localStorage.setItem('tabandtick-accounts', '[{"email":"me@x.com"},{"email":"other@x.com"}]'); true`);
 await reset(reopened);

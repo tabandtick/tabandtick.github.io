@@ -123,6 +123,9 @@ async function person(name, hash = '', first = false) {
     if (result.error) throw new Error(result.error.message);
     cloud.db = function() { return db; };
     cloud.has = function() { return true; };
+    cloud.url = '${API}';
+    cloud.key = '${KEY}';
+    cloud.jwt = function() { return JSON.parse(localStorage.getItem('test-${name}')).access_token; };
     // The server's sync, run by sync_server.ts
     cloud.syncCopy = function(email, list, done) {
       fetch('${SYNC}sync', { method: 'POST', body: JSON.stringify({ list: list, user: '${ids[name]}' }) })
@@ -358,6 +361,21 @@ await eventually('Sam deletes it in Google Tasks: it’s still in Tab & Tick, fr
   ['My Tasks, Food shop', true], 10000);
 await sam.js(`${row('Food shop', 'Butter (salted)')}.siblings('input[type=checkbox]').click(); true`);
 await eventually('changes there still reach Alex', () => seen(alex, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x', 10000);
+// ...even those made just as the tab closes
+await sam.js(`hideMessage(); newTask(${cardOf('Food shop')}); true`);
+await sam.type('Rice');
+await sam.key('Enter');
+await sam.type('Wild');
+await sam.key('Tab');
+await sam.js(`${row('Food shop', 'Brown bread')}.val('Brown bread, uncut'); true`);
+await sam.cdp('Page.navigate', { url: 'about:blank' });
+await eventually('Sam closes the tab just after adding and changing some: the server has them', () => sql(`select string_agg(t.title || coalesce(' under ' || p.title, ''), '; ' order by t.title) from public.tasks t
+  left join public.tasks p on p.list_id = t.list_id and p.id = t.parent where t.list_id = '${listId}' and t.deleted_at is null and t.status = 'needsAction'`), 'Brown bread, uncut; Rice; Wild under Rice');
+await eventually('...and Alex', () => seen(alex, 'Food shop'), 'Rice, -Wild, Brown bread, uncut, -Butter (salted) x, -Seeded x', 10000);
+sql(`set tabandtick.by = '${ids.sam}'; update public.tasks set deleted_at = now() where list_id = '${listId}' and title in ('Rice', 'Wild'); update public.tasks set title = 'Brown bread' where list_id = '${listId}' and title = 'Brown bread, uncut';`);
+await eventually('(they’re put back as they were)', () => seen(alex, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x', 10000);
+await sam.load(base + 'index.html');
+await eventually('(and Sam’s tab is opened again)', () => seen(sam, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x');
 await sam.js(`shareList(${cardOf('Food shop')}[0].list); true`);
 await eventually('the share dialog offers to put it back', () => sam.js(`[$('#share .copy-state span').text(), $('#share .copy-state button').text()]`), ['It’s not in your Google Tasks.', 'Add it back']);
 await sam.js(`$('#share .copy-state button').click(); true`);

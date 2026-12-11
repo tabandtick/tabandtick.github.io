@@ -2477,7 +2477,7 @@ function saveTask(todo) {
   }
   var sent = current(todo);
   el.saving = true;
-  el.sending = sent.title;
+  el.sending = sent;
   api(todo, id ? 'PATCH' : 'POST', id ? '/' + id : placement(todo), changes(todo), function(result) {
     el.saving = el.failed = false;
     el.saved = sent;
@@ -3040,25 +3040,37 @@ var unanswered = 0; // how many of those saving tasks haven't been answered
 
 function flush() {
   if (!signedIn()) return;
+  shared.flush(sendLast);
+  if (undoShown) hideMessage();
+}
+
+function sendLast() {
   var started = session, notes = [];
   var headers = { 'Authorization': 'Bearer ' + auth.token(), 'Content-Type': 'application/json' };
   function url(el) { return API + 'lists/' + encodeURIComponent(el.card[0].list) + '/tasks'; }
   function isSharedRow(el) { return el.card && shared.isCloud(el.card[0].list); }
   // A new task's title at Google, which hasn't been told what's typed since it was sent
-  function titleOf(el) { return el.saving ? el.sending : el.value; }
+  function titleOf(el) { return el.saving ? el.sending.title : el.value; }
   function note(el, more) { // if its task is being made
     var under = byKey(el.parentTask)[0], title = under && $.trim(titleOf(under));
     if (title) notes.push($.extend({ list: el.card[0].list, under: title, when: Date.now(), page: thisPage }, more));
   }
+  var waiting = moves; // which new tasks in a shared list needn't wait for
+  moves = [];
   $('.todo').each(function() {
     var el = this, todo = $(el), id = todo.attr('id'), sent = current(todo);
-    if (isSharedRow(el)) return saveTask(todo); // made in the page at once, and saved below
+    if (isSharedRow(el)) return saveTask(todo); // made in the page at once, and saved by shared.flush
     if (!isUnsaved(todo)) return;
     if (!id && isLocal(el.parentTask)) note(el, { title: titleOf(el) });
-    if (el.saving && !id) return;
+    if (el.saving && !id) { // being made, so what's changed since can't be sent
+      var since = {};
+      $.each(sent, function(key, value) { if (value !== el.sending[key]) since[key] = value; });
+      if (!$.isEmptyObject(since)) notes.push({ list: el.card[0].list, title: el.sending.title, since: since, when: Date.now(), page: thisPage });
+      return;
+    }
     clearTimeout(el.timer);
     el.saving = true;
-    el.sending = sent.title;
+    el.sending = sent;
     unanswered++;
     // (Under a task that isn't saved yet, it's made on its own, and goes under it later:
     // see rejoin)
@@ -3076,9 +3088,12 @@ function flush() {
         el.saving = false;
       });
   });
-  moves = $.grep(moves, function(todo, i) { // leaving those that haven't been sent
+  moves = $.grep(waiting, function(todo, i) { // leaving those that haven't been sent
     var el = todo[0], id = todo.attr('id');
-    if (isSharedRow(el)) return !i;
+    if (isSharedRow(el)) {
+      if (id && !el.deleted && !isLocal(el.parentTask)) api(todo, 'POST', '/' + id + '/move' + placement(todo), null, function() { el.googleParent = el.parentTask; });
+      return !i;
+    }
     if (isLocal(el.parentTask)) { // under a task that isn't made yet: later too
       if (id && !el.deleted) note(el, { id: id, from: el.googleParent });
       return true;
@@ -3096,17 +3111,17 @@ function flush() {
       if (this.id) fetch(url(this) + '/' + this.id, { method: 'DELETE', headers: headers, keepalive: true }).catch(function() {});
     });
   });
-  shared.flush();
-  if (undoShown) hideMessage();
 }
 
 $(window).on('pagehide', flush);
 
-// What was left out of its task as the page closed, as that wasn't at Google yet: a new
-// subtask, made on its own, { list, title, under, when, page }, under being that task's
-// title; or one that was there already, { list, id, from, ... }, from being the task it
-// was under, if any. Kept in this browser for each account, until the list is next loaded
-// (see rejoin) or it's logged out of. Pass them to set them.
+// What couldn't be done as the page closed, as a task wasn't at Google yet. Left out of
+// that task: a new subtask, made on its own, { list, title, under, when, page }, under
+// being the task's title; or one that was there already, { list, id, from, ... }, from
+// being the task it was under, if any. And changed as it was being made: { list, title,
+// since, ... }, title being what it's made with, and since what's to change. Kept in this
+// browser for each account, until the list is next loaded (see rejoin) or it's logged out
+// of. Pass them to set them.
 var thisPage = String(Math.random()).slice(2); // whose notes they are
 
 function apart(notes) {
@@ -3133,7 +3148,7 @@ function startAfresh() {
   location.reload();
 }
 
-// A list just loaded: those go under their tasks, if it's sure which they are.
+// A list just loaded: those go under their tasks, or are changed, if it's sure which they are.
 function rejoin(card, tasks) {
   var notes = apart(), again = false;
   if (!notes.length) return;
@@ -3141,19 +3156,24 @@ function rejoin(card, tasks) {
     var since = Date.now() - note.when;
     if (since > 7 * 864e5) return false;
     if (note.list !== card[0].list) return true;
-    function made(title) { // the only new one called that, if it's not a subtask
+    function made(title) { // the only new one called that (to be moved, not a subtask already)
       var found = $.grep(tasks, function(task) {
         return $.trim(text(task.title)) === $.trim(title) && Date.parse(task.updated) > note.when - 300000; // (clocks differ)
       });
-      return found.length === 1 && !found[0].parent ? byKey(found[0].id) : $();
+      return found.length === 1 && (note.since || !found[0].parent) ? byKey(found[0].id) : $();
     }
     function still() { // the one that was there already, if it's where it was
       return $.grep(tasks, function(task) { return task.id === note.id && (task.parent || '') === (note.from || ''); }).length ? byKey(note.id) : $();
     }
-    var todo = note.id ? still() : made(note.title), parent = made(note.under);
+    var todo = note.id ? still() : made(note.title), parent = note.since ? todo : made(note.under);
     if (!todo.length || !parent.length) { // Google may not have made them yet
       again = again || since < 10000;
       return since < 60000;
+    }
+    if (note.since) {
+      setValues(todo, $.extend(current(todo), note.since));
+      saveTask(todo);
+      return false;
     }
     if (subtaskRows(todo).length) return false;
     withoutUndo(function() {
