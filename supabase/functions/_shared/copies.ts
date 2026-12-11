@@ -589,21 +589,25 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   // ---- Then Google's
   // Deleting a task there deletes its subtasks too, so any that are staying come out first
   // (and go where they belong below)
+  const out = new Set<string>(); // google ids
   for (const t of open) {
     if (!t.parent || !deletes.has(t.parent) || deletes.has(t.id) || !live(hubOf(t.id))) continue;
     const answer = await g('POST', `lists/${enc(tasklist)}/tasks/${enc(t.id)}/move`);
-    if (answer.status !== 404) ok(answer, 'move task');
+    if (answer.status === 404) continue;
+    ok(answer, 'move task');
+    out.add(t.id);
   }
-  // A completed subtask taken out of its task in the hub comes out there too: it isn't put
-  // in order below, and would go when the task's deleted
+  // So does a completed one, or if it's been taken out of its task in the hub: it isn't
+  // put in order below, and would go when the task's deleted
   const inOpen = new Map(open.map((t) => [t.id, t]));
   let again = false;
   for (const l of links.values()) {
     const h = live(l.task_id), from = l.base.parent;
-    if (!h || !l.google_id || !from || h.parent === from || !moved(h, l)) continue;
-    const t = inOpen.get(l.google_id), parentGoogle = before.get(from)?.google_id ?? '';
+    if (!h || !l.google_id || !from || out.has(l.google_id)) continue;
+    const t = inOpen.get(l.google_id), parentGoogle = before.get(from)?.google_id ?? '', goes = deletes.has(parentGoogle);
+    if (!goes && (h.parent === from || !moved(h, l))) continue; // still in its task
     if (t && t.parent !== parentGoogle) continue; // taken out in Google
-    if (h.status !== 'completed' && (t || !deletes.has(parentGoogle))) continue; // open: put in order below
+    if (h.status !== 'completed' && (t || !goes)) continue; // open: put in order below
     const answer = await g('POST', `lists/${enc(tasklist)}/tasks/${enc(l.google_id)}/move`);
     if (answer.status !== 404 && answer.status !== 400) {
       ok(answer, 'move task');
