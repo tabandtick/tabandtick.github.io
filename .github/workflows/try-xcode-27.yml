@@ -1,0 +1,51 @@
+name: Try Xcode 27
+on:
+  push:
+    branches: [xcode-27]
+permissions:
+  contents: read
+jobs:
+  links:
+    runs-on: xcode-27
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.17.0
+      - name: Start the simulator
+        run: |
+          id=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for r in sorted(d, reverse=True) for x in d[r] if x['name']=='iPhone 18 Pro'][0])")
+          echo "SIM=$id" >> "$GITHUB_ENV"; xcrun simctl boot "$id"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen
+      # The app, showing try/site instead of tabandtick.com, and letting it stand in for Google's sign-in
+      - run: |
+          cd mobile
+          sed -i '' "s#https://tabandtick.com/#http://localhost:8080/#; s#message.url.startsWith('https://accounts.google.com/')#message.url.startsWith('http')#" App.tsx
+          git diff --stat; npm ci; CI=1 npx expo prebuild --platform ios
+      - name: Build it for the simulator
+        run: |
+          cd mobile
+          xcodebuild -workspace ios/*.xcworkspace -scheme TabTick -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || { grep -nE "error:" "$RUNNER_TEMP/xcodebuild.log" | head -30; exit 1; }
+          app=$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1)
+          ls "$app" "$app/PlugIns"; grep -o "AddTaskIntent" -r "$app/Metadata.appintents" | sort | uniq -c
+          xcrun simctl bootstatus "$SIM" | tail -1; xcrun simctl install "$SIM" "$app"
+      - name: Try its links
+        run: |
+          cd try && python3 site/serve.py & sleep 2; curl -s localhost:8080/ | head -1
+          cd try && xcodegen generate -q
+          xcodebuild test -project Look.xcodeproj -scheme Look -destination "id=$SIM" -derivedDataPath "$RUNNER_TEMP/look" -resultBundlePath "$RUNNER_TEMP/r.xcresult" CODE_SIGN_IDENTITY=- > "$RUNNER_TEMP/test.log" 2>&1; end=$?
+          grep -nE "error:|Test Case.*(passed|failed)|TREE|\*\* TEST" "$RUNNER_TEMP/test.log" | cut -c1-400; [ $end = 0 ] || tail -60 "$RUNNER_TEMP/test.log" | cut -c1-300
+          exit $end
+      - if: always()
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$RUNNER_TEMP/shots"; ls ~/Library/Logs/DiagnosticReports | grep -i tabtick && echo CRASHED || echo "no crash reports"; cp "$RUNNER_TEMP/test.log" "$RUNNER_TEMP/shots/" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 1
