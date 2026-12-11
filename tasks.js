@@ -370,6 +370,8 @@ function showLists() {
 
 // ---- On a phone: a tab for each list shown, and only the chosen list's card, as in
 // Google's Tasks app. The tabs are always made; the stylesheet shows them on phones.
+// Phones have no sidebar, so once a list is hidden, a last tab opens the lists' panel,
+// where it can be ticked to show it again.
 
 function chosenTab(id) {
   try {
@@ -386,7 +388,11 @@ function showTabs() {
     var list = findList(this.list) || {}, on = this.list === want;
     return $('<button type="button" role="tab" class="tab"></button>').attr({ 'data-list': this.list, 'aria-selected': String(on) })
       .toggleClass('on', on).append($('<span class="label"></span>').text(list.title || ''), list.shared ? $(PEOPLE).attr('aria-hidden', 'true') : null)[0];
-  }).get(), $('<button type="button" class="tab new-list-tab"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>New list</button>'));
+  }).get(), $('<button type="button" class="tab new-list-tab"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>New list</button>'),
+  lists.some(function(list) { return isHidden(list.id); })
+    ? $('<button type="button" class="tab hidden-tab" aria-controls="side"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/><path d="M4 4l16 16"/></svg>Hidden lists</button>')
+      .attr('aria-expanded', String($('body').hasClass('side-open')))
+    : null);
   var on = $('#list-tabs .tab.on')[0];
   if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   shared.showing(); // a shared list on screen, or no longer
@@ -472,6 +478,7 @@ function finishRemovals() {
 function showList(id, show) {
   if (show) {
     hiddenLists($.grep(hiddenLists(), function(other) { return other !== id; }));
+    chosenTab(id); // on a phone, the list just shown is the one on screen
     return showLists();
   }
   settle('Hide anyway', function() {
@@ -916,6 +923,7 @@ function openLink() {
 
 function showOpened(list) {
   bringUp(list.id);
+  if ($('#message span').text() === ALLOW_ASK) return; // asked once a visit, so it stays
   showMessage('Opened “' + list.title + '”.', null, null, 4000);
 }
 

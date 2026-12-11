@@ -1820,6 +1820,26 @@ check('each account has its own hidden lists', await js(`$('#lists input').map(f
 await js(`switchAccount('sam@example.com'); true`);
 await wait(400);
 check('...and Sam’s stay hidden', [await js(`$('#lists input').map(function() { return this.checked; }).get()`), await js(`$('#none-shown').is(':visible')`)], [[false], true]);
+// A phone has no sidebar: a last tab opens the lists, to show a hidden one again
+await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+await wait(300);
+const phoneTabs = () => js(`$('#list-tabs .tab:visible').map(function() { return $(this).text(); }).get()`);
+check('on a phone, a hidden list leaves a Hidden lists tab', await phoneTabs(), ['New list', 'Hidden lists']);
+await click(...(await box(`$('#list-tabs .hidden-tab')[0]`)).slice(0, 2));
+check('...which opens the lists, under the tabs', await js(`[$('#side').is(':visible'), $('#side')[0].getBoundingClientRect().top >= $('#list-tabs')[0].getBoundingClientRect().bottom, $('.hidden-tab').attr('aria-expanded')]`),
+  [true, true, 'true']);
+await click(...(await box(`$('#lists input')[0]`)).slice(0, 2));
+await wait(300);
+check('...where ticking it shows it, on screen, and the tab goes', [await phoneTabs(), await js(`$('#list-tabs .tab.on').text()`), await js(`$('#none-shown').is(':visible')`)],
+  [['sam’s list', 'New list'], 'sam’s list', false]);
+await click(...(await box(`$('#header h1')[0]`)).slice(0, 2));
+check('tapping outside closes them', await js(`$('#side').is(':visible')`), false);
+await click(...(await box(`$('.card.current .card-head .more')[0]`)).slice(0, 2));
+await click(...(await box(`$('.card.current [data-list-do=hide]')[0]`)).slice(0, 2));
+await wait(300);
+check('hidden on the phone itself, it’s under Hidden lists again', await phoneTabs(), ['New list', 'Hidden lists']);
+await cdp('Emulation.clearDeviceMetricsOverride');
+await wait(200);
 await js(`logOut(); true`);
 await wait(400);
 check('logging out of one goes to the other', await accountsNow(), { lists: 'alex’s list', others: [], me: 'alex@example.com', all: ['alex@example.com'] });
@@ -2078,6 +2098,8 @@ await js(`opened = []; tabandtickApp.tell({ type: 'open', list: 'gone' }); taban
 check('a list that isn’t here (another account’s, or deleted): just the list on screen', await js('opened'), ['new task in L1']);
 await js(`opened = []; showOpened({ id: 'L3', title: 'Three' }); true`);
 check('a shared list’s link, on a phone, shows that list', [await js('opened'), await js(`$('#message span').text()`)], [['show L3', 'tab L3'], 'Opened “Three”.']);
+await js(`opened = []; showMessage(ALLOW_ASK, 'Allow', function() {}, 30000); showOpened({ id: 'L3', title: 'Three' }); true`);
+check('...but if the server’s permission was asked for first, that stays, as it’s asked once a visit', [await js('opened'), await js(`$('#message span').text() === ALLOW_ASK`)], [['show L3', 'tab L3'], true]);
 await js(`hideMessage(); true`);
 await js(`$.each(realOpen, function(name, f) { window[name] = f; }); true`);
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeApp.result.identifier });
