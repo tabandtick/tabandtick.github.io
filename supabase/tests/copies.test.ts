@@ -438,6 +438,21 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     }
   });
 
+  await t.step('...and one completed as it\'s deleted with its task, as an edit beats a delete', async () => {
+    for (const inGoogle of [false, true]) for (const first of [ALEX, SAM]) {
+      const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
+      const candles = await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles' });
+      await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Cake', '  Candles']);
+      await as(SAM, `update public.tasks set deleted_at = now() where list_id = '${list}' and title in ('Cake', 'Candles') and deleted_at is null`);
+      if (inGoogle) fake.tick(A, shop.id, 'Candles'); // in Google's own apps, or Tab & Tick
+      else await fake.as(A, 'PATCH', `lists/${shop.id}/tasks/${candles.id}`, { status: 'completed' });
+      await sync(first);
+      await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'x Candles']);
+      await fake.as(A, 'DELETE', `lists/${shop.id}/tasks/${fake.find(A, shop.id, 'Candles').id}`);
+      await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+    }
+  });
+
   await t.step('...though Google won\'t move it', async () => {
     const cake = await fake.as(A, 'POST', `lists/${shop.id}/tasks?previous=${fake.find(A, shop.id, 'Jam').id}`, { title: 'Cake' });
     await fake.as(A, 'POST', `lists/${shop.id}/tasks?parent=${cake.id}`, { title: 'Candles', status: 'completed' });
