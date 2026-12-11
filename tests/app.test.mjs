@@ -2098,6 +2098,8 @@ await js(`opened = []; tabandtickApp.tell({ type: 'open', list: 'gone' }); taban
 check('a list that isn’t here (another account’s, or deleted): just the list on screen', await js('opened'), ['new task in L1']);
 await js(`opened = []; showOpened({ id: 'L3', title: 'Three' }); true`);
 check('a shared list’s link, on a phone, shows that list', [await js('opened'), await js(`$('#message span').text()`)], [['show L3', 'tab L3'], 'Opened “Three”.']);
+await js(`opened = []; showMessage(ALLOW_ASK, 'Allow', function() {}, 30000); showOpened({ id: 'L3', title: 'Three' }); true`);
+check('...but if the server’s permission was asked for first, that stays, as it’s asked once a visit', [await js('opened'), await js(`$('#message span').text() === ALLOW_ASK`)], [['show L3', 'tab L3'], true]);
 await js(`hideMessage(); true`);
 await js(`$.each(realOpen, function(name, f) { window[name] = f; }); true`);
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeApp.result.identifier });

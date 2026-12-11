@@ -923,6 +923,7 @@ function openLink() {
 
 function showOpened(list) {
   bringUp(list.id);
+  if ($('#message span').text() === ALLOW_ASK) return; // asked once a visit, so it stays
   showMessage('Opened “' + list.title + '”.', null, null, 4000);
 }
 
