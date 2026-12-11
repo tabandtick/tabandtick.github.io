@@ -65,17 +65,27 @@ jobs:
           dashboard="https://chrome.google.com/webstore/devconsole/$PUBLISHER_ID/$ITEM_ID/edit/status"
           last=$(cat last-seen.txt 2>/dev/null || true)
 
-          token=$(curl -sS https://oauth2.googleapis.com/token \
+          # An error isn't news, as Google may only be busy: it's asked again next hour
+          later() {
+            echo "::warning::$1, so nothing was checked"
+            exit 0
+          }
+          answer=$(curl -sS https://oauth2.googleapis.com/token \
             --data-urlencode "client_id=$CLIENT_ID" --data-urlencode "client_secret=$CLIENT_SECRET" \
-            --data-urlencode "refresh_token=$REFRESH_TOKEN" --data-urlencode grant_type=refresh_token | jq -r '.access_token // empty')
+            --data-urlencode "refresh_token=$REFRESH_TOKEN" --data-urlencode grant_type=refresh_token) || later "Google couldn't be reached"
+          token=$(echo "$answer" | jq -r '.access_token // empty') || later "Google didn't answer properly"
           if [ -z "$token" ]; then
+            case $(echo "$answer" | jq -r '.error // empty') in
+              invalid_grant|invalid_client|unauthorized_client) ;; # the secrets are wrong
+              *) later "Google didn't sign it in" ;;
+            esac
             now="signed-out"
             [ "$last" != "$now" ] && email "Tab & Tick store check can't sign in" "The hourly check couldn't sign in to the Chrome Web Store. The CWS_ secrets may need a new refresh token."
             echo "$now" > last-seen.txt
             exit 0
           fi
           echo "::add-mask::$token"
-          status=$(curl -sS -H "Authorization: Bearer $token" "$API/v2/publishers/$PUBLISHER_ID/items/$ITEM_ID:fetchStatus") || exit 0
+          status=$(curl -sS --fail -H "Authorization: Bearer $token" "$API/v2/publishers/$PUBLISHER_ID/items/$ITEM_ID:fetchStatus") || later "The store didn't answer"
           live=$(echo "$status" | jq -r '.publishedItemRevisionStatus.distributionChannels[0].crxVersion // empty')
           submitted=$(echo "$status" | jq -r '.submittedItemRevisionStatus.distributionChannels[0].crxVersion // empty')
           state=$(echo "$status" | jq -r '.submittedItemRevisionStatus.state // empty')

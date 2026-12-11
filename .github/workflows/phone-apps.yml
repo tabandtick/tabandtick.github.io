@@ -8,7 +8,7 @@
 # Needs the repository secret EXPO_TOKEN: an access token for the Startbook Expo account,
 # which keeps what the apps are signed with. The logs are public, so eas-cli must be 28 or
 # later (older ones print the signing keys if a build fails), and what looks like a key
-# is hidden as well.
+# is hidden as well (hide-keys.pl).
 
 name: Build the phone apps
 
@@ -37,7 +37,6 @@ defaults:
 
 env:
   EAS: eas-cli@28.2.0
-  HIDE: 'BEGIN { $| = 1 } s{[A-Za-z0-9+/=]{150,}}{[hidden]}g'
 
 jobs:
   iphone:
@@ -58,7 +57,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           npx --yes "$EAS" build --local --platform ios --profile production --non-interactive \
-            --output "$RUNNER_TEMP/app.ipa" 2>&1 | perl -pe "$HIDE"
+            --output "$RUNNER_TEMP/app.ipa" 2>&1 | perl "$GITHUB_WORKSPACE/.github/hide-keys.pl"
 
       - name: Check it
         run: |
@@ -79,7 +78,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           npx --yes "$EAS" submit --platform ios --profile production --non-interactive \
-            --path "$RUNNER_TEMP/app.ipa" 2>&1 | perl -pe "$HIDE"
+            --path "$RUNNER_TEMP/app.ipa" 2>&1 | perl "$GITHUB_WORKSPACE/.github/hide-keys.pl"
 
   android:
     if: inputs.app != 'iphone'
@@ -103,7 +102,7 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           npx --yes "$EAS" build --local --platform android --profile production --non-interactive \
-            --output "$RUNNER_TEMP/app.aab" 2>&1 | perl -pe "$HIDE"
+            --output "$RUNNER_TEMP/app.aab" 2>&1 | perl "$GITHUB_WORKSPACE/.github/hide-keys.pl"
 
       - name: Check it
         run: |
@@ -116,4 +115,4 @@ jobs:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: |
           npx --yes "$EAS" submit --platform android --profile production --non-interactive \
-            --path "$RUNNER_TEMP/app.aab" 2>&1 | perl -pe "$HIDE"
+            --path "$RUNNER_TEMP/app.aab" 2>&1 | perl "$GITHUB_WORKSPACE/.github/hide-keys.pl"
