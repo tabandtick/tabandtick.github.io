@@ -372,7 +372,7 @@ await sam.cdp('Page.navigate', { url: 'about:blank' });
 await eventually('Sam closes the tab just after adding and changing some: the server has them', () => sql(`select string_agg(t.title || coalesce(' under ' || p.title, ''), '; ' order by t.title) from public.tasks t
   left join public.tasks p on p.list_id = t.list_id and p.id = t.parent where t.list_id = '${listId}' and t.deleted_at is null and t.status = 'needsAction'`), 'Brown bread, uncut; Rice; Wild under Rice');
 await eventually('...and Alex', () => seen(alex, 'Food shop'), 'Rice, -Wild, Brown bread, uncut, -Butter (salted) x, -Seeded x', 10000);
-sql(`update public.tasks set deleted_at = now() where list_id = '${listId}' and title in ('Rice', 'Wild'); update public.tasks set title = 'Brown bread' where list_id = '${listId}' and title = 'Brown bread, uncut';`);
+sql(`set tabandtick.by = '${ids.sam}'; update public.tasks set deleted_at = now() where list_id = '${listId}' and title in ('Rice', 'Wild'); update public.tasks set title = 'Brown bread' where list_id = '${listId}' and title = 'Brown bread, uncut';`);
 await eventually('(they’re put back as they were)', () => seen(alex, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x', 10000);
 await sam.load(base + 'index.html');
 await eventually('(and Sam’s tab is opened again)', () => seen(sam, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x');
