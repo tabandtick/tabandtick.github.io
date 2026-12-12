@@ -2555,19 +2555,34 @@ function saveTask(todo) {
     el.parentTask = undefined; // it went
     todo.parent().removeClass('subtask');
   }
-  var sent = current(todo);
+  var sent = current(todo), body = changes(todo);
   el.saving = true;
   el.sending = sent;
-  api(todo, id ? 'PATCH' : 'POST', id ? '/' + id : placement(todo), changes(todo), function(result) {
+  api(todo, id ? 'PATCH' : 'POST', id ? '/' + id : placement(todo), body, function(result) {
     el.saving = el.failed = false;
     el.saved = sent;
     if (!id) nowMade(todo, result);
+    if (body.due === null && result && result.due) keptDate(todo, result.due.slice(0, 10));
     saveTask(todo); // it may have changed while saving
   }, function(status) {
     el.saving = false;
     el.failed = true;
     if (!el.gone) showFailure('Could not save your changes.', status, saveAll);
   });
+}
+
+// Google says yes to clearing a repeating task's date, but keeps it: a repeat needs one.
+// So it's put back, unless another date has been chosen since, and why is said.
+function keptDate(todo, day) {
+  todo[0].saved.due = day;
+  var due = todo.parent().find('.due');
+  if (!due.val()) {
+    due.val(day);
+    renderMeta(todo.parent());
+  }
+  var text = '“' + (todo.val() || 'This task') + '” repeats, so Google Tasks keeps its date. To clear it, stop it repeating there.';
+  if (undoShown || ($('#message').is(':visible') && $('#message button').is(':visible'))) announce(text); // not over Undo, Retry or Log in
+  else showMessage(text, null, null, 8000);
 }
 
 // Save a new task that others are waiting for. If it couldn't be, that's for Retry: asking
