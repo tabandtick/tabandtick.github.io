@@ -839,6 +839,34 @@ await touch('touchStart', h[0], h[1]);
 for (const y of [h[1] + 15, (h[1] + below[3]) / 2, below[3] - 3]) await touch('touchMove', h[0], y);
 await touch('touchEnd'); await wait(200);
 check('dragging by the handle with a finger moves the task', (await s()).order, before.join(' '));
+// A phone has no handle: holding a task and then moving drags it, as in Google Tasks' app
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await js(`window.wasCurrent = $('#cards .card').first().hasClass('current'); $('#cards .card').first().addClass('current'); document.body.style.paddingBottom = '2000px'; window.scrollTo(0, 0); true`); // room to scroll
+  await wait(300);
+  check('a phone shows no handle', await js(`$(${rowOf('Alpha')}).children('.handle').is(':visible')`), false);
+  const order = async () => (await s()).order.split(' ');
+  const moved = (list, title, after) => { const l = list.filter(x => x !== title); l.splice(l.indexOf(after) + 1, 0, title); return l.join(' '); };
+  let was = await order();
+  const last = was[was.length - 1];
+  let [hx, hy] = await at(was[0]), end = await box(rowOf(last));
+  await touch('touchStart', hx, hy);
+  await wait(650);
+  check('holding a task on a phone picks it', [(await s()).picked, await bar()], [was[0], '1 selected']);
+  for (const y of [hy + 15, (hy + end[3]) / 2, end[3] - 3]) await touch('touchMove', hx, y);
+  check('...and moving then drags it: a line shows where it’ll go, the page stays put, and it’s no longer picked',
+    [await js(`$('#drop-line').is(':visible')`), await js('window.scrollY'), (await s()).picked, await bar()], [true, 0, '', 'hidden']);
+  await touch('touchEnd'); await wait(200);
+  check('...and lifting the finger puts it there, with no keyboard', [(await s()).order, (await s()).focus.split(':')[0]], [moved(was, was[0], last), 'UL']);
+  was = await order();
+  [hx, hy] = await at(was[1]);
+  await touch('touchStart', hx, hy);
+  for (const y of [hy - 20, hy - 40]) await touch('touchMove', hx, y);
+  await touch('touchEnd'); await wait(650);
+  check('a quick swipe still scrolls the page, and drags and picks nothing', [await js('window.scrollY > 0'), (await s()).order, (await s()).picked], [true, was.join(' '), '']);
+  await js(`if (!wasCurrent) $('#cards .card').first().removeClass('current'); document.body.style.paddingBottom = ''; window.scrollTo(0, 0); true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+}
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 
 // ---- The line under a task with a date or notes is shown as the list loads
