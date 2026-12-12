@@ -385,6 +385,28 @@ body:not(.can-switch) .switch-only {
   }
 }
 
+/* On a phone, the list swiped to slides in from that side */
+@keyframes from-right {
+  from {
+    transform: translateX(48px);
+    opacity: 0.5;
+  }
+}
+
+@keyframes from-left {
+  from {
+    transform: translateX(-48px);
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #cards .card.from-left,
+  #cards .card.from-right {
+    animation: none !important;
+  }
+}
+
 /* Read by screen readers, not shown */
 .sr-only {
   position: absolute;
@@ -2041,9 +2063,19 @@ dialog input:focus {
     content: '';
   }
 
-  /* Room under the last task for the button */
+  /* Room under the last task for the button. Swiping sideways goes to another list, so
+     the browser keeps only up and down, and zooming. */
   .signed-in #cards {
     padding-bottom: 88px;
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .signed-in #cards .card.from-right {
+    animation: from-right 0.2s ease-out;
+  }
+
+  .signed-in #cards .card.from-left {
+    animation: from-left 0.2s ease-out;
   }
 
   .signed-in #fab {
