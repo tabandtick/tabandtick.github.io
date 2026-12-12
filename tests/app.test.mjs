@@ -1755,6 +1755,10 @@ check('swiping between lists: no page errors', pageErrors, []);
     ['Cherry -Zebra sub date 10 date 9 Banana apple', 'Date']);
   check('...with a heading over each day, overdue ones under Past', await groups(),
     ['Past: Cherry', 'Today: date 10', (await js(`dayName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']);
+  check('...and only an overdue task’s date shown under it, as the heading says it', await js(`cardFor('${list}').find('.claire .meta:visible').map(function() { return $(this).text(); }).get()`),
+    [await js(`'Overdue: ' + dayName('${dayIso(-3).slice(0, 10)}')`)]);
+  check('a date in another year is written out, as Google Tasks does', await js(`groupName((new Date().getFullYear() + 1) + '-01-01')`),
+    await js(`new Date(new Date().getFullYear() + 1, 0, 1).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })`));
   await sortBy('title');
   check('sorting by title: A to Z, whatever the case, numbers by value, no headings', [await order(), await groups(), await ticked()],
     ['apple Banana Cherry -Zebra sub date 9 date 10', [], 'Title']);

@@ -1481,9 +1481,10 @@ li.menu-open .menu {
   content: '';
 }
 
-/* A list sorted by date has a heading over each day's tasks, overdue ones under Past */
+/* A list sorted by date has a heading over each day's tasks, overdue ones under Past,
+   as Google Tasks has: measured on its page */
 .claire li[data-group] {
-  margin-top: 34px;
+  margin-top: 28px;
 }
 
 .claire li[data-group]:before {
@@ -1492,13 +1493,28 @@ li.menu-open .menu {
   left: 16px;
   padding-bottom: 6px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.1px;
   content: attr(data-group);
 }
 
 .claire li[data-group='Past']:before {
   color: var(--red);
+}
+
+.claire li[data-group='Today']:before {
+  color: var(--accent);
+}
+
+/* ...so a task's date is only shown if it's overdue */
+.card[data-sorted='date'] .claire .when:not(.overdue) {
+  display: none;
+}
+
+.card[data-sorted='date'] .claire .meta:not(:has(.overdue, .preview:not(:empty))) {
+  display: none !important; /* over renderMeta's */
 }
 
 .searching .claire li[data-group] {

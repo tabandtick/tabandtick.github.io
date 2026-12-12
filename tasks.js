@@ -1478,7 +1478,7 @@ function inMyOrder(card, tries) {
 // that Google's order has no place for yet, stay where they are.
 function sortRows(card, now, mine) {
   var how = sortOf(card) || (mine ? 'mine' : ''), open = card.find('.claire');
-  card.toggleClass('sorted', !!sortOf(card));
+  card.toggleClass('sorted', !!sortOf(card)).attr('data-sorted', sortOf(card) || null);
   card.find('[data-sort]').each(function() { $(this).attr('aria-checked', String($(this).attr('data-sort') === sortOf(card))); });
   if (!now && (typeof drag !== 'undefined' && drag || $.contains(open[0], document.activeElement))) return;
   open.children('[data-group]').removeAttr('data-group');
@@ -1513,9 +1513,17 @@ function sortRows(card, now, mine) {
   var group = null;
   $.each(sorted, function(i, f) { // a heading over each day, as in Google Tasks: overdue ones under Past
     if (!f.made) return;
-    var name = !f.due ? 'No date' : f.due < today ? 'Past' : dayName(f.due);
+    var name = !f.due ? 'No date' : f.due < today ? 'Past' : groupName(f.due);
     if (name !== group) $(f.rows[0]).attr('data-group', group = name);
   });
+}
+
+// As Google Tasks names them: Today, Tomorrow, Thu 17 Dec, or 1 January 2027 in
+// another year.
+function groupName(due) {
+  var d = due.split('-');
+  if (+d[0] === new Date().getFullYear()) return dayName(due);
+  return new Date(d[0], d[1] - 1, d[2]).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 // Show the list as Google now has it, unless that would lose something. Says
