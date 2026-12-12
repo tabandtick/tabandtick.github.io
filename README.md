@@ -13,6 +13,8 @@ server or build step. Not made or endorsed by Google.
   task until that is completed too, and reopening it reopens that.
 - **Editing a task** shows its details under it: notes, and **Today**, **Tomorrow** or
   any date as its due date. Elsewhere a line shows the date and the start of the notes.
+  A task made from an email in Gmail shows the email under it, to open it, as do ones
+  from a Keep note or a Chat message.
 - **The dots on the right** of a row open its menu: notes and due date, subtasks,
   moving and deleting.
 - **Delete** in the menu deletes a task and any subtasks, and moves on to the next.
