@@ -1501,6 +1501,100 @@ check('...and deleting the last one goes to the end of the last open task, above
 await js(`window.send = realSend; hideMessage(); true`);
 check('moving completed tasks: no page errors', pageErrors, []);
 
+// ---- Deleting a repeating task. Google's API doesn't say a task repeats, and adds the
+// next one as soon as one is deleted; deleting a list that holds one deletes them all, as
+// Google's own Delete does. A fake of that Google: tasks with a series repeat daily.
+await js(`(function() {
+  finishRemovals(); // those from before, to the Google they were for
+  var dayAfter = function(due) { return new Date(Date.parse(due) + 864e5).toISOString().slice(0, 10) + 'T00:00:00.000Z'; };
+  window.fakeSend = function(method, path, body, done, failed) {
+    var p = decodeURIComponent(path), q = new URLSearchParams(p.split('?')[1] || ''), m;
+    var reply = function(result) { setTimeout(function() { if (done) done(result); }, 10); };
+    var live = function() { return g.tasks.filter(function(t) { return !t.deleted; }); };
+    var find = function(id) { return g.tasks.find(function(t) { return t.id === id; }); };
+    if (method !== 'GET') g.calls.push(method + ' ' + p + (body && body.title ? ' ' + body.title : ''));
+    if (method === 'GET' && (m = p.match(/^lists\\/(\\w+)\\/tasks\\?/))) return reply({ items: live().filter(function(t) {
+      return t.list === m[1] && (q.get('showCompleted') === 'true' || t.status === 'needsAction');
+    }) });
+    if (method === 'DELETE' && (m = p.match(/^lists\\/\\w+\\/tasks\\/(\\w+)$/))) {
+      var gone = find(m[1]) || {};
+      gone.deleted = true;
+      if (gone.series) g.tasks.push({ id: 'r' + (++g.made), title: gone.title, due: dayAfter(gone.due), status: 'needsAction', list: gone.list, series: gone.series, position: '0' });
+      return reply();
+    }
+    if (method === 'POST' && p === 'users/@me/lists') return reply({ id: 'T' + (++g.made), title: body.title });
+    if (method === 'POST' && (m = p.match(/^lists\\/\\w+\\/tasks\\/(\\w+)\\/move\\?destinationTasklist=(\\w+)$/))) {
+      if (g.refuseMove) return setTimeout(function() { failed(500); }, 10);
+      find(m[1]).list = m[2];
+      return reply({ id: m[1] });
+    }
+    if (method === 'DELETE' && (m = p.match(/^users\\/@me\\/lists\\/(\\w+)$/))) {
+      var series = live().filter(function(t) { return t.list === m[1]; }).map(function(t) { return t.series; });
+      g.tasks.forEach(function(t) { if (t.list === m[1] || (t.series && series.indexOf(t.series) >= 0)) t.deleted = true; });
+      return reply();
+    }
+    if (method === 'PATCH') return reply(body);
+  };
+  window.wasShared = shared.isShared;
+})(); true`);
+// Google's tasks: those with shown false were added elsewhere, and aren't on screen yet
+const repeating = tasks => js(`(function() {
+  window.g = { tasks: ${JSON.stringify(tasks)}.map(function(t) { t.list = 'L1'; return t; }), calls: [], made: 0 };
+  send = fakeSend;
+  var c = cardFor('L1');
+  c.find('.claire, .done-list').empty();
+  showTasks(c, g.tasks.filter(function(t) { return t.status === 'needsAction' && t.shown !== false; }));
+  c.find('.done-list').append(rows(c, g.tasks.filter(function(t) { return t.status === 'completed'; })));
+  c[0].doneShown = doneDays.length; c[0].doneWaiting = []; c[0].pendingDone = {};
+  if (!c.find('.done').hasClass('open')) toggleDone(c);
+  sortDone(c);
+  undoStack = []; hideMessage();
+  return true;
+})()`);
+const google = () => js(`g.tasks.filter(function(t) { return !t.deleted; }).map(function(t) { return t.id; })`);
+async function deleteRepeating(title, meanwhile = 'true') {
+  await js(`deleteAndMoveOn($(${rowOf(title)}).children('.todo')); true`);
+  await wait(100); // it looks at the list first, while it can still be undone
+  await js(meanwhile);
+  await js('finishRemovals(); true'); // rather than wait out the time to undo
+  await wait(400);
+}
+const water = [
+  { id: 'w0', title: 'Water plants', due: dayIso(-1), status: 'completed', completed: dayIso(-1), series: 'w' },
+  { id: 'w1', title: 'Water plants', due: dayIso(0), status: 'needsAction', series: 'w', position: '1' },
+  { id: 'p1', title: 'Pay rent', due: dayIso(0), status: 'needsAction', position: '2' }];
+await repeating(water);
+await deleteRepeating('Water plants');
+check('deleting a repeating task: Google adds the next, which goes into a list of its own, which is deleted', await js('g.calls'),
+  ['DELETE lists/L1/tasks/w1', 'POST users/@me/lists Deleting a repeating task', 'POST lists/L1/tasks/r1/move?destinationTasklist=T2', 'DELETE users/@me/lists/T2']);
+check('...which deletes all of it, as Google’s own Delete does, and says so', [await google(), await js(`$('#message span').text()`)],
+  [['p1'], '“Water plants” repeats, so all of it is deleted, past and future.']);
+const afterRepeat = await cardState();
+check('...and the one ticked yesterday goes from Completed too', [afterRepeat.open, afterRepeat.done], ['Pay rent', '']);
+await repeating([
+  { id: 'p1', title: 'Pay rent', due: dayIso(0), status: 'needsAction', position: '1' },
+  { id: 'p2', title: 'Pay rent', due: dayIso(30), status: 'needsAction', position: '2', shown: false }]);
+await deleteRepeating('Pay rent', `(function() { // made here meanwhile
+  var made = { id: 'n9', title: 'Pay rent', due: '${dayIso(1)}', status: 'needsAction', list: 'L1', position: '0' };
+  g.tasks.push(made);
+  cardFor('L1').find('.claire').append(rows(cardFor('L1'), [made]));
+  return true;
+})()`);
+check('a task that doesn’t repeat is only deleted: not one with its title and a later date added elsewhere, or here meanwhile',
+  [await js('g.calls'), await google()], [['DELETE lists/L1/tasks/p1'], ['p2', 'n9']]);
+await repeating(water);
+await js(`g.refuseMove = true; true`);
+await deleteRepeating('Water plants');
+check('if the next one can’t be deleted, the list made for it is, and it’s shown',
+  [await js('g.calls.slice(-1)'), await js(`$('#message span').text().replace(/ Google said:.*/, '')`), (await cardState()).open],
+  [['DELETE users/@me/lists/T2'], '“Water plants” repeats, and Google added the next one, which couldn’t be deleted.', 'Water plants Pay rent']);
+await repeating(water);
+await js(`shared.isShared = function(list) { return list === 'L1'; }; true`);
+await deleteRepeating('Water plants');
+check('in a shared list, where the server keeps the tasks, it’s only deleted', [await js('g.calls'), await google()], [['DELETE lists/L1/tasks/w1'], ['w0', 'p1', 'r1']]);
+await js(`shared.isShared = wasShared; send = realSend; cardFor('L1').find('.claire, .done-list').empty(); hideMessage(); true`);
+check('deleting a repeating task: no page errors', pageErrors, []);
+
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
 // Last, as it loads the page again. Google's script and the cloud are replaced by fakes.

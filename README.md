@@ -16,6 +16,8 @@ server or build step. Not made or endorsed by Google.
 - **The dots on the right** of a row open its menu: notes and due date, subtasks,
   moving and deleting.
 - **Delete** in the menu deletes a task and any subtasks, and moves on to the next.
+  Deleting a task that repeats in Google Tasks deletes all of it, past and future, as
+  Google Tasks does (not in a shared list).
 - **Cmd/Ctrl+Enter** ticks a task, or reopens it, and moves on to the next. With
   several tasks picked, it ticks them all.
 - **Pasting several lines** makes a task of each.
