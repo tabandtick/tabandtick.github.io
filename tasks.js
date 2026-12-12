@@ -551,6 +551,78 @@ function deleteList(id) {
   });
 }
 
+// Google Tasks' "Delete all completed tasks", after asking. Google's API can only hide
+// them at once, and Tab & Tick shows hidden ones, so each is deleted. Not one with open
+// subtasks, which would go with it; completed subtasks go with their parent.
+function deleteCompleted(id) {
+  var list = findList(id);
+  if (!list) return;
+  settle('Go on anyway', function() {
+    finishRemovals();
+    fetchAll(id, 'showCompleted=true&showHidden=true', function(tasks) {
+      var open = {}, gone = {}, ids = [], kept = 0, total = 0;
+      $.each(tasks, function(i, task) { if (task.parent && task.status !== 'completed') open[task.parent] = true; });
+      $.each(tasks, function(i, task) { // tasks first, then subtasks, which may go with them
+        if (task.parent || task.status !== 'completed') return;
+        if (open[task.id]) return kept++;
+        gone[task.id] = true;
+        ids.push(task.id);
+      });
+      $.each(tasks, function(i, task) {
+        if (!task.parent || task.status !== 'completed') return;
+        if (!gone[task.parent]) ids.push(task.id);
+        total++;
+      });
+      total += Object.keys(gone).length;
+      var some = function(n) { return n + ' completed task' + (n > 1 ? 's' : ''); };
+      var stays = kept ? ' ' + some(kept) + (kept > 1 ? ' have open subtasks, so they stay.' : ' has open subtasks, so it stays.') : '';
+      if (!total) return showMessage(kept ? stays.slice(1) : 'There are no completed tasks in “' + list.title + '”.', null, null, 5000);
+      ask({
+        title: 'Delete all completed tasks?',
+        text: some(total) + ' in “' + list.title + '” will be deleted' + (list.shared ? ' for everyone who shares it' : ' from Google Tasks too') + '. This can’t be undone.' + stays,
+        button: 'Delete', danger: true
+      }, function() { deleteEach(cardFor(id), id, ids, some(total)); });
+    }, function(status) {
+      showFailure('Could not check that list, so nothing’s been deleted.', status);
+    });
+  });
+}
+
+// A few at a time, each going from the screen as Google deletes it.
+function deleteEach(card, list, ids, said) {
+  var waiting = ids.slice(), running = 0, failed = 0, status;
+  showMessage('Deleting ' + said + '…');
+  function next() {
+    if (!waiting.length) return running || finish();
+    var id = waiting.shift();
+    running++;
+    send('DELETE', 'lists/' + encodeURIComponent(list) + '/tasks/' + encodeURIComponent(id), null, function() { took(id); }, function(s) {
+      if (s === 404) return took(id); // deleted already
+      failed++;
+      status = s;
+      took();
+    });
+  }
+  function took(id) {
+    running--;
+    var todo = id && card.find('.todo').filter(function() { return this.id === id; });
+    if (todo && todo.length) {
+      todo.parent().add(subtaskRows(todo)).remove();
+      card[0].doneWaiting = $.grep(card[0].doneWaiting, function(task) { return task.id !== id && task.parent !== id; });
+    }
+    next();
+  }
+  function finish() {
+    if (!$.contains(document, card[0])) return;
+    reload(card); // a repeating one, deleted ticked, has its next one now
+    countDone(card);
+    refreshRows();
+    if (failed) showFailure('Could not delete ' + failed + ' of the ' + said + '.', status);
+    else showMessage('Deleted ' + said + '.', null, null, 4000);
+  }
+  for (var i = 0; i < 4; i++) next();
+}
+
 // ---- Sharing. Google Tasks can't share lists, so each person has a shared list in
 // their own Google Tasks, and Tab & Tick's server keeps them matched: see shared.js.
 

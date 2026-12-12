@@ -1401,6 +1401,11 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
   box-shadow: 0 8px 24px var(--shadow);
 }
 
+.card-head .menu {
+  width: max-content; /* "Delete all completed tasks" on one line */
+  min-width: 200px;
+}
+
 .menu.up {
   top: auto;
   bottom: calc(100% - 4px);
