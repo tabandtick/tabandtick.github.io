@@ -2150,6 +2150,25 @@ function byKey(key) {
   return $('ul.list .todo').filter(function() { return taskKey(this) === key; });
 }
 
+// Where Google says a task came from, as Google Tasks shows it: the email it was made
+// from in Gmail, a Keep note or a Chat message. Each opens it, in a new tab.
+var LINK_KINDS = {
+  email: ['Email', '<path d="M3 5.5h12v8H3z M3.5 6l5.5 4.2L14.5 6" stroke-linejoin="round"/>'],
+  keep_note: ['Keep note', '<path d="M6.5 13.5h5M7 15.5h4M9 2.5a4.5 4.5 0 0 0-2.5 8.2V12h5v-1.3A4.5 4.5 0 0 0 9 2.5z" stroke-linejoin="round"/>'],
+  chat_message: ['Chat message', '<path d="M3 4h12v8H7l-4 3z" stroke-linejoin="round"/>'],
+  generic: ['Link', '<path d="M7.5 10.5l3-3M8 5.5l1-1a2.8 2.8 0 0 1 4 4l-1 1M10 12.5l-1 1a2.8 2.8 0 0 1-4-4l1-1"/>']
+};
+
+function sourceLinks(links) {
+  return $('<div class="links"></div>').append($.map(links || [], function(link) {
+    if (!link || !/^https:\/\//.test(link.link || '')) return null;
+    var kind = LINK_KINDS[link.type] || LINK_KINDS.generic, about = $.trim(link.description || '');
+    return $('<a class="chip" target="_blank" rel="noopener noreferrer"></a>').attr({ href: link.link, title: kind[0] + (about ? ': ' + about : '') }).append(
+      '<svg class="icon" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">' + kind[1] + '</svg>',
+      $('<span class="label"></span>').text(about || kind[0]))[0];
+  }));
+}
+
 // Values are set with .val() and .text(), so quotes and HTML stay as text.
 function taskRow(task, card) {
   var done = task.status === 'completed';
@@ -2171,6 +2190,7 @@ function taskRow(task, card) {
         '<button type="button" class="chip" data-due="1">Tomorrow</button>',
         $('<span class="pick"></span>').append('<button type="button" class="chip pick-date" aria-label="Pick a date"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="pick-label"></span></button>', due),
         '<button type="button" class="chip clear-due" aria-label="Clear date">&times;</button>')),
+    sourceLinks(task.links),
     $('<div class="menu" role="menu"></div>').append($.map([
       ['select', 'Select'], ['details', 'Notes and due date'], ['subtask', 'Add a subtask'], ['indent', 'Make subtask'], ['outdent', 'Move out'],
       ['top', 'Move to top'], ['up', 'Move up'], ['down', 'Move down'], ['delete', 'Delete']

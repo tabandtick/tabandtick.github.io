@@ -1787,6 +1787,28 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('sorting lists: no page errors', pageErrors, []);
 }
 
+// ---- Where a task came from, as Google Tasks shows it: the email it was made from in
+// Gmail, a Keep note or a Chat message, each opening it in a new tab
+{
+  const list = await js(`$('#cards .card').first()[0].list`);
+  await reset([{ id: 'e1', title: 'Reply to Sam', position: '1', links: [{ type: 'email', description: 'Invoice 42 is overdue', link: 'https://mail.google.com/mail/#all/abc' }] },
+    { id: 'e2', title: 'Buy milk', position: '2', links: [{ type: 'keep_note', description: '', link: 'https://keep.google.com/#NOTE/xyz' }] },
+    { id: 'e3', title: 'Odd', position: '3', links: [{ type: 'email', description: 'Nope', link: 'javascript:alert(1)' }] },
+    { id: 'e4', title: 'Plain', position: '4' }]);
+  const chips = id => js(`$('#${id}').parent().find('.links a').map(function() { return [$(this).text(), $(this).attr('href'), $(this).attr('target'), $(this).attr('title')].join(' | '); }).get()`);
+  check('a task made from an email shows it under the task, opening it in a new tab', await chips('e1'),
+    ['Invoice 42 is overdue | https://mail.google.com/mail/#all/abc | _blank | Email: Invoice 42 is overdue']);
+  check('...a Keep note with no description says what it is', await chips('e2'), ['Keep note | https://keep.google.com/#NOTE/xyz | _blank | Keep note']);
+  check('...only web links are shown, and a task with none shows nothing', [await chips('e3'), await js(`$('#e4').parent().find('.links').is(':visible')`)], [[], false]);
+  await js(`$('#e1').parent().find('.links a').on('click', function(event) { window.opened = this.href; event.preventDefault(); }); document.activeElement.blur(); true`);
+  await click(...(await box(`$('#e1').parent().find('.links a')[0]`)).slice(0, 2));
+  check('...and clicking it opens it, not the task as well', [await js('window.opened'), await js(`$('#e1').parent().children('.details').is(':visible')`)], ['https://mail.google.com/mail/#all/abc', false]);
+  await js(`focusRow('Reply to Sam')`);
+  check('...and it’s there while the task is edited, under its details', await js(`$('#e1').parent().find('.links a').is(':visible') && $('#e1').parent().children('.details').is(':visible')`), true);
+  await js(`document.activeElement.blur(); true`);
+  check('showing where tasks came from: no page errors', pageErrors, []);
+}
+
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
 // Last, as it loads the page again. Google's script and the cloud are replaced by fakes.
