@@ -2626,6 +2626,7 @@ function removeRow(todo, message, onUndo) {
   rows.removeClass('selected').detach();
   removals.push(removal);
   removal.timer = setTimeout(function() { finishRemoval(removal); }, 7000);
+  lookBefore(removal);
   canUndo(function() { return removals[removals.length - 1] === removal; }, undoRemoval);
   showUndo();
   refreshRows();
@@ -2669,20 +2670,91 @@ function finishRemoval(r) {
     hideMessage();
     showUndo();
   }
+  var left = r.todos.filter(function() { return this.id; }).length;
   $(r.todos.get().reverse()).each(function() { // subtasks before their parent
     this.gone = true;
-    deleteTask($(this), r);
+    deleteTask($(this), r, function() { if (!--left) endRepeats(r); });
   });
   if (r.list.is('.done-list')) countDone(r.todos[0].card);
 }
 
-function deleteTask(todo, removal) {
+// after(): once Google has answered, either way.
+function deleteTask(todo, removal, after) {
   var id = todo.attr('id');
   if (!id) return; // never saved, or saveTask deletes it once it has an id
-  api(todo, 'DELETE', '/' + id, null, null, function(status) {
+  api(todo, 'DELETE', '/' + id, null, after, function(status) {
+    if (after) after();
     if (status === 404) return; // already deleted
     if (removal) putBack(removal, todo);
     showFailure('Could not delete that task.', status);
+  });
+}
+
+// ---- Repeating tasks. Google's API doesn't say that a task repeats, and deleting one
+// there deletes only that one: Google adds the next at once, as a new task. Google's own
+// Delete takes all of them, past and future, and so does deleting a list that holds one.
+// So when dated tasks are deleted, their list is looked at before and after: a new task
+// with the same title and a later date is the next of one, and goes into a list of its
+// own, which is then deleted. Not in a shared list, where the server keeps the tasks.
+
+// While it can still be undone: what's open in the list, to tell the next of a repeating
+// task from one that was there already.
+function lookBefore(removal) {
+  var card = removal.todos[0].card;
+  if (!card || shared.isShared(card[0].list) || !removal.todos.is(function() { return this.id && this.saved.due; })) return;
+  fetchAll(card[0].list, 'showCompleted=false&fields=items(id),nextPageToken', function(tasks) {
+    removal.before = $.map(tasks, function(task) { return task.id; });
+  });
+}
+
+// Once its tasks are deleted.
+function endRepeats(r) {
+  var card = r.todos[0].card, before = r.before;
+  if (!before || !$.contains(document, card[0])) return;
+  var list = card[0].list, dated = r.todos.filter(function() { return this.id && this.saved.due; }).get();
+  fetchAll(list, 'showCompleted=false&fields=items(id,title,due),nextPageToken', function(tasks) {
+    var shown = card.find('.claire .todo').not('.checked').map(function() { return this.value; }).get(); // yours, maybe just made
+    var next = $.grep(tasks, function(task) {
+      return $.inArray(task.id, before) < 0 && $.inArray(task.title, shown) < 0 && task.due && dated.some(function(el) {
+        return el.saved.title === task.title && task.due.slice(0, 10) > el.saved.due;
+      });
+    });
+    (function end(i) {
+      if (i === next.length) return next.length && ended(card, next);
+      endSeries(list, next[i], function() { end(i + 1); }, function(status) {
+        reload(card); // the next one is there to see
+        showFailure('“' + next[i].title + '” repeats, and Google added the next one, which couldn’t be deleted.', status);
+      });
+    })(0);
+  });
+}
+
+function endSeries(list, task, done, failed) {
+  send('POST', 'users/@me/lists', { title: 'Deleting a repeating task' }, function(temp) {
+    var path = 'users/@me/lists/' + encodeURIComponent(temp.id);
+    send('POST', 'lists/' + encodeURIComponent(list) + '/tasks/' + encodeURIComponent(task.id) + '/move?destinationTasklist=' + encodeURIComponent(temp.id), null, function() {
+      send('DELETE', path, null, done, failed);
+    }, function(status) {
+      send('DELETE', path); // empty
+      failed(status);
+    });
+  }, failed);
+}
+
+// Said, and gone from the screen: those that were ticked went too.
+function ended(card, next) {
+  var text = next.length > 1 ? next.length + ' tasks repeat, so all of them are deleted, past and future.'
+    : '“' + next[0].title + '” repeats, so all of it is deleted, past and future.';
+  if (undoShown || ($('#message').is(':visible') && $('#message button').is(':visible'))) announce(text); // not over Undo, Retry or Log in
+  else showMessage(text, null, null, 6000);
+  reload(card);
+  fetchAll(card[0].list, 'showCompleted=true&showHidden=true&fields=items(id),nextPageToken', function(tasks) {
+    var have = {};
+    $.each(tasks, function(i, task) { have[task.id] = true; });
+    card.find('.done-list .todo').filter(function() { return this.id && !have[this.id]; }).parent().remove();
+    card[0].doneWaiting = $.grep(card[0].doneWaiting, function(task) { return have[task.id]; });
+    countDone(card);
+    refreshRows();
   });
 }
 
