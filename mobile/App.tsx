@@ -258,6 +258,9 @@ export default function App() {
         allowsBackForwardNavigationGestures={false}
         pullToRefreshEnabled={false}
         domStorageEnabled
+        // tabandtick.com is the app's own (WKAppBoundDomains in app.json), which is what lets
+        // an iPhone web view run its service worker (sw.js), so it opens without a connection
+        limitsNavigationsToAppBoundDomains
         webviewDebuggingEnabled={__DEV__}
         applicationNameForUserAgent={'TabAndTick/' + (Constants.expoConfig?.version || '')}
       />
