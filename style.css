@@ -1456,11 +1456,67 @@ li.menu-open .menu {
   color: var(--red);
 }
 
+/* Sort by, in a list's menu, with a tick by the one chosen */
+.menu .menu-label {
+  margin: 0;
+  padding: 6px 12px 2px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.menu [role='menuitemradio'] {
+  position: relative;
+  padding-left: 40px;
+}
+
+.menu [aria-checked='true']:before {
+  position: absolute;
+  top: 50%;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 9.5l3.5 3.5 7.5-8'/%3E%3C/svg%3E") center / contain no-repeat;
+  content: '';
+}
+
+/* A list sorted by date has a heading over each day's tasks, overdue ones under Past */
+.claire li[data-group] {
+  margin-top: 34px;
+}
+
+.claire li[data-group]:before {
+  position: absolute;
+  bottom: 100%;
+  left: 16px;
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  content: attr(data-group);
+}
+
+.claire li[data-group='Past']:before {
+  color: var(--red);
+}
+
+.searching .claire li[data-group] {
+  margin-top: 0;
+}
+
+.searching .claire li[data-group]:before {
+  content: none;
+}
+
 li.subtask [data-move='indent'],
 li.subtask [data-move='subtask'],
 li:not(.subtask) [data-move='outdent'],
 .done-list .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']):not([data-to]),
-.claire .handle.off ~ .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']) {
+.claire .handle.off ~ .menu button:not([data-move='details']):not([data-move='delete']):not([data-move='outdent']),
+.card.sorted .claire [data-move='top'],
+.card.sorted .claire [data-move='up'],
+.card.sorted .claire [data-move='down'] {
   display: none;
 }
 
