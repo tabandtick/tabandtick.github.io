@@ -340,6 +340,7 @@ function pickedTops() {
 
 function movePicked(how) {
 	var todos = pickedTops().get();
+	if (todos.length && sortedHere($(todos[0]))) return;
 	announce(how === 'down' ? 'Moved down' : how === 'top' ? 'Moved to the top' : 'Moved up');
 	if (how === 'down' || how === 'top') todos.reverse(); // the bottom one makes room first
 	asOneUndo(function() {
@@ -637,6 +638,7 @@ function dropPlace(x, y, dx) {
 		var done = card.find('.done');
 		if (done.is(':visible') && y >= done[0].getBoundingClientRect().top) return null;
 	}
+	if (!other && !drag.done && sortOf(card)) return null; // reordering needs My order
 	var rows = card.find('.claire li').not(drag.rows);
 	var i = rows.filter(function() {
 		var box = this.getBoundingClientRect();
@@ -693,6 +695,7 @@ function dragEnd(event) {
 	$('#drop-line').hide();
 	$('#cards .card.drop-into').removeClass('drop-into');
 	d.rows.removeClass('dragging');
+	if (event && event.type === 'pointerup' && d.moved && !d.place && !d.done) sortedHere(d.todo); // dropped in its own sorted list
 	if (!event || event.type !== 'pointerup' || !d.place || !$.contains(document, d.todo[0])) return;
 	if (d.done) {
 		if (d.place.other) moveToList(d.todo, d.place.card[0].list);
@@ -887,6 +890,13 @@ $(document).ready(function() {
 		else if (how === 'hide') showList(card[0].list, false);
 		else if (how === 'delete-done') deleteCompleted(card[0].list);
 		else deleteList(card[0].list);
+	}).on('click', '[data-sort]', function() {
+		var card = $(this).closest('.card');
+		closeMenu();
+		chooseSort(card, $(this).attr('data-sort'));
+	}).on('focusout', '.claire li', function(event) { // a sorted list sorts again once you're done in it
+		var card = $(this).closest('.card');
+		if (card.hasClass('sorted') && !$.contains(card.find('.claire')[0], event.relatedTarget)) setTimeout(function() { sortRows(card); });
 	}).on('click', '.card-head .share, .card-head .sharers', function() {
 		shareList($(this).closest('.card')[0].list);
 	}).on('click', '.new-task, .empty-new', function() {

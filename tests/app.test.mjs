@@ -1733,6 +1733,60 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('clearing a repeating task’s date: no page errors', pageErrors, []);
 }
 
+// ---- Sorting a list by date or by title, as Google Tasks can: a view, kept on this
+// device. Subtasks stay under their task; reordering needs My order.
+{
+  await js(`localStorage.removeItem('tabandtick-sort'); sorts = {}; window.scrollTo(0, 0); true`);
+  const list = await js(`$('#cards .card').first()[0].list`);
+  await reset([{ id: 'o1', title: 'Banana', position: '1', due: dayIso(2) }, { id: 'o2', title: 'apple', position: '2' },
+    { id: 'o3', title: 'Cherry', position: '3', due: dayIso(-3) }, { id: 'o4', title: 'Zebra sub', parent: 'o3', position: '1' },
+    { id: 'o5', title: 'date 10', position: '4', due: dayIso(0) }, { id: 'o6', title: 'date 9', position: '5', due: dayIso(0) }]);
+  const order = async () => (await cardState(list)).open;
+  const groups = () => js(`cardFor('${list}').find('.claire li[data-group]').map(function() { return $(this).attr('data-group') + ': ' + $(this).children('.todo').val(); }).get()`);
+  const sortBy = async how => {
+    await click(...(await box(`cardFor('${list}').find('.card-head .more')[0]`)).slice(0, 2));
+    await click(...(await box(`cardFor('${list}').find('[data-sort="${how}"]')[0]`)).slice(0, 2));
+    await wait(100);
+  };
+  const ticked = () => js(`cardFor('${list}').find('[data-sort]').filter('[aria-checked=true]').text()`);
+  check('(a list in its own order)', [await order(), await ticked()], ['Banana apple Cherry -Zebra sub date 10 date 9', 'My order']);
+  await sortBy('date');
+  check('sorting by date: overdue first, then by day, no date last, each with its subtasks', [await order(), await ticked()],
+    ['Cherry -Zebra sub date 10 date 9 Banana apple', 'Date']);
+  check('...with a heading over each day, overdue ones under Past', await groups(),
+    ['Past: Cherry', 'Today: date 10', (await js(`dayName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']);
+  check('...and only an overdue task’s date shown under it, as the heading says it', await js(`cardFor('${list}').find('.claire .meta:visible').map(function() { return $(this).text(); }).get()`),
+    [await js(`'Overdue: ' + dayName('${dayIso(-3).slice(0, 10)}')`)]);
+  check('a date in another year is written out, as Google Tasks does', await js(`groupName((new Date().getFullYear() + 1) + '-01-01')`),
+    await js(`new Date(new Date().getFullYear() + 1, 0, 1).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })`));
+  await sortBy('title');
+  check('sorting by title: A to Z, whatever the case, numbers by value, no headings', [await order(), await groups(), await ticked()],
+    ['apple Banana Cherry -Zebra sub date 9 date 10', [], 'Title']);
+  await js(`showTasks(cardFor('${list}'), ${JSON.stringify([{ id: 'o1', title: 'Banana', position: '1', due: dayIso(2) }, { id: 'o2', title: 'apple', position: '2' }])}); true`);
+  check('...and it stays sorted when the list loads again, as it’s kept', [await order(), await js(`JSON.parse(localStorage.getItem('tabandtick-sort'))['${list}']`)], ['apple Banana', 'title']);
+  await reset([{ id: 'o1', title: 'Banana', position: '1', due: dayIso(2) }, { id: 'o2', title: 'apple', position: '2' }, { id: 'o5', title: 'Kiwi', position: '3', due: dayIso(1) }]);
+  await sortBy('date');
+  await js(`focusRow('Kiwi')`);
+  check('Move up isn’t offered in a sorted list', await js(`$(${rowOf('Kiwi')}).find('[data-move=up]').css('display')`), 'none');
+  await key('ArrowUp', ['alt']);
+  check('...and Alt+Up says to sort by My order', [await order(), await js(`$('#message span').text()`)], ['Kiwi Banana apple', 'This list is sorted by date. To reorder tasks, sort it by My order.']);
+  await js(`$(${rowOf('apple')}).find('.due').val('${dayIso(-1).slice(0, 10)}').trigger('change'); focusRow('apple'); refreshRows(); true`);
+  check('a task being edited stays put', await order(), 'Kiwi Banana apple');
+  await js(`focusRow('Kiwi')`);
+  check('...and so it does while you’re still in the list', await order(), 'Kiwi Banana apple');
+  await js(`document.activeElement.blur(); true`);
+  await wait(100);
+  check('...and goes to its place once you leave it', [await order(), (await groups())[0]], ['apple Kiwi Banana', 'Past: apple']);
+  await js(`newTask(cardFor('${list}')); true`);
+  check('a new task starts at the top, where you’re typing', [await order(), await js(`document.activeElement === cardFor('${list}').find('.claire .todo')[0]`)], [' apple Kiwi Banana', true]);
+  await js(`var t = $(document.activeElement); t[0].deleted = true; t.parent().remove(); refreshRows(); true`);
+  await sortBy('');
+  for (let i = 0; i < 40 && await order() !== 'Banana apple Kiwi'; i++) await wait(100); // once apple's new date is saved
+  check('My order puts Google’s order back, and forgets the sort', [await order(), await groups(), await ticked(), await js(`localStorage.getItem('tabandtick-sort')`)],
+    ['Banana apple Kiwi', [], 'My order', '{}']);
+  check('sorting lists: no page errors', pageErrors, []);
+}
+
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
 // Last, as it loads the page again. Google's script and the cloud are replaced by fakes.

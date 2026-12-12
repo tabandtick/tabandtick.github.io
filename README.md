@@ -51,7 +51,9 @@ server or build step. Not made or endorsed by Google.
 - **Lists** appear side by side. Untick one in the sidebar to hide it, and the chevron by
   Lists folds them away. **☰** hides the sidebar. The menu on a
   card renames, hides or deletes it, and a task's menu, or dragging, moves it to
-  another list. A phone shows one list at a time, with a tab for each, and swiping
+  another list. It also sorts the list by date, under a heading for each day, or by
+  title, as Google Tasks can; this device remembers it, and My order puts Google's
+  order back. Tasks are reordered in My order. A phone shows one list at a time, with a tab for each, and swiping
   sideways goes to the next list or the one before; once a list is hidden, **Hidden
   lists** at the end of the tabs opens the lists, to show it again.
 

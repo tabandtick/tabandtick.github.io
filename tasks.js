@@ -1382,6 +1382,7 @@ function showTasks(card, tasks) {
   });
   card.find('.done').show();
   showEditors(card);
+  sortRows(card, true);
   refreshRows();
   rejoin(card, tasks);
 }
@@ -1425,6 +1426,7 @@ function loadTicked(card) {
 }
 
 function refreshRows() {
+  $('#cards .card.sorted').each(function() { sortRows($(this)); });
   if (searchWords().length) applySearch(); // rows made or moved since
   autosizeAll();
   updateToDoCount();
@@ -1438,6 +1440,90 @@ function autosizeAll() {
   shown.css('height', 'auto');
   var heights = shown.map(function() { return this.scrollHeight; }).get();
   shown.each(function(i) { this.style.height = heights[i] + 'px'; });
+}
+
+// ---- Sorting a list by date or by title, as Google Tasks can. It's a view, kept on
+// this device: Google keeps the list's own order (My order), which shows again when
+// it's chosen. Subtasks stay under their task. Reordering needs My order, as in
+// Google Tasks, but tasks can still be made, indented and moved to other lists.
+
+var sorts = (function() {
+  try { return JSON.parse(localStorage.getItem('tabandtick-sort')) || {}; } catch (e) { return {}; }
+})();
+var byTitle = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+function sortOf(card) {
+  return sorts[card[0].list] || '';
+}
+
+function chooseSort(card, how) {
+  var was = sortOf(card);
+  if (how) sorts[card[0].list] = how;
+  else delete sorts[card[0].list];
+  try { localStorage.setItem('tabandtick-sort', JSON.stringify(sorts)); } catch (e) {}
+  sortRows(card, true, was && !how);
+  if (was && !how) inMyOrder(card, 30);
+  announce(how ? 'Sorted by ' + how : 'In my order');
+}
+
+// Google's order is back at once, as it was when the list came, then for sure with the
+// list itself, once nothing is waiting to be saved.
+function inMyOrder(card, tries) {
+  if (sortOf(card) || !$.contains(document, card[0]) || reload(card) || !tries) return;
+  setTimeout(function() { inMyOrder(card, tries - 1); }, 1000);
+}
+
+// Put the rows in order: sorted, or back in Google's (mine). Not while a task in the
+// list is being edited, unless asked: it would jump away. Ones still being made, or
+// that Google's order has no place for yet, stay where they are.
+function sortRows(card, now, mine) {
+  var how = sortOf(card) || (mine ? 'mine' : ''), open = card.find('.claire');
+  card.toggleClass('sorted', !!sortOf(card)).attr('data-sorted', sortOf(card) || null);
+  card.find('[data-sort]').each(function() { $(this).attr('aria-checked', String($(this).attr('data-sort') === sortOf(card))); });
+  if (!now && (typeof drag !== 'undefined' && drag || $.contains(open[0], document.activeElement))) return;
+  open.children('[data-group]').removeAttr('data-group');
+  if (!how) return;
+  var families = [], dated = false, today = dayFrom(0);
+  open.children().each(function() {
+    var last = families[families.length - 1];
+    if ($(this).hasClass('subtask') && last) return last.rows.push(this);
+    var todo = $(this).children('.todo');
+    var family = { rows: [this], at: families.length, title: todo.val(), due: current(todo).due || '', position: todo[0].position || '' };
+    family.made = !!todo.attr('id') && (how !== 'mine' || !!family.position);
+    dated = dated || !!family.due;
+    families.push(family);
+  });
+  var sorted = $.grep(families, function(f) { return f.made; }).sort(function(a, b) {
+    if (how === 'date' && a.due !== b.due) return !a.due ? 1 : !b.due ? -1 : a.due < b.due ? -1 : 1;
+    if (how === 'title' && !a.title !== !b.title) return a.title ? -1 : 1; // no title last
+    if (how === 'mine' && a.position !== b.position) return a.position < b.position ? -1 : 1;
+    return (how === 'title' && byTitle.compare(a.title, b.title)) || a.at - b.at;
+  });
+  $.each(families, function(i, f) { if (!f.made) sorted.splice(i, 0, f); });
+  var order = $.map(sorted, function(f) { return f.rows; });
+  if (order.some(function(el, i) { return el !== open[0].children[i]; })) {
+    var active = document.activeElement, caret = active && [active.selectionStart, active.selectionEnd];
+    open.append(order);
+    if ($.contains(open[0], active) && document.activeElement !== active) {
+      active.focus({ preventScroll: true });
+      if (caret && caret[0] != null) active.setSelectionRange(caret[0], caret[1]);
+    }
+  }
+  if (how !== 'date' || !dated) return;
+  var group = null;
+  $.each(sorted, function(i, f) { // a heading over each day, as in Google Tasks: overdue ones under Past
+    if (!f.made) return;
+    var name = !f.due ? 'No date' : f.due < today ? 'Past' : groupName(f.due);
+    if (name !== group) $(f.rows[0]).attr('data-group', group = name);
+  });
+}
+
+// As Google Tasks names them: Today, Tomorrow, Thu 17 Dec, or 1 January 2027 in
+// another year.
+function groupName(due) {
+  var d = due.split('-');
+  if (+d[0] === new Date().getFullYear()) return dayName(due);
+  return new Date(d[0], d[1] - 1, d[2]).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
 // Show the list as Google now has it, unless that would lose something. Says
@@ -2997,12 +3083,20 @@ function moveOutTicked(todo) {
   return true;
 }
 
+// Reordering needs My order, as in Google Tasks: says so if the list is sorted.
+function sortedHere(todo) {
+  var card = todo[0].card, how = card && sortOf(card);
+  if (how) showMessage('This list is sorted by ' + how + '. To reorder tasks, sort it by My order.', null, null, 5000);
+  return !!how;
+}
+
 function moveRow(todo, how) {
   var row = todo.parent();
   if (searchWords().length && how !== 'subtask') { // the tasks it would move past may be hidden
     showMessage('Clear the search to move or indent tasks.', null, null, 4000);
     return true;
   }
+  if (/^(top|up|down)$/.test(how) && sortedHere(todo)) return true;
   if (how === 'outdent' && todo.hasClass('checked') && row.hasClass('subtask')) return moveOutTicked(todo);
   if (!row.parent().is('.claire') || todo.hasClass('checked')) return;
   var sub = row.hasClass('subtask');
