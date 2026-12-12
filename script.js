@@ -723,22 +723,32 @@ function dropOne(todo, p) {
 	} else place(todo, p.below, p.parent);
 }
 
-document.addEventListener('pointerdown', function(event) {
-	var handle = $(event.target).closest('.claire .handle, .done-list .handle');
-	var row = handle.parent(), todo = row.children('.todo'), done = row.parent().is('.done-list');
-	// A ticked subtask under an open task stays with its family
-	if (!handle.length || event.button || drag || (!done && todo.hasClass('checked'))) return;
-	event.preventDefault(); // no text selection
+// A ticked subtask under an open task stays with its family.
+function draggable(row) {
+	return !drag && (row.parent().is('.done-list') || !row.children('.todo').hasClass('checked'));
+}
+
+// Drag a row from where the pointer went down: by its handle, or on a touch screen by
+// holding the task and then moving.
+function startDrag(row, x, y) {
+	var todo = row.children('.todo'), done = row.parent().is('.done-list');
 	if ($('body').hasClass('searching')) return showMessage('Clear the search to move tasks.', null, null, 4000);
 	if (done && (!todo.attr('id') || hasOpenSubtasks(todo, 'moved'))) return;
 	// A completed one starts at the top level, wherever it is in Completed
-	drag = { todo: todo, card: todo[0].card, rows: row.add(subtaskRows(todo)), x: event.clientX, y: event.clientY, level: !done && row.hasClass('subtask') ? 1 : 0, done: done };
+	drag = { todo: todo, card: todo[0].card, rows: row.add(subtaskRows(todo)), x: x, y: y, level: !done && row.hasClass('subtask') ? 1 : 0, done: done };
 	if (!done && isPicked(row)) { // all of them, and their subtasks
 		drag.picked = pickedTops().not('.checked');
 		drag.picked.each(function() { drag.rows = drag.rows.add($(this).parent()).add(subtaskRows($(this))); });
 	}
 	else if (picked) stopPicking();
 	drag.family = drag.rows.length > (drag.picked ? drag.picked.length : 1); // a task with subtasks can't become one
+}
+
+document.addEventListener('pointerdown', function(event) {
+	var handle = $(event.target).closest('.claire .handle, .done-list .handle');
+	if (!handle.length || event.button || !draggable(handle.parent())) return;
+	event.preventDefault(); // no text selection
+	startDrag(handle.parent(), event.clientX, event.clientY);
 });
 document.addEventListener('pointermove', dragMove);
 document.addEventListener('pointerup', dragEnd);
@@ -989,27 +999,43 @@ $(document).ready(function() {
 
 	document.addEventListener('pointerdown', clickPick, true);
 
-	// Holding a task for a moment, by touch, starts picking with it
-	var hold = null;
+	// Holding a task for a moment, by touch, starts picking with it. Moving it then, as in
+	// Google Tasks' app, drags it instead: the phone has no handle to drag by.
+	var hold = null, lifted = null;
 	document.addEventListener('pointerdown', function(event) {
 		if (event.pointerType !== 'touch' || picked) return;
 		var target = $(event.target), row = target.closest('.claire > li, .done-list > li');
 		if (!row.length || target.closest('input[type=checkbox], .handle, .more, .menu, .details').length) return;
-		hold = { x: event.clientX, y: event.clientY, timer: setTimeout(function() {
+		var start = hold = { x: event.clientX, y: event.clientY, timer: setTimeout(function() {
 			hold = null;
 			held = true; // the finger is still down: its lifting is ignored
 			heldUntil = Date.now() + 60000;
 			touchPick(row);
+			lifted = { row: row, x: start.x, y: start.y };
 			if (navigator.vibrate) navigator.vibrate(10);
 		}, 450) };
 	}, true);
 	function letGo(event) {
+		if (event.type !== 'pointermove') lifted = null;
 		if (!hold) return;
 		if (event.type === 'pointermove' && Math.abs(event.clientX - hold.x) < 8 && Math.abs(event.clientY - hold.y) < 8) return;
 		clearTimeout(hold.timer);
 		hold = null;
 	}
 	['pointermove', 'pointerup', 'pointercancel', 'scroll'].forEach(function(type) { document.addEventListener(type, letGo, true); });
+	document.addEventListener('pointermove', function(event) {
+		var l = lifted;
+		if (!l || event.pointerType !== 'touch' || (Math.abs(event.clientX - l.x) < 8 && Math.abs(event.clientY - l.y) < 8)) return;
+		lifted = null;
+		if (!$.contains(document, l.row[0]) || !draggable(l.row)) return;
+		stopPicking();
+		startDrag(l.row, l.x, l.y);
+	}, true);
+	// While a task is held, the finger moves it, not the page. (Not passive, to be able to
+	// say so; only in the lists.)
+	document.getElementById('cards').addEventListener('touchmove', function(event) {
+		if (held && event.cancelable) event.preventDefault();
+	}, { passive: false });
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
 	}, true);

@@ -36,6 +36,7 @@ server or build step. Not made or endorsed by Google.
 - **Enter** splits a row in two. **Backspace** at the start joins it to the row
   above, and **Delete** at the end joins the next one to it.
 - **Drag the handle** to move a task: right to make it a subtask, left to move out.
+  A phone has no handle: hold the task, then move it.
 - **Tab** makes a task a subtask, along with any subtasks of its own, and **Shift+Tab**
   moves it out, taking the subtasks below it as its own.
 - **Shift+up/down** or **Shift+click** picks several tasks in a row, and **Cmd/Ctrl+click**
