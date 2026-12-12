@@ -1679,6 +1679,36 @@ check('if one can’t be deleted, it stays, and that’s said', [(await cardStat
 await js(`send = realSend; cardFor('L1').find('.claire, .done-list').empty(); hideMessage(); true`);
 check('deleting a repeating task, and all completed ones: no page errors', pageErrors, []);
 
+// ---- On a phone, swiping sideways across a list goes to the next list or the one before
+await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+await js(`if (!cardFor('L2').length) $('#cards').append(newCard(findList('L2'))); chooseTab('L1'); window.scrollTo(0, 0); true`);
+await wait(300);
+const onTab = () => js(`[$('#list-tabs .tab.on').attr('data-list'), $('#cards .card:visible').map(function() { return this.list; }).get().join(' ')]`);
+async function swipeAcross(dx, dy = 0) {
+  const [x, y] = await box(`$('#cards .card.current')[0]`);
+  const from = x - dx / 2;
+  await touch('touchStart', from, y);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', from + dx * i / 4, y + dy * i / 4);
+  await touch('touchEnd');
+  await wait(300);
+}
+check('(on a phone, the first list’s tab is on)', [await onTab(), await js(`$('#list-tabs .tab[data-list]').length`)], [['L1', 'L1'], 2]);
+await swipeAcross(-200);
+check('swiping left goes to the next list, and says its name', [await onTab(), await js(`$('#announce').text() === findList('L2').title`)], [['L2', 'L2'], true]);
+await swipeAcross(-200);
+check('...and at the last list, to nothing: not New list', await onTab(), ['L2', 'L2']);
+await swipeAcross(200);
+check('swiping right goes back', await onTab(), ['L1', 'L1']);
+await swipeAcross(200);
+check('...and at the first list, to nothing', await onTab(), ['L1', 'L1']);
+await swipeAcross(-80, 200);
+check('a mostly up-and-down move stays on the list', await onTab(), ['L1', 'L1']);
+await js(`chooseTab('L1'); true`);
+await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+await cdp('Emulation.clearDeviceMetricsOverride');
+check('swiping between lists: no page errors', pageErrors, []);
+
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
 // Last, as it loads the page again. Google's script and the cloud are replaced by fakes.

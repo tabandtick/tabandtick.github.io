@@ -599,6 +599,19 @@ function showShortcuts() {
 	dialog.find('.close').focus();
 }
 
+// The next list's tab (by 1) or the one before (-1), sliding in from that side.
+function swipeList(by) {
+	var tabs = $('#list-tabs .tab[data-list]'), at = tabs.index(tabs.filter('.on')), next = tabs[at + by];
+	if (at < 0 || !next) return;
+	var leaving = $('#cards .card.current');
+	if ($.contains(leaving[0], document.activeElement)) document.activeElement.blur();
+	closeMenu();
+	chooseTab($(next).attr('data-list'));
+	$('#cards .card.current').removeClass('from-left from-right').addClass(by > 0 ? 'from-right' : 'from-left')
+		.one('animationend', function() { $(this).removeClass('from-left from-right'); });
+	announce($(next).text());
+}
+
 function askNewList() {
 	ask({ title: 'New list', field: '', placeholder: 'List name', button: 'Create' }, createList);
 }
@@ -1037,6 +1050,23 @@ $(document).ready(function() {
 	document.getElementById('cards').addEventListener('touchmove', function(event) {
 		if (held && event.cancelable) event.preventDefault();
 	}, { passive: false });
+
+	// On a phone, a swipe sideways across the list goes to the next list or the one
+	// before, as in Google Tasks' app. Touch events, as they come even while the page
+	// scrolls. Not while a task is held, dragged or picked, nor in the text being typed.
+	var phone = window.matchMedia('(max-width: 600px)'), swipe = null;
+	document.getElementById('cards').addEventListener('touchstart', function(event) {
+		var t = event.touches[0], typing = $(event.target).closest('input, textarea').is(document.activeElement);
+		swipe = event.touches.length === 1 && phone.matches && !typing ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+	}, { passive: true });
+	document.getElementById('cards').addEventListener('touchend', function(event) {
+		var s = swipe, t = event.changedTouches[0];
+		swipe = null;
+		if (!s || held || drag || picked || Date.now() < heldUntil || Date.now() - s.at > 800) return;
+		var dx = t.clientX - s.x, dy = t.clientY - s.y;
+		if (Math.abs(dx) >= 60 && Math.abs(dx) > 2 * Math.abs(dy)) swipeList(dx < 0 ? 1 : -1);
+	}, { passive: true });
+	document.getElementById('cards').addEventListener('touchcancel', function() { swipe = null; }, { passive: true });
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
 	}, true);
