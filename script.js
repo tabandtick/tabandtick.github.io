@@ -872,6 +872,7 @@ $(document).ready(function() {
 		if (how === 'share') shareList(card[0].list);
 		else if (how === 'rename') card.find('.list-title').focus().select();
 		else if (how === 'hide') showList(card[0].list, false);
+		else if (how === 'delete-done') deleteCompleted(card[0].list);
 		else deleteList(card[0].list);
 	}).on('click', '.card-head .share, .card-head .sharers', function() {
 		shareList($(this).closest('.card')[0].list);

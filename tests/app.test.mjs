@@ -1545,8 +1545,10 @@ await js(`(function() {
       return t.list === m[1] && (q.get('showCompleted') === 'true' || t.status === 'needsAction');
     }) });
     if (method === 'DELETE' && (m = p.match(/^lists\\/\\w+\\/tasks\\/(\\w+)$/))) {
+      if (g.refuse === m[1]) return setTimeout(function() { failed(500); }, 10);
       var gone = find(m[1]) || {};
       gone.deleted = true;
+      g.tasks.forEach(function(t) { if (t.parent === m[1]) t.deleted = true; }); // its subtasks go too
       if (gone.series) g.tasks.push({ id: 'r' + (++g.made), title: gone.title, due: dayAfter(gone.due), status: 'needsAction', list: gone.list, series: gone.series, position: '0' });
       return reply();
     }
@@ -1620,8 +1622,62 @@ await repeating(water);
 await js(`shared.isShared = function(list) { return list === 'L1'; }; true`);
 await deleteRepeating('Water plants');
 check('in a shared list, where the server keeps the tasks, it’s only deleted', [await js('g.calls'), await google()], [['DELETE lists/L1/tasks/w1'], ['w0', 'p1', 'r1']]);
-await js(`shared.isShared = wasShared; send = realSend; cardFor('L1').find('.claire, .done-list').empty(); hideMessage(); true`);
-check('deleting a repeating task: no page errors', pageErrors, []);
+
+// ---- Delete all completed tasks, from a list's menu, as Google Tasks has. Not one with
+// open subtasks (Trip); completed subtasks go with their parent (Socks).
+await js(`shared.isShared = wasShared; true`);
+const withCompleted = () => js(`(function() {
+  window.g = { tasks: [
+    { id: 'k1', title: 'Alpha', status: 'needsAction', position: '1' },
+    { id: 'k2', title: 'Bravo', status: 'needsAction', position: '2' },
+    { id: 'k3', title: 'Ticked sub', status: 'completed', parent: 'k2', position: '1', completed: '2026-12-03T10:00:00.000Z' },
+    { id: 'k4', title: 'Paid', status: 'completed', completed: '2026-12-02T10:00:00.000Z' },
+    { id: 'k5', title: 'Packed', status: 'completed', completed: '2026-12-01T10:00:00.000Z' },
+    { id: 'k6', title: 'Socks', status: 'completed', parent: 'k5', completed: '2026-12-01T10:00:00.000Z' },
+    { id: 'k7', title: 'Trip', status: 'completed', completed: '2026-11-30T10:00:00.000Z', away: true },
+    { id: 'k8', title: 'Book', status: 'needsAction', parent: 'k7', position: '3' }].map(function(t) { t.list = 'L1'; return t; }), calls: [], made: 0 };
+  send = fakeSend;
+  var c = cardFor('L1');
+  c.find('.claire, .done-list').empty();
+  showTasks(c, g.tasks.filter(function(t) { return t.status === 'needsAction' && !t.away; }));
+  c.find('.done-list').append(rows(c, placeTicked(c, g.tasks.filter(function(t) { return t.status === 'completed' && !t.away; }))));
+  c[0].doneShown = doneDays.length; c[0].doneWaiting = []; c[0].pendingDone = {};
+  if (!c.find('.done').hasClass('open')) toggleDone(c);
+  sortDone(c);
+  undoStack = []; hideMessage();
+  return true;
+})()`);
+const deleteAllCompleted = async () => {
+  await click(...(await box(`cardFor('L1').find('.card-head .more')[0]`)).slice(0, 2));
+  const fits = await js(`cardFor('L1').find('[data-list-do=delete-done]').outerHeight() === cardFor('L1').find('[data-list-do=rename]').outerHeight()`);
+  await click(...(await box(`cardFor('L1').find('[data-list-do=delete-done]')[0]`)).slice(0, 2));
+  await wait(200);
+  return fits;
+};
+const dialogAsks = () => js(`$('#dialog').prop('open') ? [$('#dialog h2').text(), $('#dialog p').text(), $('#dialog .ok').text()] : 'not asked'`);
+await withCompleted();
+check('(the list as it starts)', await cardState(), { open: 'Alpha Bravo -✓Ticked sub Book', done: '✓Paid ✓Packed -✓Socks', header: 'Completed (3)' });
+check('Delete all completed tasks is in a list’s menu, on one line', await deleteAllCompleted(), true);
+check('...and asks first, saying how many, and that one with open subtasks stays', [await dialogAsks(), await js('g.calls')],
+  [['Delete all completed tasks?', `4 completed tasks in “${await js(`findList('L1').title`)}” will be deleted from Google Tasks too. This can’t be undone. 1 completed task has open subtasks, so it stays.`, 'Delete'], []]);
+await js(`$('#dialog .ok').click(); true`);
+await wait(400);
+const cleared = await cardState();
+check('deleting them: each is deleted, a completed subtask with its parent', [(await js('g.calls')).sort(), await google()],
+  [['DELETE lists/L1/tasks/k3', 'DELETE lists/L1/tasks/k4', 'DELETE lists/L1/tasks/k5'], ['k1', 'k2', 'k7', 'k8']]);
+check('...and they go from the screen, saying so', [cleared.open, cleared.done, await js(`$('#message span').text()`)], ['Alpha Bravo Book', '', 'Deleted 4 completed tasks.']);
+await deleteAllCompleted();
+check('with only one with open subtasks left, it says so, and asks nothing', [await dialogAsks(), await js(`$('#message span').text()`)],
+  ['not asked', '1 completed task has open subtasks, so it stays.']);
+await withCompleted();
+await js(`g.refuse = 'k4'; true`);
+await deleteAllCompleted();
+await js(`$('#dialog .ok').click(); true`);
+await wait(400);
+check('if one can’t be deleted, it stays, and that’s said', [(await cardState()).done, await js(`$('#message span').text().replace(/ Google said:.*/, '')`)],
+  ['✓Paid', 'Could not delete 1 of the 4 completed tasks.']);
+await js(`send = realSend; cardFor('L1').find('.claire, .done-list').empty(); hideMessage(); true`);
+check('deleting a repeating task, and all completed ones: no page errors', pageErrors, []);
 
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
