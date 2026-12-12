@@ -2451,7 +2451,7 @@ const keptLists = () => js(`$('#cards .card').map(function() { return $(this).fi
 check('without a connection, your lists show as they were, in order, with subtasks', [await js(`$('body').hasClass('signed-in') && !$('html').hasClass('home')`), await keptLists()],
   [true, ['Shopping: Milk Bread -Brown', 'Work: ']]);
 check('...saying so, and when they were from', await js(`$('#message span').text()`),
-  await js(`'No connection. These are your lists as they were at ' + new Date(Date.now() - 60000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.'`));
+  await js(`'No connection. These are your lists as they were at ' + new Date(JSON.parse(localStorage.getItem('tabandtick-kept:sam@example.com')).at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.'`));
 check('...without Completed, which isn’t kept', await js(`$('#cards .card .done').is(':visible')`), false);
 const keptOf = () => js(`inOrder(kept.of('K1')).map(function(t) { return (t.parent ? '-' : '') + t.title; }).join(' ')`);
 await js(`kept.saw('PATCH', 'lists/K1/tasks/ka', { id: 'ka', title: 'Oat milk', status: 'needsAction', position: '1' }); true`);
