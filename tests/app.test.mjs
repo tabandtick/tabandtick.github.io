@@ -1709,6 +1709,30 @@ await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 await cdp('Emulation.clearDeviceMetricsOverride');
 check('swiping between lists: no page errors', pageErrors, []);
 
+// ---- Clearing a repeating task's date: Google says yes but keeps it (a repeat needs a
+// date), so the date is put back, and why is said.
+{
+  const day = dayIso(3);
+  await reset([{ id: 'q1', title: 'Pay rent', position: '1', due: day }, { id: 'q2', title: 'Plain', position: '2', due: day }]);
+  await js(`window.patches = 0; window.sendBefore = send; send = function(method, path, body, done) {
+    if (method === 'PATCH') patches++;
+    if (method === 'PATCH' && /q1$/.test(path) && body && body.due === null) return setTimeout(function() { done($.extend({}, body, { id: 'q1', due: '${day}' })); }, 10);
+    return sendBefore.apply(this, arguments);
+  }; hideMessage(); true`);
+  const clearDate = async id => {
+    await js(`var t = $('#${id}'); t.parent().find('.due').val('').trigger('change'); saveTask(t); true`);
+    await wait(300);
+    return js(`[$('#${id}').parent().find('.due').val(), $('#${id}')[0].saved.due, $('#${id}').parent().find('.meta').text() !== '', isUnsaved($('#${id}'))]`);
+  };
+  check('clearing a repeating task’s date puts it back, as Google keeps it', [await clearDate('q1'), await js(`$('#message span').text()`)],
+    [[day.slice(0, 10), day.slice(0, 10), true, false], '“Pay rent” repeats, so Google Tasks keeps its date. To clear it, stop it repeating there.']);
+  check('...and asks Google once, not again and again', await js('patches'), 1);
+  await js(`hideMessage(); true`);
+  check('clearing another task’s date clears it, saying nothing', [await clearDate('q2'), await js(`$('#message').is(':visible')`)], [['', '', false, false], false]);
+  await js(`send = sendBefore; true`);
+  check('clearing a repeating task’s date: no page errors', pageErrors, []);
+}
+
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,
 // which Tab & Tick Cloud swaps for a token; after that, the cloud renews it quietly.
 // Last, as it loads the page again. Google's script and the cloud are replaced by fakes.

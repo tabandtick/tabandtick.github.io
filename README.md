@@ -99,6 +99,7 @@ to delete anything once that time is up, or when the page closes.
 
 - Stars, repeats, deadlines, times of day, attachments and reminders aren't in
   Google's API. Tasks assigned from Docs or Chat aren't shown.
+- A task that repeats keeps its date, as Google won't clear it; Tab & Tick says so.
 - A task with subtasks can't be moved to another list.
 - On the website, Google's sign-in lasts an hour. Tab & Tick's server (below) keeps
   you logged in by getting a fresh one before each hour is up. Without it, your next
