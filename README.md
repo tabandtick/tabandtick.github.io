@@ -30,7 +30,10 @@ server or build step. Not made or endorsed by Google.
   or "next" ("Football on sat"). Undo, or Cmd/Ctrl+Z, puts the words back, and they're then left alone.
 - **Coming back** to the tab after a while shows any changes made elsewhere.
 - **Without a connection,** the website still opens (`sw.js` keeps its files), says
-  you're offline, and saves your changes when you're back.
+  you're offline, and saves your changes when you're back. It shows your lists as they
+  were when it last had one: a copy of each account's lists and unfinished tasks is kept
+  in the browser, and deleted on logging out of it. Ticking, deleting and moving tasks
+  need the connection.
 - **On a phone or tablet,** hold a task, or choose **Select** in its menu, to pick it; tap others
   to add them, then **Tick** or **Delete** them from the bar at the bottom.
 - **Search** at the top, or **/**, shows only the tasks whose title or notes have every word.
