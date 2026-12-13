@@ -2478,6 +2478,82 @@ await js(`kept.forget('sam@example.com'); true`);
 check('logging out deletes it', await js(`[localStorage.getItem('tabandtick-kept:sam@example.com'), kept.copy()]`), [null, null]);
 await js(`localStorage.clear(); true`);
 
+// What's done without a connection waits for one, kept in the browser even if the app is closed
+{
+  const sam = `localStorage.setItem('tabandtick-account', JSON.stringify('sam@example.com'));
+    localStorage.setItem('tabandtick-accounts', JSON.stringify([{ email: 'sam@example.com', name: 'Sam Smith', picture: '' }]));`;
+  await js(`localStorage.clear(); ${sam}
+    localStorage.setItem('tabandtick-kept:sam@example.com', JSON.stringify({ email: 'sam@example.com', at: Date.now() - 60000,
+      lists: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }],
+      tasks: { K1: [{ id: 'ka', title: 'Milk', position: '1' }, { id: 'kb', title: 'Bread', position: '2' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }],
+        K2: [{ id: 'kd', title: 'Call Sam', position: '1' }] } }));
+    true`);
+  await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await cdp('Page.reload');
+  await loaded(2000);
+  await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
+  const row = title => `$('#cards .todo').filter(function() { return this.value === ${JSON.stringify(title)}; })`;
+  const waits = () => js(`(JSON.parse(localStorage.getItem('tabandtick-waiting:sam@example.com')) || { changes: [], made: [] })`);
+  await js(`var b = ${row('Milk')}.siblings('input[type=checkbox]'); b.prop('checked', true); setCompleted(b); true`);
+  await wait(600);
+  check('without a connection, a ticked task goes to Completed, as it would with one', [await js(`${row('Milk')}.closest('ul').hasClass('done-list')`), await js(`${row('Milk')}.hasClass('checked')`)], [true, true]);
+  check('...and waits to be sent, kept in the browser', (await waits()).changes.map(c => [c.list, c.id, c.change]), [['K1', 'ka', { status: 'completed' }]]);
+  await js(`${row('Bread')}.val('Rye bread'); saveTask(${row('Rye bread')}); deleteTask(${row('Call Sam')}); true`);
+  await js(`var card = $('#cards .card').first(), r = taskRow({}, card); card.find('.claire').prepend(r); setValues(r.children('.todo'), { title: 'Eggs', notes: '', due: '' }); saveTask(r.children('.todo')); true`);
+  await wait(600);
+  const w1 = await waits();
+  check('...as do an edit, a delete and a new task', [w1.changes.map(c => [c.id, c.change]), w1.made.map(n => [n.list, n.title, n.after])],
+    [[['ka', { status: 'completed' }], ['kb', { title: 'Rye bread' }], ['kd', null]], [['K1', 'Eggs', '']]]);
+  check('...with no “Could not”', await js(`$('#message span').text().indexOf('Could not') < 0 || $('#message span').text()`), true);
+  await cdp('Page.reload');
+  await loaded(2000);
+  await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
+  await wait(500);
+  check('closing the app and opening it again without a connection, they’re still done', await keptLists(), ['Shopping: Eggs Rye bread -Brown', 'Work: ']);
+  check('...the new task still to be made, here', await js(`[${row('Eggs')}.attr('id') || '', (JSON.parse(localStorage.getItem('tabandtick-waiting:sam@example.com')).made[0] || {}).page === thisPage]`), ['', true]);
+  await js(`var b = ${row('Rye bread')}.siblings('input[type=checkbox]'); b.prop('checked', true); setCompleted(b); true`);
+  await wait(800);
+  check('ticking a task without a connection ticks its subtasks too, as Google will', await js(`$('#cards .card').first().find('.done-list .todo').map(function() { return this.value; }).get().sort()`), ['Brown', 'Rye bread']);
+  await cdp('Page.reload');
+  await loaded(2000);
+  await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
+  await wait(500);
+  check('...and they stay ticked', await keptLists(), ['Shopping: Eggs', 'Work: ']);
+  // The connection's back: sent, unless Google has heard of something newer
+  await js(`window.calls = []; auth.token = function() { return 'fake'; };
+    send = function(method, path, body, done, failed) {
+      var answer = { items: [] };
+      if (path.indexOf('users/@me/lists') === 0) answer = { items: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }] };
+      else if (/fields=updated/.test(path)) answer = { updated: /kd/.test(path) ? new Date(Date.now() + 60000).toISOString() : '2026-01-01T00:00:00.000Z' };
+      else if (method === 'POST') answer = { id: 'ke', title: body.title };
+      else if (method !== 'GET') answer = method === 'DELETE' ? null : $.extend({ id: path.split('/').pop() }, body);
+      if (/tasks.k|POST/.test(path + method)) calls.push(method + ' ' + path + (body ? ' ' + JSON.stringify(body) : ''));
+      setTimeout(function() { if (method !== 'GET') waiting.saw(method, path, body); if (done) done(answer); }, 10);
+    };
+    true`);
+  await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await js(`window.dispatchEvent(new Event('online')); true`); // which Chrome may or may not send itself
+  await wait(800);
+  check('once there’s a connection, what waited is sent, each once Google says it hasn’t changed since', await js('calls'), [
+    'POST lists/K1/tasks {"title":"Eggs"}',
+    'GET lists/K1/tasks/ka?fields=updated', 'PATCH lists/K1/tasks/ka {"status":"completed"}',
+    'GET lists/K2/tasks/kd?fields=updated',
+    'GET lists/K1/tasks/kb?fields=updated', 'PATCH lists/K1/tasks/kb {"title":"Rye bread","status":"completed"}']);
+  check('...not the delete, as Google has a newer change to that task; and then nothing waits', [await js(`localStorage.getItem('tabandtick-waiting:sam@example.com')`), await js(`${row('Eggs')}.attr('id')`)], [null, 'ke']);
+  // Logging out would lose what's waiting: it says so first
+  await js(`send = function(method, path, body, done, failed) { setTimeout(function() { if (failed) failed(); }, 10); };
+    var t = ${row('Eggs')}, b = t.siblings('input[type=checkbox]'); b.prop('checked', true); setCompleted(b); true`);
+  await wait(300);
+  await js(`logOut(); true`);
+  await wait(6000);
+  check('logging out with changes waiting for a connection says they’d be lost', [await js(`$('#message span').text()`), await js(`$('#message button').text()`), await js(`$('body').hasClass('signed-in')`)],
+    ['Some changes are waiting for a connection, and would be lost.', 'Log out anyway', true]);
+  await js(`$('#message button').click(); true`);
+  await wait(300);
+  check('...and logging out anyway deletes them', await js(`localStorage.getItem('tabandtick-waiting:sam@example.com')`), null);
+  await js(`localStorage.clear(); hideMessage(); true`);
+}
+
 const errors = await js(`window.__errors || []`);
 check('no errors in the page', pageErrors.slice(0, 3), []);
 console.log(failures ? failures + ' failed' : 'all passed');

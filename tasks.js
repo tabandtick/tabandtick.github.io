@@ -197,6 +197,7 @@ function send(method, path, body, done, failed, again, tries) {
         shared.told(method, path, answer.result);
         pokeShared(path);
         kept.saw(method, path, answer.result);
+        waiting.saw(method, path, body);
       }
       if (method === 'GET' && answer.result && answer.result.items && /^lists\//.test(path)) { // who changed what, in a shared list
         return shared.annotate(path, answer.result.items, function() { if (started === session && done) done(answer.result); });
@@ -237,8 +238,12 @@ function pokeShared(path) {
 // Calls Google about a task, in its own list.
 // Once a change you made to it is saved, the task is last changed by you, so a shared
 // list stops saying whoever changed it before ("Completed: Today, by Sam").
+// A tick, an edit or a delete that can't be sent for want of a connection is done
+// here, and waits to be sent (see waiting).
 function api(todo, method, path, body, done, failed) {
-  send(method, 'lists/' + encodeURIComponent(todo[0].card[0].list) + '/tasks' + path, body, function(result) {
+  var list = todo[0].card[0].list, id = (path.match(/^\/([^/?]+)$/) || [])[1];
+  var waits = !!id && (method === 'PATCH' || method === 'DELETE') && !shared.isCloud(list);
+  function did(result) {
     var el = todo[0];
     if (method !== 'GET' && result && result.id && (result.id === el.id || !el.id)) {
       el.changedBy = shared.me();
@@ -247,7 +252,22 @@ function api(todo, method, path, body, done, failed) {
       renderMeta(todo.parent());
     }
     if (done) done(result);
-  }, failed);
+  }
+  if (waits) waiting.add(list, id, method === 'DELETE' ? null : body);
+  send(method, 'lists/' + encodeURIComponent(list) + '/tasks' + path, body, function(result) {
+    if (waits) waiting.heard(list, id);
+    did(result);
+  }, function(status) {
+    if (!waits) return failed && failed(status);
+    waiting.heard(list, id);
+    if (!status) { // as though Google had it
+      retrySoon();
+      var now = new Date().toISOString();
+      return did(method === 'DELETE' ? null : $.extend({ id: id, updated: now }, body, body.status === 'completed' ? { completed: now } : {}));
+    }
+    waiting.saw(method, 'lists/' + encodeURIComponent(list) + '/tasks/' + id, body); // Google said no: it needn't wait
+    if (failed) failed(status);
+  });
 }
 
 // Google's access runs out after about an hour, which shows up as a 401.
@@ -289,6 +309,7 @@ function fetchLists(done, failed, before, pageToken) {
     var all = (before || []).concat((result && result.items) || []);
     if (result && result.nextPageToken) return fetchLists(done, failed, all, result.nextPageToken);
     kept.lists(all);
+    waiting.lists(all);
     done(all);
   }, failed);
 }
@@ -306,6 +327,7 @@ function start() {
     if (inApp) inApp.ready(); // for anything shared to it meanwhile
     if (currentAccount()) startShared(); // the first time, once it's known who you are: see loadProfile
     send('GET', 'users/@me/lists/@default', null, function(list) { defaultList = list.id; });
+    waiting.send(); // what was done without a connection last time
   }, function(status) {
     if (!status && startKept()) return;
     showLogIn();
@@ -315,9 +337,8 @@ function start() {
 
 // ---- Without a connection. A copy of your lists and their open tasks is kept in this
 // browser for each account, as Google last had them, with what Tab & Tick has changed
-// since. When Google can't be reached it's shown instead. As when the connection drops,
-// new tasks and changes to titles, notes and dates are saved once it's back. Logging out
-// of the account deletes its copy.
+// since. When Google can't be reached it's shown instead, and what's done meanwhile waits
+// for a connection (see waiting). Logging out of the account deletes its copy.
 
 var kept = (function() {
   var copy = null, timer = null;
@@ -418,8 +439,240 @@ function findIn(lists, id) {
   return $.grep(lists, function(list) { return list.id === id; })[0];
 }
 
+// ---- Changes that wait for a connection. A tick, an edit or a delete that Google can't
+// be reached for is done here as though it had been, and kept in this browser for the
+// account until Google has it, so that closing the app doesn't lose it. It's shown on
+// whatever's loaded meanwhile (see fetchAll and the kept copy), and sent once there's a
+// connection (see refreshAll), unless Google has heard of something newer since.
+// New tasks are kept too, from just before each try to make one until it's made. Those
+// a closed page left are made by the next one to show their list (see adopt); a page
+// that's still open holds a lock while it has any, so that only it makes them.
+//   changes: [{ list, id, change, at }], change being what to PATCH, or null to DELETE
+//   made: [{ list, key, title, notes, due, parent, after, at, page }]
+var waiting = (function() {
+  var flying = {}, sending = false, letGo = null, held = null;
+  function key() {
+    return 'tabandtick-waiting:' + currentAccount();
+  }
+  function read() {
+    var w = currentAccount() ? stored(key()) : null;
+    return { changes: (w && w.changes) || [], made: (w && w.made) || [] };
+  }
+  function write(w) {
+    if (!currentAccount()) return;
+    try {
+      if (w.changes.length || w.made.length) localStorage.setItem(key(), JSON.stringify(w));
+      else localStorage.removeItem(key());
+    } catch (e) { /* storage is blocked, or full: it waits only while the page is open */ }
+    if (letGo && !$.grep(w.made, function(n) { return n.page === thisPage; }).length) {
+      letGo();
+      letGo = held = null;
+    }
+  }
+  function lock(page) {
+    return 'tabandtick-page:' + page;
+  }
+  function hold() { // resolves once this page's lock is held
+    if (!navigator.locks) return Promise.resolve();
+    if (!held) held = new Promise(function(granted) {
+      navigator.locks.request(lock(thisPage), function() {
+        granted();
+        return new Promise(function(release) { letGo = release; });
+      });
+    });
+    return held;
+  }
+  // What a change leaves of one that was waiting: a delete stays a delete, and a field
+  // already sent with the same value isn't sent again.
+  function minus(c, method, body) {
+    if (method === 'DELETE') return false;
+    if (c.change === null) return true;
+    $.each(body || {}, function(field, value) {
+      if (JSON.stringify(c.change[field]) === JSON.stringify(value)) delete c.change[field];
+    });
+    return !$.isEmptyObject(c.change);
+  }
+  function rowFor(todo) {
+    return todo[0].waitKey || (todo[0].waitKey = thisPage + ':' + todo[0].localId);
+  }
+  return {
+    // A change about to be sent: kept until Google has it
+    add: function(list, id, change) {
+      var w = read(), was = null;
+      w.changes = $.grep(w.changes, function(c) {
+        if (c.list !== list || c.id !== id) return true;
+        was = c;
+        return false;
+      });
+      w.changes.push({ list: list, id: id, at: Date.now(),
+        change: change === null || (was && was.change === null) ? null : $.extend({}, was && was.change, change) });
+      flying[list + ' ' + id] = (flying[list + ' ' + id] || 0) + 1;
+      write(w);
+    },
+    // An answer to it, of yes (or no, which there's no point sending again)
+    heard: function(list, id) {
+      if (!--flying[list + ' ' + id]) delete flying[list + ' ' + id];
+    },
+    // Google has a change to a task: it needn't wait any more
+    saw: function(method, path, body) {
+      var m = path.match(/^lists\/([^/?]+)\/tasks\/([^/?]+)$/);
+      if (!m || (method !== 'PATCH' && method !== 'DELETE')) return;
+      var list = decodeURIComponent(m[1]), id = decodeURIComponent(m[2]), w = read(), before = w.changes.length;
+      w.changes = $.grep(w.changes, function(c) { return c.list !== list || c.id !== id || minus(c, method, body); });
+      if (w.changes.length !== before || method === 'PATCH') write(w);
+    },
+    // Lists that are gone: what was waiting for them goes too
+    lists: function(all) {
+      var w = read();
+      function there(n) { return !!findIn(all, n.list); }
+      if ($.grep(w.changes, there).length === w.changes.length && $.grep(w.made, there).length === w.made.length) return;
+      write({ changes: $.grep(w.changes, there), made: $.grep(w.made, there) });
+    },
+    // A list's tasks, as they'll be once Google has what's waiting
+    on: function(list, tasks, completed) {
+      var changes = {}, w = read();
+      $.each(w.changes, function(i, c) { if (c.list === list) changes[c.id] = c; });
+      if ($.isEmptyObject(changes)) return tasks;
+      var gone = {}, done = {};
+      $.each(changes, function(id, c) { if (c.change === null) gone[id] = true; });
+      var shown = $.map(tasks, function(task) {
+        var c = changes[task.id];
+        if (gone[task.id] || gone[task.parent]) return null;
+        if (!c) return task;
+        task = $.extend({}, task, c.change);
+        if (task.due === null) delete task.due;
+        if (c.change.status === 'completed' && !task.completed) task.completed = new Date(c.at).toISOString();
+        if (task.status === 'completed') done[task.id] = true;
+        return task;
+      });
+      return completed ? shown : $.grep(shown, function(task) { return !done[task.id] && !done[task.parent]; });
+    },
+    // Sends what's waiting, one at a time, each only if Google hasn't changed its task
+    // since: as when a change was saved as the page closed, and that wasn't heard.
+    // then(sent) once it's done, or can't be for now.
+    send: function(then) {
+      var todo = $.grep(read().changes, function(c) { return !flying[c.list + ' ' + c.id] && !shared.isCloud(c.list); }), started = session, sent = false;
+      if (sending || !todo.length) return then && then(false);
+      sending = true;
+      (function next(i) {
+        if (started !== session) return;
+        if (i === todo.length) {
+          sending = false;
+          return then && then(sent);
+        }
+        var c = todo[i], path = 'lists/' + encodeURIComponent(c.list) + '/tasks/' + encodeURIComponent(c.id);
+        function drop() {
+          var w = read();
+          w.changes = $.grep(w.changes, function(other) { return other.list !== c.list || other.id !== c.id || minus(other, c.change ? 'PATCH' : 'DELETE', c.change); });
+          write(w);
+          next(i + 1);
+        }
+        function failed(status) {
+          if (!status || status === 401 || shouldRetry('GET', { status: status, reason: lastReason })) { // not now
+            sending = false;
+            return then && then(sent);
+          }
+          if (status !== 404) showFailure('Could not save a change made without a connection.', status);
+          drop();
+        }
+        send('GET', path + '?fields=updated', null, function(task) {
+          if (Date.parse(task && task.updated) >= c.at) return drop(); // Google has that, or newer
+          sent = true;
+          send(c.change ? 'PATCH' : 'DELETE', path, c.change, function() { next(i + 1); }, failed);
+        }, failed);
+      })(0);
+    },
+    // Whether anything's waiting, for this account; with here, only what this page can send
+    any: function(here) {
+      var w = read();
+      return w.changes.length > 0 || $.grep(w.made, function(n) { return !here || n.page === thisPage; }).length > 0;
+    },
+    // A new task about to be sent, or that couldn't be: kept until it's made
+    newTask: function(todo, values) {
+      var el = todo[0], list = el.card[0].list, k = rowFor(todo), w = read();
+      if (shared.isCloud(list)) return;
+      var above = siblingAbove(todo, function(other) { return other.id && !$(other).hasClass('checked') && other.googleParent === el.parentTask; });
+      w.made = $.grep(w.made, function(n) { return n.key !== k; });
+      w.made.push({ list: list, key: k, title: values.title, notes: values.notes, due: values.due,
+        parent: isLocal(el.parentTask) ? '' : el.parentTask || '', after: above ? above.id : '', at: el.madeAt || (el.madeAt = Date.now()), page: thisPage });
+      write(w);
+      hold();
+    },
+    // It's made, or it's gone
+    saved: function(todo) {
+      var k = todo[0].waitKey;
+      if (!k) return;
+      var w = read();
+      w.made = $.grep(w.made, function(n) { return n.key !== k; });
+      write(w);
+    },
+    // Rows for the new tasks that a closed page left in this list, which are then made.
+    // Not one that Google made as the page closed: it's there already.
+    adopt: function(card, tasks) {
+      var list = card[0].list;
+      if (!navigator.locks || !$.grep(read().made, function(n) { return n.list === list && n.page !== thisPage; }).length) return;
+      var started = session;
+      navigator.locks.request('tabandtick-adopt', function() {
+        return navigator.locks.query().then(function(state) {
+          if (started !== session || !$.contains(document, card[0])) return;
+          var alive = {}, w = read(), mine = [];
+          $.each(state.held || [], function(i, l) { alive[l.name] = true; });
+          w.made = $.grep(w.made, function(n) {
+            if (n.list !== list || n.page === thisPage || alive[lock(n.page)]) return true;
+            var there = $.grep(tasks, function(task) {
+              return $.trim(text(task.title)) === $.trim(n.title) && Date.parse(task.updated) > n.at - 300000; // (clocks differ)
+            });
+            if (there.length) return false;
+            n.page = thisPage;
+            mine.push(n);
+            return true;
+          });
+          write(w);
+          if (!mine.length) return;
+          return hold().then(function() {
+            $.each(mine, function(i, n) {
+              var parent = n.parent && document.getElementById(n.parent) ? n.parent : undefined;
+              var row = taskRow({ parent: parent }, card), todo = row.children('.todo'), after = n.after && document.getElementById(n.after);
+              todo[0].waitKey = n.key;
+              todo[0].madeAt = n.at;
+              if (after && $.contains(card[0], after) && after.parentTask === parent) family($(after).parent()).last().after(row);
+              else if (parent) $(document.getElementById(parent)).parent().after(row);
+              else card.find('.claire').prepend(row);
+              setValues(todo, { title: n.title, notes: n.notes, due: n.due });
+              saveTask(todo);
+            });
+            refreshRows();
+          });
+        });
+      });
+    },
+    forget: function(email) {
+      try { localStorage.removeItem('tabandtick-waiting:' + email); } catch (e) { /* storage is blocked */ }
+      flying = {};
+      sending = false;
+    }
+  };
+})();
+
+// While anything here waits for a connection: tried again every 20 seconds, as the
+// 'online' event doesn't always come. And while the kept copy shows, Google's lists.
+var retryTimer;
+
+function retrySoon() {
+  if (retryTimer) return;
+  retryTimer = setInterval(function() {
+    if (!keptShown && !waiting.any(true) && !$('.todo').filter(function() { return this.failed && isUnsaved($(this)); }).length) {
+      clearInterval(retryTimer);
+      retryTimer = null;
+      return;
+    }
+    saveAll();
+    if (keptShown) refreshAll();
+    else waiting.send();
+  }, 20000);
+}
+
 var keptShown = 0; // when the copy shown was kept, while it's shown instead of Google's
-var keptTimer;
 
 // Couldn't log in: if that's for want of a connection, the kept copy, or else(). The
 // server says so; Google is asked as well, as a sign-in that's been away a while may
@@ -446,12 +699,7 @@ function startKept() {
   showLists(); // each list's tasks: see loadCard
   if (inApp) inApp.ready();
   sayKept();
-  clearInterval(keptTimer);
-  keptTimer = setInterval(function() { // the 'online' event doesn't always come
-    if (!keptShown) return clearInterval(keptTimer);
-    saveAll();
-    refreshAll();
-  }, 20000);
+  retrySoon();
   return true;
 }
 
@@ -465,7 +713,6 @@ function sayKept() {
 function keptGone() {
   if (!keptShown) return;
   keptShown = 0;
-  clearInterval(keptTimer);
   if (/^No connection\./.test($('#message span').text())) hideMessage();
 }
 
@@ -588,7 +835,7 @@ function loadCard(card) {
       lists = $.grep(lists, function(other) { return other.id !== list; });
       return showLists();
     }
-    var tasks = !status && kept.of(list);
+    var tasks = !status && kept.of(list) && waiting.on(list, kept.of(list), false);
     if (tasks && !card[0].loaded && $.contains(document, card[0])) { // no connection: as it was
       card[0].loaded = true;
       card.find('.note').hide();
@@ -619,13 +866,16 @@ function showCount(list) {
 }
 
 // Wait for everything to be saved, then go on.
-function settle(anyway, done) {
+// With all, also what's waiting for a connection, which logging out would lose.
+function settle(anyway, done, all) {
   saveAll();
+  if (all) waiting.send();
   var tries = 0;
   (function wait() {
-    if (!anyUnsaved()) return done();
+    var waits = all && waiting.any();
+    if (!anyUnsaved() && !waits) return done();
     if (tries++ < 20) return setTimeout(wait, 250);
-    showMessage('Some changes couldn’t be saved.', anyway, done);
+    showMessage(waits ? 'Some changes are waiting for a connection, and would be lost.' : 'Some changes couldn’t be saved.', anyway, done);
   })();
 }
 
@@ -1182,6 +1432,7 @@ function refreshAll() {
   if (outOfDate) { // renewed without asking, if it can be; if not, on your next click (see handleAuthResult)
     return auth.silent(function(ok) { if (ok && started === session && outOfDate && signedIn()) refreshAll(); });
   }
+  waiting.send();
   fetchLists(function(googleLists) {
     if (started !== session) return;
     keptGone();
@@ -1220,7 +1471,7 @@ function tickAll(todos, done) {
 }
 
 function logOut() {
-  settle('Log out anyway', function() { forgetAppSiriKey(endSession); }); // which you may not press
+  settle('Log out anyway', function() { forgetAppSiriKey(endSession); }, true); // which you may not press
 }
 
 // Delete this account's Tab & Tick account: everything the server keeps about it, and the
@@ -1336,7 +1587,8 @@ function resetSession() {
   shared.reset();
   tasksLoaded = false;
   keptShown = 0;
-  clearInterval(keptTimer);
+  clearInterval(retryTimer);
+  retryTimer = null;
   selected = $();
   picked = null;
   lists = [];
@@ -1352,8 +1604,11 @@ function resetSession() {
 // Log out of this account. If you've added others, it goes to the next of them.
 function endSession() {
   var email = currentAccount(), others = $.grep(accounts(), function(a) { return a.email !== email; });
-  if (email) kept.forget(email);
-  resetSession();
+  resetSession(); // which may keep what's unsaved, as the page closing does
+  if (email) {
+    kept.forget(email);
+    waiting.forget(email);
+  }
   apart([]);
   auth.logout();
   if (auth.forget && email) auth.forget(email);
@@ -1504,7 +1759,7 @@ function fetchAll(list, query, done, failed, tasks, pageToken) {
   send('GET', path + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''), null, function(result) {
     var all = (tasks || []).concat((result && result.items) || []);
     if (result && result.nextPageToken) return fetchAll(list, query, done, failed, all, result.nextPageToken);
-    done(all);
+    done(waiting.on(list, all, /showCompleted=true/.test(query)));
   }, failed);
 }
 
@@ -1562,6 +1817,7 @@ function showTasks(card, tasks) {
   sortRows(card, true);
   refreshRows();
   rejoin(card, tasks);
+  waiting.adopt(card, tasks);
 }
 
 // The open task that this one is a subtask of, if it is on screen.
@@ -2292,7 +2548,11 @@ function followSubtasks(checkbox, subtasks, quiet) {
   $.each(subtasks, function(i, el) {
     var todo = $(el), row = todo.parent();
     if (!el.id) return next();
-    api(todo, 'GET', '/' + el.id, null, function(task) {
+    api(todo, 'GET', '/' + el.id, null, follow, function(status) {
+      if (status) return next();
+      follow({ status: 'completed', completed: new Date().toISOString() }); // without a connection: as Google will once it has the tick
+    });
+    function follow(task) {
       var open = row.parent().is('.claire') && !el.deleted;
       if (open && task && task.status === 'completed') {
         saveTask(todo);
@@ -2303,7 +2563,7 @@ function followSubtasks(checkbox, subtasks, quiet) {
         renderMeta(row);
       }
       next();
-    }, next);
+    }
   });
 }
 
@@ -2821,8 +3081,9 @@ function saveTask(todo) {
   var el = todo[0];
   if (!el) return;
   clearTimeout(el.timer);
-  if (el.saving || !isUnsaved(todo)) return;
   var id = todo.attr('id');
+  if (!id && !el.saving && !todo.val()) waiting.saved(todo); // emptied before it was made
+  if (el.saving || !isUnsaved(todo)) return;
   if (!id && mustWait(todo)) return saveSoon(todo);
   // A new task goes after the one above it at Google, so wait for moves among the
   // tasks around it to land first: one moved there a moment ago may not be there yet.
@@ -2843,15 +3104,21 @@ function saveTask(todo) {
   var sent = current(todo), body = changes(todo);
   el.saving = true;
   el.sending = sent;
+  if (!id) waiting.newTask(todo, sent);
   api(todo, id ? 'PATCH' : 'POST', id ? '/' + id : placement(todo), body, function(result) {
     el.saving = el.failed = false;
     el.saved = sent;
-    if (!id) nowMade(todo, result);
+    if (!id) {
+      waiting.saved(todo);
+      nowMade(todo, result);
+    }
     if (body.due === null && result && result.due) keptDate(todo, result.due.slice(0, 10));
     saveTask(todo); // it may have changed while saving
   }, function(status) {
     el.saving = false;
     el.failed = true;
+    if (!status && !id && !shared.isCloud(el.card[0].list)) return retrySoon(); // made once there's a connection
+    if (!id && status !== 401) waiting.saved(todo); // (logged in again, it's made)
     if (!el.gone) showFailure('Could not save your changes.', status, saveAll);
   });
 }
@@ -3053,7 +3320,7 @@ function finishRemoval(r) {
 // after(): once Google has answered, either way.
 function deleteTask(todo, removal, after) {
   var id = todo.attr('id');
-  if (!id) return; // never saved, or saveTask deletes it once it has an id
+  if (!id) return waiting.saved(todo); // never saved, or saveTask deletes it once it has an id
   api(todo, 'DELETE', '/' + id, null, after, function(status) {
     if (after) after();
     if (status === 404) return; // already deleted
@@ -3509,13 +3776,17 @@ function sendLast() {
   var headers = { 'Authorization': 'Bearer ' + auth.token(), 'Content-Type': 'application/json' };
   function url(el) { return API + 'lists/' + encodeURIComponent(el.card[0].list) + '/tasks'; }
   function isSharedRow(el) { return el.card && shared.isCloud(el.card[0].list); }
+  function keep(el, id, change) { // waits, unless it's heard of (see waiting)
+    waiting.add(el.card[0].list, id, change);
+    waiting.heard(el.card[0].list, id);
+  }
   // A new task's title at Google, which hasn't been told what's typed since it was sent
   function titleOf(el) { return el.saving ? el.sending.title : el.value; }
   function note(el, more) { // if its task is being made
     var under = byKey(el.parentTask)[0], title = under && $.trim(titleOf(under));
     if (title) notes.push($.extend({ list: el.card[0].list, under: title, when: Date.now(), page: thisPage }, more));
   }
-  var waiting = moves; // which new tasks in a shared list needn't wait for
+  var queued = moves; // which new tasks in a shared list needn't wait for
   moves = [];
   $('.todo').each(function() {
     var el = this, todo = $(el), id = todo.attr('id'), sent = current(todo);
@@ -3531,6 +3802,8 @@ function sendLast() {
     clearTimeout(el.timer);
     el.saving = true;
     el.sending = sent;
+    if (id) keep(el, id, changes(todo)); // in case it isn't heard
+    else waiting.newTask(todo, sent);
     unanswered++;
     // (Under a task that isn't saved yet, it's made on its own, and goes under it later:
     // see rejoin)
@@ -3541,14 +3814,17 @@ function sendLast() {
         el.saved = sent;
         el.saving = false;
         if (started !== session) return; // or it was for changing account
-        if (!id) nowMade(todo, task);
+        if (!id) {
+          waiting.saved(todo);
+          nowMade(todo, task);
+        }
         saveTask(todo);
       }, function() {
         unanswered--;
         el.saving = false;
       });
   });
-  moves = $.grep(waiting, function(todo, i) { // leaving those that haven't been sent
+  moves = $.grep(queued, function(todo, i) { // leaving those that haven't been sent
     var el = todo[0], id = todo.attr('id');
     if (isSharedRow(el)) {
       if (id && !el.deleted && !isLocal(el.parentTask)) api(todo, 'POST', '/' + id + '/move' + placement(todo), null, function() { el.googleParent = el.parentTask; });
@@ -3568,7 +3844,9 @@ function sendLast() {
     $(r.todos.get().reverse()).each(function() {
       this.gone = true;
       if (isSharedRow(this)) return deleteTask($(this));
-      if (this.id) fetch(url(this) + '/' + this.id, { method: 'DELETE', headers: headers, keepalive: true }).catch(function() {});
+      if (!this.id) return waiting.saved($(this));
+      keep(this, this.id, null);
+      fetch(url(this) + '/' + this.id, { method: 'DELETE', headers: headers, keepalive: true }).catch(function() {});
     });
   });
 }
