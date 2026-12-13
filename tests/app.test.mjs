@@ -94,7 +94,11 @@ await js(`
   // task isn't under that parent, as the real one does.
   window.server = []; window.serverErrors = []; window.made = 0;
   window.setServer = function(tasks) { server = tasks.map(function(t) { return { id: t.id, parent: t.parent }; }); };
-  window.send = function(method, path, body, done, failed) {
+  window.send = function(method, path, body, answered, failed) {
+    var done = function(result) { // as the real send does, Google having it
+      if (method !== 'GET') waiting.saw(method, path, body);
+      if (answered) answered(result);
+    };
     var got = method === 'GET' && window.answerGet && answerGet(path); // a test's own answer
     if (got) return setTimeout(function() { if (done) done(got); }, 10);
     if (method === 'PATCH') return setTimeout(function() { if (window.refuse) { if (failed) failed(500); } else if (done) done(body); }, window.patchDelay || 10); // saving a change
@@ -2501,7 +2505,7 @@ await js(`localStorage.clear(); true`);
   await js(`localStorage.clear(); ${sam}
     localStorage.setItem('tabandtick-kept:sam@example.com', JSON.stringify({ email: 'sam@example.com', at: Date.now() - 60000,
       lists: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }],
-      tasks: { K1: [{ id: 'ka', title: 'Milk', position: '1' }, { id: 'kb', title: 'Bread', position: '2' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }],
+      tasks: { K1: [{ id: 'ka', title: 'Milk', position: '1' }, { id: 'kb', title: 'Bread', position: '2' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }, { id: 'kf', title: 'Jam', position: '3' }],
         K2: [{ id: 'kd', title: 'Call Sam', position: '1' }] } }));
     true`);
   await offline(true);
@@ -2514,18 +2518,19 @@ await js(`localStorage.clear(); true`);
   await wait(600);
   check('without a connection, a ticked task goes to Completed, as it would with one', [await js(`${row('Milk')}.closest('ul').hasClass('done-list')`), await js(`${row('Milk')}.hasClass('checked')`)], [true, true]);
   check('...and waits to be sent, kept in the browser', (await waits()).changes.map(c => [c.list, c.id, c.change]), [['K1', 'ka', { status: 'completed' }]]);
-  await js(`${row('Bread')}.val('Rye bread'); saveTask(${row('Rye bread')}); deleteTask(${row('Call Sam')}); true`);
+  await js(`${row('Bread')}.val('Rye bread'); saveTask(${row('Rye bread')}); deleteTask(${row('Call Sam')}); moveRow(${row('Jam')}, 'top'); true`);
   await js(`var card = $('#cards .card').first(), r = taskRow({}, card); card.find('.claire').prepend(r); setValues(r.children('.todo'), { title: 'Eggs', notes: '', due: '' }); saveTask(r.children('.todo')); true`);
-  await wait(600);
+  await wait(1200); // after the move, which it waits for
   const w1 = await waits();
-  check('...as do an edit, a delete and a new task', [w1.changes.map(c => [c.id, c.change]), w1.made.map(n => [n.list, n.title, n.after])],
-    [[['ka', { status: 'completed' }], ['kb', { title: 'Rye bread' }], ['kd', null]], [['K1', 'Eggs', '']]]);
+  check('...as do an edit, a delete, a move and a new task, in the order they were done', [w1.changes.map(c => [c.id, c.move !== undefined ? 'move' + c.move : c.change]), w1.made.map(n => [n.list, n.title, n.after])],
+    [[['ka', { status: 'completed' }], ['kb', { title: 'Rye bread' }], ['kd', null], ['kf', 'move']], [['K1', 'Eggs', '']]]);
   check('...with no “Could not”', await js(`$('#message span').text().indexOf('Could not') < 0 || $('#message span').text()`), true);
+  await js(`var card = $('#cards .card').first(), r = taskRow({}, card); card.find('.claire').prepend(r); setValues(r.children('.todo'), { title: 'Tea', notes: '', due: '' }); true`); // and closed at once
   await cdp('Page.reload');
   await loaded(2000);
   await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
   await wait(500);
-  check('closing the app and opening it again without a connection, they’re still done', await keptLists(), ['Shopping: Eggs Rye bread -Brown', 'Work: ']);
+  check('closing the app and opening it again without a connection, they’re still done, even a task typed just before', await keptLists(), ['Shopping: Tea Eggs Jam Rye bread -Brown', 'Work: ']);
   check('...the new task still to be made, here', await js(`[${row('Eggs')}.attr('id') || '', (JSON.parse(localStorage.getItem('tabandtick-waiting:sam@example.com')).made[0] || {}).page === thisPage]`), ['', true]);
   await js(`var b = ${row('Rye bread')}.siblings('input[type=checkbox]'); b.prop('checked', true); setCompleted(b); true`);
   await wait(800);
@@ -2534,14 +2539,14 @@ await js(`localStorage.clear(); true`);
   await loaded(2000);
   await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
   await wait(500);
-  check('...and they stay ticked', await keptLists(), ['Shopping: Eggs', 'Work: ']);
+  check('...and they stay ticked', await keptLists(), ['Shopping: Tea Eggs Jam', 'Work: ']);
   // The connection's back: sent, unless Google has heard of something newer
   await js(`window.calls = []; auth.token = function() { return 'fake'; };
     send = function(method, path, body, done, failed) {
       var answer = { items: [] };
       if (path.indexOf('users/@me/lists') === 0) answer = { items: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }] };
       else if (/fields=updated/.test(path)) answer = { updated: /kd/.test(path) ? new Date(Date.now() + 60000).toISOString() : '2026-01-01T00:00:00.000Z' };
-      else if (method === 'POST') answer = { id: 'ke', title: body.title };
+      else if (method === 'POST' && body) answer = { id: body.title === 'Tea' ? 'kt' : 'ke', title: body.title };
       else if (method !== 'GET') answer = method === 'DELETE' ? null : $.extend({ id: path.split('/').pop() }, body);
       if (/tasks.k|POST/.test(path + method)) calls.push(method + ' ' + path + (body ? ' ' + JSON.stringify(body) : ''));
       setTimeout(function() { if (method !== 'GET') waiting.saw(method, path, body); if (done) done(answer); }, 10);
@@ -2550,11 +2555,13 @@ await js(`localStorage.clear(); true`);
   await offline(false);
   await js(`window.dispatchEvent(new Event('online')); true`); // which Chrome may or may not send itself
   await wait(800);
-  check('once there’s a connection, what waited is sent, each once Google says it hasn’t changed since', await js('calls'), [
-    'POST lists/K1/tasks {"title":"Eggs"}',
+  check('once there’s a connection, what waited is sent in order, each once Google says its task hasn’t changed since', await js('calls'), [
+    'POST lists/K1/tasks {"title":"Tea"}', 'POST lists/K1/tasks {"title":"Eggs"}',
     'GET lists/K1/tasks/ka?fields=updated', 'PATCH lists/K1/tasks/ka {"status":"completed"}',
+    'GET lists/K1/tasks/kb?fields=updated', 'PATCH lists/K1/tasks/kb {"title":"Rye bread"}',
     'GET lists/K2/tasks/kd?fields=updated',
-    'GET lists/K1/tasks/kb?fields=updated', 'PATCH lists/K1/tasks/kb {"title":"Rye bread","status":"completed"}']);
+    'GET lists/K1/tasks/kf?fields=updated', 'POST lists/K1/tasks/kf/move',
+    'PATCH lists/K1/tasks/kb {"status":"completed"}']);
   check('...not the delete, as Google has a newer change to that task; and then nothing waits', [await js(`localStorage.getItem('tabandtick-waiting:sam@example.com')`), await js(`${row('Eggs')}.attr('id')`)], [null, 'ke']);
   // Logging out would lose what's waiting: it says so first
   await js(`send = function(method, path, body, done, failed) { setTimeout(function() { if (failed) failed(); }, 10); };
