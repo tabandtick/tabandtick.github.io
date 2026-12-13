@@ -12,7 +12,9 @@ import { startChrome } from './chrome.mjs';
 
 const app = dirname(dirname(fileURLToPath(import.meta.url)));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+let serverDown = false; // without a connection: see offline()
 const server = createServer((req, res) => {
+  if (serverDown) return req.socket.destroy();
   const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^([/\\])+/, '') || 'index.html';
   let file = join(app, path);
   if (file.startsWith(app) && existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html'); // as GitHub Pages does
@@ -2419,19 +2421,33 @@ await cdp('Page.navigate', { url: base + 'signed-in/?state=other&code=c3' });
 await wait(300);
 check('...and nothing else', await js(`[back, !document.getElementById('nothing').hidden]`), [null, true]);
 
-// ---- Without a connection: the website opens from its kept files, and says it's offline
+// ---- Without a connection: the website opens from its kept files, and says it's offline.
+// Chrome's offline mode is only for the page: what sw.js fetches itself would still get
+// through, so the server stops answering too.
+async function offline(on) {
+  serverDown = on;
+  await cdp('Network.emulateNetworkConditions', { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+}
 await js(`localStorage.clear(); localStorage.setItem('tabandtick-logged-out', '1'); true`);
 await cdp('Page.navigate', { url: base + 'index.html' });
 await loaded(800);
 check('the website keeps its files to open offline', await js(`navigator.serviceWorker.ready.then(function() { return caches.open('tabandtick-app'); }).then(function(c) { return c.keys(); }).then(function(k) { return k.length >= 10; })`), true);
+await cdp('Page.reload'); // now through sw.js, which keeps the demo's still pictures as they're shown
+await loaded(1500);
 await cdp('Network.enable');
-await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await offline(true);
 await cdp('Page.reload');
 await loaded(1500);
 check('...and opens without a connection', await js(`[document.title, typeof checkAuth, $('#welcome h2').text()]`), ['Tab & Tick', 'function', 'A to-do list as fast as you can type']);
+const kinds = files => js( // past the browser's own cache, to what sw.js has
+  `Promise.all(${JSON.stringify(files)}.map(function(f) { return fetch(f, { cache: 'no-store' }).then(function(r) { return r.headers.get('content-type'); }, function() { return 'failed'; }); }))`);
+check('...with the demo’s still pictures, in place of its video, which isn’t kept', [await kinds(['img/demo-light-poster.png', 'img/demo-dark-poster.png', 'img/demo-light.mp4']), await js(`$('#home video')[0].poster.split('/').pop()`)],
+  [['image/png', 'image/png', 'failed'], 'demo-light-poster.png']);
+await js(`caches.open('tabandtick-app').then(function(c) { return c.delete('img/demo-dark-poster.png'); })`);
+check('...and a picture it hasn’t kept fails, rather than being the page', await kinds(['img/demo-dark-poster.png']), ['failed']);
 await js(`window.dispatchEvent(new Event('offline')); true`);
 check('going offline says so', await js(`$('#message span').text()`), 'You’re offline. Changes will be saved when you’re back.');
-await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await offline(false);
 await js(`window.dispatchEvent(new Event('online')); true`);
 check('...and coming back clears it', await js(`$('#message').is(':visible')`), false);
 
@@ -2444,7 +2460,7 @@ await js(`localStorage.clear();
     lists: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }],
     tasks: { K1: [{ id: 'kb', title: 'Bread', position: '2' }, { id: 'ka', title: 'Milk', position: '1' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }], K2: [] } }));
   true`);
-await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await offline(true);
 await cdp('Page.reload');
 await loaded(2000);
 const keptLists = () => js(`$('#cards .card').map(function() { return $(this).find('.list-title').val() + ': ' + $(this).find('.claire .todo').map(function() { return ($(this).parent().hasClass('subtask') ? '-' : '') + this.value; }).get().join(' '); }).get()`);
@@ -2463,7 +2479,7 @@ check('...moved to another list, and deleted with its subtasks', [await keptOf()
 await js(`kept.saw('POST', 'users/@me/lists', { id: 'K3', title: 'Trips' }); kept.saw('PATCH', 'users/@me/lists/K1', { id: 'K1', title: 'Shop' }); kept.saw('DELETE', 'users/@me/lists/K2', null); true`);
 await wait(1200);
 check('...and lists made, renamed and deleted, kept in the browser', await js(`JSON.parse(localStorage.getItem('tabandtick-kept:sam@example.com')).lists.map(function(l) { return l.title; })`), ['Shop', 'Trips']);
-await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await offline(false);
 await js(`auth.token = function() { return 'fake'; };
   send = function(method, path, body, done) {
     var answer = path.indexOf('users/@me/lists') === 0 ? { items: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }] }
@@ -2488,7 +2504,7 @@ await js(`localStorage.clear(); true`);
       tasks: { K1: [{ id: 'ka', title: 'Milk', position: '1' }, { id: 'kb', title: 'Bread', position: '2' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }],
         K2: [{ id: 'kd', title: 'Call Sam', position: '1' }] } }));
     true`);
-  await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await offline(true);
   await cdp('Page.reload');
   await loaded(2000);
   await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
@@ -2531,7 +2547,7 @@ await js(`localStorage.clear(); true`);
       setTimeout(function() { if (method !== 'GET') waiting.saw(method, path, body); if (done) done(answer); }, 10);
     };
     true`);
-  await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  await offline(false);
   await js(`window.dispatchEvent(new Event('online')); true`); // which Chrome may or may not send itself
   await wait(800);
   check('once there’s a connection, what waited is sent, each once Google says it hasn’t changed since', await js('calls'), [
