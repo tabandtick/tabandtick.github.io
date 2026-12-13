@@ -422,6 +422,12 @@ function pickingKey(event) {
 
 var mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
+// On an iPhone or iPad, showPicker() opens nothing (WebKit makes no picker for it there),
+// so the date field itself takes the tap, laid over the button: see .ios .due
+if (/iPhone|iPad|iPod/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+	document.documentElement.classList.add('ios');
+}
+
 // Shift+click picks from the row being edited, or the last one picked, to this one.
 // Cmd+click (Ctrl+click elsewhere) adds a row, or takes it away.
 function clickPick(event) {

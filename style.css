@@ -1442,6 +1442,10 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
   pointer-events: none;
 }
 
+.ios .due {
+  pointer-events: auto;
+}
+
 /* ---- Menu */
 
 .menu {

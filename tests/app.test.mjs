@@ -590,6 +590,13 @@ await click(cx, cy);
 check('the cross clears it, and the details stay', [await dueOf(), await shown(`$(${bravo}).find('.clear-due')`), await shown(`$(${bravo}).children('.details')`), (await s()).focus], ['', false, true, 'TEXTAREA:Bravo']);
 await js(`$(${bravo}).find('.due').val('2027-03-02').trigger('change'); true`);
 check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pick-date').hasClass('on') && $(${bravo}).find('.pick-label').text()`), await js(`dayName('2027-03-02')`));
+{
+  const tapped = () => js(`(function() { var r = $(${bravo}).find('.pick-date')[0].getBoundingClientRect(), el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return $(el).is('.due') ? 'date field' : $(el).closest('.pick-date').length ? 'button' : el.className; })()`);
+  const here = await tapped();
+  await js(`document.documentElement.classList.add('ios'); true`);
+  check('the calendar chip’s button takes the tap, to open the picker, but on an iPhone or iPad (where it can’t) the date field does', [here, await tapped()], ['button', 'date field']);
+  await js(`document.documentElement.classList.remove('ios'); true`);
+}
 const [nx, ny] = await box(`$(${bravo}).find('.notes')[0]`);
 await click(nx, ny);
 await cdp('Input.insertText', { text: 'Some notes' });
