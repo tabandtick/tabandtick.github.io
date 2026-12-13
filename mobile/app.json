@@ -3,7 +3,7 @@
     "name": "Tab & Tick",
     "slug": "tabandtick",
     "owner": "startbook",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "scheme": "tabandtick",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -12,13 +12,14 @@
     "ios": {
       "bundleIdentifier": "com.tabandtick.app",
       "appleTeamId": "TA676U3VV6",
-      "buildNumber": "6",
+      "buildNumber": "7",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
       },
       "infoPlist": {
-        "CFBundleName": "Tab & Tick"
+        "CFBundleName": "Tab & Tick",
+        "WKAppBoundDomains": ["tabandtick.com"]
       }
     },
     "android": {
