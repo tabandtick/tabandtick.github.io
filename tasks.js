@@ -8,8 +8,8 @@ function checkAuth() {
   auth.silent(handleAuthResult);
 }
 
-function handleAuthResult(ok) {
-  if (!ok) return showLogIn();
+function handleAuthResult(ok, reason) {
+  if (!ok) return ifOffline(reason, showLogIn);
   showHome(false);
   if (tasksLoaded) { // logged in again: save what couldn't be saved, and show what's changed
     saveAll();
@@ -196,6 +196,7 @@ function send(method, path, body, done, failed, again, tries) {
       if (method !== 'GET') {
         shared.told(method, path, answer.result);
         pokeShared(path);
+        kept.saw(method, path, answer.result);
       }
       if (method === 'GET' && answer.result && answer.result.items && /^lists\//.test(path)) { // who changed what, in a shared list
         return shared.annotate(path, answer.result.items, function() { if (started === session && done) done(answer.result); });
@@ -287,6 +288,7 @@ function fetchLists(done, failed, before, pageToken) {
   send('GET', 'users/@me/lists?maxResults=100' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''), null, function(result) {
     var all = (before || []).concat((result && result.items) || []);
     if (result && result.nextPageToken) return fetchLists(done, failed, all, result.nextPageToken);
+    kept.lists(all);
     done(all);
   }, failed);
 }
@@ -305,9 +307,166 @@ function start() {
     if (currentAccount()) startShared(); // the first time, once it's known who you are: see loadProfile
     send('GET', 'users/@me/lists/@default', null, function(list) { defaultList = list.id; });
   }, function(status) {
+    if (!status && startKept()) return;
     showLogIn();
     showMessage('Logged in, but your lists couldn’t be loaded (' + (status || 'no connection') + ').', 'Retry', checkAuth);
   });
+}
+
+// ---- Without a connection. A copy of your lists and their open tasks is kept in this
+// browser for each account, as Google last had them, with what Tab & Tick has changed
+// since. When Google can't be reached it's shown instead. As when the connection drops,
+// new tasks and changes to titles, notes and dates are saved once it's back. Logging out
+// of the account deletes its copy.
+
+var kept = (function() {
+  var copy = null, timer = null;
+  function key(email) { return 'tabandtick-kept:' + email; }
+  function mine() {
+    var email = currentAccount();
+    if (!email) return null; // not known yet, the first time: next time
+    if (!copy || copy.email !== email) {
+      try { copy = JSON.parse(localStorage.getItem(key(email))); } catch (e) { copy = null; }
+      if (!copy || copy.email !== email || !copy.tasks) copy = { email: email, lists: null, tasks: {} };
+    }
+    return copy;
+  }
+  function save() {
+    var c = copy;
+    clearTimeout(timer);
+    timer = setTimeout(function() {
+      c.at = Date.now();
+      try { localStorage.setItem(key(c.email), JSON.stringify(c)); } catch (e) { // too big: none, rather than an old one
+        try { localStorage.removeItem(key(c.email)); } catch (e2) { /* storage is blocked */ }
+      }
+    }, 1000);
+  }
+  function open(task) {
+    return !!task && !!task.id && task.status !== 'completed' && !task.deleted && !task.hidden;
+  }
+  function slim(task) {
+    return { id: task.id, title: task.title, notes: task.notes, due: task.due, parent: task.parent, position: task.position, links: task.links };
+  }
+  function without(tasks, id, subtasks) {
+    return $.grep(tasks, function(task) { return task.id !== id && !(subtasks && task.parent === id); });
+  }
+  return {
+    lists: function(all) {
+      var c = mine();
+      if (!c) return;
+      c.lists = $.map(all, function(list) { return { id: list.id, title: list.title }; });
+      $.each(c.tasks, function(id) { if (!findIn(c.lists, id)) delete c.tasks[id]; });
+      save();
+    },
+    tasks: function(list, tasks) {
+      var c = mine();
+      if (!c || shared.isCloud(list)) return;
+      c.tasks[list] = $.map($.grep(tasks, open), slim);
+      save();
+    },
+    // What Google said yes to: kept the same
+    saw: function(method, path, result) {
+      var c = mine(), m = path.match(/^lists\/([^/?]+)\/tasks(?:\/([^/?]+))?/);
+      if (!c || method === 'GET') return;
+      if (m) {
+        var list = decodeURIComponent(m[1]), to = path.match(/[?&]destinationTasklist=([^&]+)/);
+        to = to ? decodeURIComponent(to[1]) : list;
+        if (!c.tasks[list]) return; // not kept
+        if (method === 'DELETE') c.tasks[list] = without(c.tasks[list], decodeURIComponent(m[2] || ''), true);
+        else if (result && result.id) {
+          var at = -1;
+          $.each(c.tasks[list], function(i, task) { if (task.id === result.id) at = i; });
+          c.tasks[list] = without(c.tasks[list], result.id);
+          if (open(result) && c.tasks[to]) c.tasks[to].splice(to === list && at >= 0 ? at : c.tasks[to].length, 0, slim(result));
+        }
+        return save();
+      }
+      m = path.match(/^users\/@me\/lists(?:\/([^/?]+))?(\?|$)/);
+      if (!m || !c.lists) return;
+      var id = m[1] && decodeURIComponent(m[1]);
+      if (method === 'POST' && !id && result && result.id) {
+        c.lists.push({ id: result.id, title: result.title });
+        c.tasks[result.id] = [];
+      } else if (id && method === 'DELETE') {
+        c.lists = $.grep(c.lists, function(list) { return list.id !== id; });
+        delete c.tasks[id];
+      } else if (id && result && result.title !== undefined) {
+        $.each(c.lists, function(i, list) { if (list.id === id) list.title = result.title; });
+      }
+      save();
+    },
+    // The copy, if there's one for this account: { at, lists, tasks: { list: [task] } }
+    copy: function() {
+      var c = mine();
+      return c && c.lists ? c : null;
+    },
+    of: function(list) {
+      var c = mine();
+      return c && c.tasks[list] ? c.tasks[list].slice() : null;
+    },
+    forget: function(email) {
+      if (copy && copy.email === email) {
+        clearTimeout(timer);
+        copy = null;
+      }
+      try { localStorage.removeItem(key(email)); } catch (e) { /* storage is blocked */ }
+    }
+  };
+})();
+
+function findIn(lists, id) {
+  return $.grep(lists, function(list) { return list.id === id; })[0];
+}
+
+var keptShown = 0; // when the copy shown was kept, while it's shown instead of Google's
+var keptTimer;
+
+// Couldn't log in: if that's for want of a connection, the kept copy, or else(). The
+// server says so; Google is asked as well, as a sign-in that's been away a while may
+// not know.
+function ifOffline(reason, orElse) {
+  if (tasksLoaded || !kept.copy()) return orElse();
+  if (reason === 'no connection' || navigator.onLine === false) return startKept() || orElse();
+  fetch(API, { mode: 'no-cors', cache: 'no-store' }).then(function() { orElse(); }, function() { startKept() || orElse(); });
+}
+
+// The kept copy, as start() shows Google's: says whether there was one.
+function startKept() {
+  var copy = kept.copy(), email = currentAccount();
+  if (tasksLoaded || !copy) return false;
+  tasksLoaded = true;
+  outOfDate = true; // Google's, once it can be: see refreshAll
+  keptShown = copy.at || Date.now();
+  lists = withShared(copy.lists);
+  showHome(false);
+  showStatus('');
+  $('body').addClass('signed-in').toggleClass('can-share', !!auth.canShare).toggleClass('can-switch', !!auth.canSwitch);
+  showAccounts();
+  showProfile($.grep(accounts(), function(a) { return a.email === email; })[0] || null);
+  showLists(); // each list's tasks: see loadCard
+  if (inApp) inApp.ready();
+  sayKept();
+  clearInterval(keptTimer);
+  keptTimer = setInterval(function() { // the 'online' event doesn't always come
+    if (!keptShown) return clearInterval(keptTimer);
+    saveAll();
+    refreshAll();
+  }, 20000);
+  return true;
+}
+
+function sayKept() {
+  var at = new Date(keptShown), today = isoDay(at) === dayFrom(0);
+  var when = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + (today ? '' : ', ' + dayName(isoDay(at)));
+  showMessage('No connection. These are your lists as they were at ' + when + '.');
+}
+
+// Google's lists are back: Google's tasks replace the kept ones (see reload).
+function keptGone() {
+  if (!keptShown) return;
+  keptShown = 0;
+  clearInterval(keptTimer);
+  if (/^No connection\./.test($('#message span').text())) hideMessage();
 }
 
 // Your Google Tasks lists, with those that are shared marked so, and then shared lists
@@ -420,6 +579,7 @@ function loadCard(card) {
     if (card[0].loaded || !$.contains(document, card[0])) return;
     card[0].loaded = true;
     card.find('.note').hide();
+    kept.tasks(list, tasks);
     showTasks(card, tasks);
     loadTicked(card);
     countDone(card);
@@ -427,6 +587,18 @@ function loadCard(card) {
     if (status === 404) { // deleted elsewhere
       lists = $.grep(lists, function(other) { return other.id !== list; });
       return showLists();
+    }
+    var tasks = !status && kept.of(list);
+    if (tasks && !card[0].loaded && $.contains(document, card[0])) { // no connection: as it was
+      card[0].loaded = true;
+      card.find('.note').hide();
+      showTasks(card, tasks);
+      card.find('.done').hide(); // until Google's are shown
+      if (!keptShown) {
+        keptShown = kept.copy().at || Date.now();
+        sayKept();
+      }
+      return;
     }
     card.find('.note').text('Couldn’t load this list (' + (status || 'no connection') + '). ')
       .append($('<button type="button">Retry</button>').click(function() { loadCard(card); }));
@@ -1012,6 +1184,7 @@ function refreshAll() {
   }
   fetchLists(function(googleLists) {
     if (started !== session) return;
+    keptGone();
     var fresh = withShared(googleLists);
     var same = fresh.length === lists.length && fresh.every(function(list, i) { return list.id === lists[i].id && list.title === lists[i].title; });
     if (!same) {
@@ -1021,6 +1194,7 @@ function refreshAll() {
   });
   $('#cards .card').each(function() {
     if (this.loaded) reload($(this));
+    else if (/no connection/.test($(this).find('.note').text())) loadCard($(this)); // couldn't be, without
     if ($(this).hasClass('shared')) showSharers($(this));
   });
   shared.check();
@@ -1161,6 +1335,8 @@ function resetSession() {
   moves = [];
   shared.reset();
   tasksLoaded = false;
+  keptShown = 0;
+  clearInterval(keptTimer);
   selected = $();
   picked = null;
   lists = [];
@@ -1176,6 +1352,7 @@ function resetSession() {
 // Log out of this account. If you've added others, it goes to the next of them.
 function endSession() {
   var email = currentAccount(), others = $.grep(accounts(), function(a) { return a.email !== email; });
+  if (email) kept.forget(email);
   resetSession();
   apart([]);
   auth.logout();
@@ -1536,6 +1713,8 @@ function reload(card) {
     var id = active.closest(open.children()).children('.todo').attr('id');
     var field = active.is('.notes') ? '.notes' : '.todo';
     var start = active[0] && active[0].selectionStart, titleWas = active[0] && active[0].titleWas, title = active.val();
+    kept.tasks(card[0].list, tasks);
+    keptGone();
     showTasks(card, tasks);
     open.find('.todo').each(function() {
       var row = $(this).parent();

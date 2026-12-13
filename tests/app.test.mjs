@@ -2435,6 +2435,49 @@ await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, down
 await js(`window.dispatchEvent(new Event('online')); true`);
 check('...and coming back clears it', await js(`$('#message').is(':visible')`), false);
 
+// ...and shows your lists as they were when it last had one: a copy of each account's
+// lists and unfinished tasks is kept in the browser
+await js(`localStorage.clear();
+  localStorage.setItem('tabandtick-account', JSON.stringify('sam@example.com'));
+  localStorage.setItem('tabandtick-accounts', JSON.stringify([{ email: 'sam@example.com', name: 'Sam Smith', picture: '' }]));
+  localStorage.setItem('tabandtick-kept:sam@example.com', JSON.stringify({ email: 'sam@example.com', at: Date.now() - 60000,
+    lists: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }],
+    tasks: { K1: [{ id: 'kb', title: 'Bread', position: '2' }, { id: 'ka', title: 'Milk', position: '1' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }], K2: [] } }));
+  true`);
+await cdp('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await cdp('Page.reload');
+await loaded(2000);
+const keptLists = () => js(`$('#cards .card').map(function() { return $(this).find('.list-title').val() + ': ' + $(this).find('.claire .todo').map(function() { return ($(this).parent().hasClass('subtask') ? '-' : '') + this.value; }).get().join(' '); }).get()`);
+check('without a connection, your lists show as they were, in order, with subtasks', [await js(`$('body').hasClass('signed-in') && !$('html').hasClass('home')`), await keptLists()],
+  [true, ['Shopping: Milk Bread -Brown', 'Work: ']]);
+check('...saying so, and when they were from', await js(`$('#message span').text()`),
+  await js(`'No connection. These are your lists as they were at ' + new Date(JSON.parse(localStorage.getItem('tabandtick-kept:sam@example.com')).at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + '.'`));
+check('...without Completed, which isn’t kept', await js(`$('#cards .card .done').is(':visible')`), false);
+const keptOf = () => js(`inOrder(kept.of('K1')).map(function(t) { return (t.parent ? '-' : '') + t.title; }).join(' ')`);
+await js(`kept.saw('PATCH', 'lists/K1/tasks/ka', { id: 'ka', title: 'Oat milk', status: 'needsAction', position: '1' }); true`);
+check('what Google says yes to is kept: a change, in its place', await keptOf(), 'Oat milk Bread -Brown');
+await js(`kept.saw('POST', 'lists/K1/tasks?previous=ka', { id: 'kd', title: 'Eggs', status: 'needsAction', position: '1a' }); kept.saw('PATCH', 'lists/K1/tasks/ka', { id: 'ka', title: 'Oat milk', status: 'completed' }); true`);
+check('...a new task, and a ticked one gone', await keptOf(), 'Eggs Bread -Brown');
+await js(`kept.saw('POST', 'lists/K1/tasks/kd/move?destinationTasklist=K2', { id: 'kd', title: 'Eggs', status: 'needsAction', position: '1' }); kept.saw('DELETE', 'lists/K1/tasks/kb', null); true`);
+check('...moved to another list, and deleted with its subtasks', [await keptOf(), await js(`kept.of('K2').map(function(t) { return t.title; })`)], ['', ['Eggs']]);
+await js(`kept.saw('POST', 'users/@me/lists', { id: 'K3', title: 'Trips' }); kept.saw('PATCH', 'users/@me/lists/K1', { id: 'K1', title: 'Shop' }); kept.saw('DELETE', 'users/@me/lists/K2', null); true`);
+await wait(1200);
+check('...and lists made, renamed and deleted, kept in the browser', await js(`JSON.parse(localStorage.getItem('tabandtick-kept:sam@example.com')).lists.map(function(l) { return l.title; })`), ['Shop', 'Trips']);
+await cdp('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+await js(`auth.token = function() { return 'fake'; };
+  send = function(method, path, body, done) {
+    var answer = path.indexOf('users/@me/lists') === 0 ? { items: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }] }
+      : path.indexOf('lists/K1/tasks') === 0 ? { items: [{ id: 'ka', title: 'Milk', position: '1', status: 'needsAction' }, { id: 'ke', title: 'Cheese', position: '3', status: 'needsAction' }] } : { items: [] };
+    setTimeout(function() { if (done) done(answer); }, 10);
+  };
+  refreshAll(); true`);
+await wait(500);
+check('once Google can be reached again, its lists replace the kept ones, and the message goes', [await keptLists(), await js(`$('#message').is(':visible')`), await js('keptShown')],
+  [['Shopping: Milk Cheese', 'Work: '], false, 0]);
+await js(`kept.forget('sam@example.com'); true`);
+check('logging out deletes it', await js(`[localStorage.getItem('tabandtick-kept:sam@example.com'), kept.copy()]`), [null, null]);
+await js(`localStorage.clear(); true`);
+
 const errors = await js(`window.__errors || []`);
 check('no errors in the page', pageErrors.slice(0, 3), []);
 console.log(failures ? failures + ' failed' : 'all passed');
