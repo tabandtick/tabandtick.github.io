@@ -446,13 +446,16 @@ function findIn(lists, id) {
 // account until Google has it, so that closing the app doesn't lose it. It's shown on
 // whatever's loaded meanwhile (see fetchAll and the kept copy), and sent once there's a
 // connection (see refreshAll), unless Google has heard of something newer since. So is
-// a move within a list (see nextMove). They're sent in the order they were made: Google
-// won't move a completed task, say, so a move before a tick goes first.
+// a move within a list (see nextMove), and to another of your Google lists (see
+// moveToList), which keeps the task as it was, to show it in that list meanwhile.
+// They're sent in the order they were made: Google won't move a completed task, say, so
+// a move before a tick goes first.
 // New tasks are kept too, from just before each try to make one until it's made. Those
 // a closed page left are made by the next one to show their list (see adopt); a page
 // that's still open holds a lock while it has any, so that only it makes them.
 //   changes: [{ n, list, id, at, change }], change being what to PATCH, or null to
-//     DELETE; or for a move, [{ n, list, id, at, move }], move being where to (?previous=…)
+//     DELETE; or for a move, [{ n, list, id, at, move, task }], move being where to
+//     (?previous=…, or ?destinationTasklist=… to another list, with task as it was)
 //   made: [{ list, key, title, notes, due, parent, after, at, page }]
 var waiting = (function() {
   var flying = {}, sending = false, letGo = null, held = null, count = 0;
@@ -500,10 +503,21 @@ var waiting = (function() {
   function rowFor(todo) {
     return todo[0].waitKey || (todo[0].waitKey = thisPage + ':' + todo[0].localId);
   }
+  function goesTo(c) { // the list a move goes to, if it's another
+    var m = c.move && c.move.match(/[?&]destinationTasklist=([^&]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+  function renamed(changes, moved, id) { // Google gave a task a new id as it moved it to another list
+    var list = goesTo(moved), was = encodeURIComponent(moved.id);
+    $.each(changes, function(i, c) {
+      if (c.list === list && c.id === moved.id) c.id = id;
+      if (c.move) c.move = c.move.replace(new RegExp('([?&](?:parent|previous)=)' + was.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=&|$)', 'g'), '$1' + encodeURIComponent(id));
+    });
+  }
   return {
     // A change about to be sent, or with move, a move: kept until Google has it. An
     // edit straight after another to the same task joins it, as typing does.
-    add: function(list, id, change, move) {
+    add: function(list, id, change, move, task) {
       var w = read(), last = w.changes[w.changes.length - 1];
       if (move === undefined && change && last && last.list === list && last.id === id && last.change && last.move === undefined) {
         $.extend(last.change, change);
@@ -512,6 +526,7 @@ var waiting = (function() {
         var c = { n: thisPage + ':' + (++count), list: list, id: id, at: Date.now() };
         if (move === undefined) c.change = change;
         else c.move = move;
+        if (task) c.task = task;
         w.changes.push(c);
       }
       flying[list + ' ' + id] = (flying[list + ' ' + id] || 0) + 1;
@@ -542,15 +557,23 @@ var waiting = (function() {
     },
     // A list's tasks, as they'll be once Google has what's waiting
     on: function(list, tasks, completed) {
-      var mine = $.grep(read().changes, function(c) { return c.list === list; });
+      var mine = $.grep(read().changes, function(c) { return c.list === list || goesTo(c) === list; });
       if (!mine.length) return tasks;
-      var byId = {}, children = { '': [] }, moved = false;
+      var byId = {}, children = { '': [] }, moved = false, added = [];
       $.each(inOrder(tasks), function(i, task) {
         byId[task.id] = $.extend({}, task);
         (children[task.parent || ''] = children[task.parent || ''] || []).push(task.id);
       });
       $.each(mine, function(i, c) {
-        var task = byId[c.id];
+        var task = byId[c.id], other = goesTo(c);
+        if (other && other !== list) { // to another list, its subtasks with it
+          if (task) task.gone = true;
+          return;
+        }
+        if (other && c.list !== list) { // from another list: as it was then, unless it's here already
+          if (task) delete task.gone;
+          else if (c.task) added.push(task = byId[c.id] = $.extend({}, c.task, { id: c.id, parent: undefined }));
+        }
         if (!task) return;
         if (c.change === null) {
           task.gone = true;
@@ -574,7 +597,7 @@ var waiting = (function() {
           $.each(ids, function(i, id) { byId[id].position = ('0000000000' + i).slice(-10) + '0000000000'; });
         });
       }
-      var shown = $.grep($.map(tasks, function(task) { return byId[task.id]; }), function(task) {
+      var shown = $.grep($.map(tasks.concat(added), function(task) { return byId[task.id]; }), function(task) {
         var parent = task.parent && byId[task.parent];
         if (task.gone || (parent && parent.gone)) return false;
         return completed || (task.status !== 'completed' && !(parent && parent.status === 'completed'));
@@ -615,7 +638,15 @@ var waiting = (function() {
         function go() {
           if (c.at <= before[task]) return drop(); // Google has something newer
           sent = true;
-          if (c.move !== undefined) send('POST', path + '/move' + c.move, null, function() { next(i + 1); }, failed);
+          if (c.move !== undefined) send('POST', path + '/move' + c.move, null, function(result) {
+            if (goesTo(c) && result && result.id && result.id !== c.id) { // what follows is for its new id
+              var w = read();
+              renamed(todo.slice(i + 1), c, result.id);
+              renamed(w.changes, c, result.id);
+              write(w);
+            }
+            next(i + 1);
+          }, failed);
           else send(c.change ? 'PATCH' : 'DELETE', path, c.change, function() { next(i + 1); }, failed);
         }
         if (task in before) return go();
@@ -3746,14 +3777,37 @@ function moveToList(todos, id, previous) {
   // Google moves a task between its own lists; to or from a shared list on the server,
   // it's copied and then deleted. So is a completed one to or from any shared list: the
   // sync sees those come and go, but not a completed one that Google moved.
-  var ticked = todos.first().closest('ul').is('.done-list');
+  // Between your Google lists without a connection, it's moved here, and waits to be moved
+  // there (see waiting).
+  var ticked = todos.first().closest('ul').is('.done-list'), offline = false, els = {};
+  todos.add($($.map(kidRows, function(r) { return r; })).children('.todo')).each(function() { els[this.id] = this; });
+  function asItIs(id) { // a task, to show in the other list until Google has moved it
+    var el = document.getElementById(id) || els[id];
+    if (!el) return null;
+    var values = current($(el)), done = $(el).hasClass('checked');
+    return { title: values.title, notes: values.notes || undefined, due: values.due ? values.due + 'T00:00:00.000Z' : undefined,
+      status: done ? 'completed' : 'needsAction', completed: done ? new Date(el.completedAt || Date.now()).toISOString() : undefined };
+  }
   function call(source, what, kids, target, after, done, failed) {
     var copying = shared.isCloud(source) || shared.isCloud(target) || (ticked && (shared.isShared(source) || shared.isShared(target)));
     var base = 'lists/' + encodeURIComponent(source) + '/tasks/';
     function moveOne(taskId, parent, prev, ok, bad) {
       if (copying) return shared.move(source, taskId, target, prev, ok, bad);
-      send('POST', base + encodeURIComponent(taskId) + '/move?destinationTasklist=' + encodeURIComponent(target) +
-        (parent ? '&parent=' + encodeURIComponent(parent) : '') + (prev ? '&previous=' + encodeURIComponent(prev) : ''), null, ok, bad);
+      var to = '?destinationTasklist=' + encodeURIComponent(target) + (parent ? '&parent=' + encodeURIComponent(parent) : '') + (prev ? '&previous=' + encodeURIComponent(prev) : '');
+      waiting.add(source, taskId, undefined, to, asItIs(taskId)); // until Google has it
+      send('POST', base + encodeURIComponent(taskId) + '/move' + to, null, function(result) {
+        waiting.heard(source, taskId);
+        ok(result);
+      }, function(status) {
+        waiting.heard(source, taskId);
+        if (!status) { // as though Google had it
+          offline = true;
+          retrySoon();
+          return ok({ id: taskId });
+        }
+        waiting.saw('POST', base + encodeURIComponent(taskId) + '/move' + to); // Google said no
+        bad(status);
+      });
     }
     function moveKids(top, i, prev, made) { // between Google lists: each under its parent there
       if (i >= kids.length) return done({ id: top, kids: made });
@@ -3833,9 +3887,16 @@ function moveToList(todos, id, previous) {
         showFailure('Could not move ' + (several ? 'those tasks.' : 'that task.'), status);
       });
     }
+    function again(card) { // as Google has it now, or without a connection, as it'll be
+      if (!offline) return reload(card);
+      onceSaved(function() {
+        var tasks = kept.of(card[0].list);
+        if (tasks && card[0].loaded && $.contains(document, card[0]) && !busy()) showTasks(card, waiting.on(card[0].list, tasks, false));
+      });
+    }
     function arrived() {
       if (list) showCount(list);
-      if (to.length) reload(to);
+      if (to.length) again(to);
       if (done) {
         countDone(from);
         $.each(moved, function(i, result) { arriveDone(to, values[i], result); });
@@ -3846,8 +3907,8 @@ function moveToList(todos, id, previous) {
         function stepBack(i) {
           if (i < 0) {
             if (list) showCount(list);
-            if (to.length) reload(to);
-            return reload(from);
+            if (to.length) again(to);
+            return again(from);
           }
           call(id, moved[i].id, moved[i].kids, from[0].list, was && was.id, function(result) {
             count(-1);

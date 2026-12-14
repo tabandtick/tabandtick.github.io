@@ -2700,6 +2700,56 @@ await js(`localStorage.clear(); true`);
   await js(`localStorage.clear(); hideMessage(); true`);
 }
 
+// Moved to another of your lists without a connection: it's there at once, with its
+// subtasks, and waits to be moved at Google
+{
+  await js(`localStorage.clear();
+    localStorage.setItem('tabandtick-account', JSON.stringify('sam@example.com'));
+    localStorage.setItem('tabandtick-accounts', JSON.stringify([{ email: 'sam@example.com', name: 'Sam Smith', picture: '' }]));
+    localStorage.setItem('tabandtick-kept:sam@example.com', JSON.stringify({ email: 'sam@example.com', at: Date.now() - 60000,
+      lists: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }],
+      tasks: { K1: [{ id: 'ka', title: 'Milk', position: '1' }, { id: 'kb', title: 'Bread', position: '2', notes: 'Rye', due: '2027-01-05T00:00:00.000Z' }, { id: 'kc', title: 'Brown', parent: 'kb', position: '1' }],
+        K2: [{ id: 'kd', title: 'Call Sam', position: '1' }] } }));
+    true`);
+  await offline(true);
+  await cdp('Page.reload');
+  await loaded(2000);
+  await js(`tickPause = closeTime = openTime = reopenDelay = 0; true`);
+  const row = title => `$('#cards .todo').filter(function() { return this.value === ${JSON.stringify(title)}; })`;
+  const waits = () => js(`(JSON.parse(localStorage.getItem('tabandtick-waiting:sam@example.com')) || { changes: [], made: [] })`);
+  await js(`moveToList(${row('Bread')}, 'K2'); true`);
+  await wait(800);
+  check('without a connection, a task moved to another list goes there, with its subtasks', await keptLists(), ['Shopping: Milk', 'Work: Bread -Brown Call Sam']);
+  check('...with its notes and date, saying so, with no “Could not”', [await js(`current(${row('Bread')})`), await js(`$('#message span').text()`)],
+    [{ title: 'Bread', notes: 'Rye', due: '2027-01-05' }, 'Moved to Work.']);
+  check('...and waits to be moved at Google, kept in the browser', (await waits()).changes.map(c => [c.list, c.id, c.move]),
+    [['K1', 'kb', '?destinationTasklist=K2'], ['K1', 'kc', '?destinationTasklist=K2&parent=kb']]);
+  await cdp('Page.reload');
+  await loaded(2000);
+  await wait(500);
+  check('...and it’s still moved when the app opens again without one', await keptLists(), ['Shopping: Milk', 'Work: Bread -Brown Call Sam']);
+  await js(`window.calls = []; window.movedAt = {}; auth.token = function() { return 'fake'; };
+    send = function(method, path, body, done, failed) {
+      var answer = { items: [] }, m = path.match(/^lists\\/(K\\d)\\/tasks\\/(k\\w)/);
+      if (/tasks\\/k/.test(path)) calls.push(method + ' ' + path);
+      if (m && movedAt[m[2]] && movedAt[m[2]] !== m[1]) return setTimeout(function() { failed(404); }, 10); // Google took it with its parent
+      if (path.indexOf('users/@me/lists') === 0) answer = { items: [{ id: 'K1', title: 'Shopping' }, { id: 'K2', title: 'Work' }] };
+      else if (/fields=updated/.test(path)) answer = { updated: '2026-01-01T00:00:00.000Z' };
+      else if (/\\/move\\?destinationTasklist=K2/.test(path)) { movedAt.kb = movedAt.kc = 'K2'; answer = { id: m[2], title: 'Bread', status: 'needsAction' }; }
+      else if (path.indexOf('lists/K1/tasks?') === 0) answer = { items: [{ id: 'ka', title: 'Milk', position: '1', status: 'needsAction' }] };
+      else if (path.indexOf('lists/K2/tasks?') === 0) answer = { items: [{ id: 'kd', title: 'Call Sam', position: '2', status: 'needsAction' }] };
+      setTimeout(function() { if (method !== 'GET') waiting.saw(method, path, body); if (done) done(answer); }, 10);
+    };
+    true`);
+  await offline(false);
+  await js(`window.dispatchEvent(new Event('online')); true`);
+  await wait(800);
+  check('once there’s a connection, it’s moved at Google; its subtask, which Google took with it, isn’t moved again', await js('calls'),
+    ['GET lists/K1/tasks/kb?fields=updated', 'POST lists/K1/tasks/kb/move?destinationTasklist=K2', 'GET lists/K1/tasks/kc?fields=updated']);
+  check('...and then nothing waits', await js(`localStorage.getItem('tabandtick-waiting:sam@example.com')`), null);
+  await js(`localStorage.clear(); hideMessage(); true`);
+}
+
 const errors = await js(`window.__errors || []`);
 check('no errors in the page', pageErrors.slice(0, 3), []);
 console.log(failures ? failures + ' failed' : 'all passed');

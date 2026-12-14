@@ -35,8 +35,9 @@ server or build step. Not made or endorsed by Google.
   within a list, new tasks and changes to titles, notes and dates are done at once, kept
   in the browser until Google has them (so closing the app doesn't lose them), and sent
   in the order they were done when there's a connection, each unless Google has a newer
-  change to that task by then. Moving a task to another list, or moving a completed one,
-  needs the connection. Logging out of an account deletes what's kept for it, and says
+  change to that task by then. So is moving a task to another of your Google lists, with
+  its subtasks. Moving one to or from a shared list, or moving a completed task within its
+  list, needs the connection. Logging out of an account deletes what's kept for it, and says
   first if anything's still waiting.
 - **On a phone or tablet,** hold a task, or choose **Select** in its menu, to pick it; tap others
   to add them, then **Tick** or **Delete** them from the bar at the bottom.
