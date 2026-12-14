@@ -196,6 +196,11 @@ tabandtick.github.io also redirects there. The home page, privacy, terms and sup
 pages are here too: `tabandtick.com` is the home page until you log in, then the app,
 and the parts marked `<!-- site -->` in `index.html` are left out of the extension.
 `app/` only sends the app's old address (`/app/`, which old share links use) on to `/`.
+Links to shared lists are `tabandtick.com/join/#list=<id>`. On a phone with the iPhone
+or Android app, they open the app: `.well-known/` says the app may (Apple's
+`apple-app-site-association` and Google's `assetlinks.json`, with the fingerprint of Play's
+signing key), and `_config.yml` has GitHub Pages include it. Anywhere else, `join/` sends
+the link on to `/`, as `app/` does.
 
 Google sign-in only works from addresses listed under "Authorised JavaScript
 origins" for the OAuth client in `auth.js`, and the server's functions only answer the

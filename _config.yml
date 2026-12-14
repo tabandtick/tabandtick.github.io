@@ -1,0 +1,4 @@
+# GitHub Pages leaves out folders that start with a dot, unless they're named here.
+# .well-known holds the files that let a link to a shared list (tabandtick.com/join/…)
+# open the iPhone and Android apps.
+include: [".well-known"]

@@ -209,7 +209,7 @@ await wait(600);
 await eventually('Sam is invited, and shown as not having opened it yet', () => alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
   ['Alex / alex@example.com', 'sam@example.com / Hasn’t opened it yet']);
 check('Alex is offered the link to send', await alex.js(`[$('#message span').text(), $('#message button').text()]`), ['Shared with Sam@Example.com. Send them the link so they know.', 'Copy link']);
-check('the link is to the list', await alex.js(`shared.link('${alexShop}')`), base + 'index.html#list=' + listId);
+check('the link is to the list, at /join/ (which opens the phone apps)', await alex.js(`shared.link('${alexShop}')`), base + 'join/#list=' + listId);
 await shot(alex, 'cloud-share');
 await alex.js(`$('#share .close').click(); true`);
 

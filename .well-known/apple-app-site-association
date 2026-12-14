@@ -1,0 +1,12 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["TA676U3VV6.com.tabandtick.app"],
+        "components": [
+          { "/": "/join/*", "comment": "A link to a shared list opens the iPhone app, if it's there" }
+        ]
+      }
+    ]
+  }
+}
