@@ -541,6 +541,43 @@ function closeMenu() {
 	$('.menu-open').removeClass('menu-open').children('.more, #account-button').attr('aria-expanded', 'false');
 }
 
+// ---- Printing: a plain copy of what's shown, in #print, which is all that's printed (see
+// @media print in style.css). Print in a list's menu prints that list; the browser's own
+// Print, every list that's shown. Its tasks are as on the page, with their subtasks, dates
+// and notes, and the completed ones if Completed is open.
+var printing = null; // the list chosen to print
+
+function printList(card) {
+	printing = card;
+	window.print();
+}
+
+function fillPrint() {
+	var out = $('#print').empty(), cards = printing || $('#cards > .card').filter(function() { return $(this).is(':visible'); });
+	function add(ul, row) {
+		var todo = row.children('.todo'), values = current(todo);
+		if (!$.trim(values.title)) return;
+		if (row.attr('data-group')) ul.append($('<li class="print-group"></li>').text(row.attr('data-group')));
+		var item = $('<li></li>').toggleClass('print-sub', row.hasClass('subtask')).toggleClass('print-ticked', todo.hasClass('checked'))
+			.append($('<span class="print-title"></span>').text(values.title));
+		var when = row.find('.when').text();
+		if (when) item.append($('<span class="print-when"></span>').text(when));
+		if ($.trim(values.notes)) item.append($('<span class="print-notes"></span>').text(values.notes));
+		ul.append(item);
+	}
+	cards.each(function() {
+		var card = $(this), section = $('<section></section>').appendTo(out);
+		section.append($('<h1></h1>').text(card.find('.list-title').val()));
+		var open = $('<ul></ul>').appendTo(section), done = card.find('.done-list > li:not(.no-match)');
+		card.find('.claire > li:not(.no-match)').each(function() { add(open, $(this)); });
+		if (!open.children().length) open.replaceWith($('<p class="print-none"></p>').text('Nothing to do'));
+		if (!card.find('.done').hasClass('open') || !done.length) return;
+		section.append($('<h2></h2>').text('Completed'));
+		var ticked = $('<ul></ul>').appendTo(section);
+		done.each(function() { add(ticked, $(this)); });
+	});
+}
+
 // A dialog with a title, some text, perhaps a field, and Cancel. Calls done with the
 // field's value.
 function ask(options, done) {
@@ -895,6 +932,7 @@ $(document).ready(function() {
 		if (how === 'share') shareList(card[0].list);
 		else if (how === 'rename') card.find('.list-title').focus().select();
 		else if (how === 'hide') showList(card[0].list, false);
+		else if (how === 'print') printList(card);
 		else if (how === 'delete-done') deleteCompleted(card[0].list);
 		else deleteList(card[0].list);
 	}).on('click', '[data-sort]', function() {
@@ -993,6 +1031,20 @@ $(document).ready(function() {
 	});
 	$('#shortcuts-button').click(showShortcuts);
 	$('#siri-button').click(showSiri);
+	// Light, dark, or as the device is: see theme.js
+	$('#account').on('click', '[data-theme]', function() {
+		closeMenu();
+		theme.choose($(this).attr('data-theme'));
+	});
+	theme.follow(function(dark) {
+		$('[data-theme]').each(function() { $(this).attr('aria-checked', String($(this).attr('data-theme') === theme.chosen())); });
+		if (inApp) inApp.theme(dark);
+	});
+	window.addEventListener('beforeprint', fillPrint);
+	window.addEventListener('afterprint', function() {
+		printing = null;
+		$('#print').empty();
+	});
 	document.addEventListener('keydown', function(event) {
 		var typing = $(event.target).is('input:not([type=checkbox]), textarea, [contenteditable]');
 		var slash = event.key === '/' && (mac ? event.metaKey : event.ctrlKey);

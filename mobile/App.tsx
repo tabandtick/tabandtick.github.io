@@ -102,7 +102,9 @@ export default function App() {
   const [start, setStart] = useState(SITE.href); // where it loads: the site, or a shared list's link
   const [failed, setFailed] = useState(false); // it couldn't be loaded
   const goneAt = useRef(0);
-  const dark = useColorScheme() === 'dark';
+  const device = useColorScheme() === 'dark';
+  const [pageDark, setPageDark] = useState<boolean | null>(null); // the theme the page last said it shows, chosen there
+  const dark = pageDark ?? device;
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
 
   function tell(message: object) {
@@ -193,7 +195,7 @@ export default function App() {
   }, []);
 
   async function onMessage(event: WebViewMessageEvent) {
-    let message: { type?: string; id?: string; url?: string; key?: string | null };
+    let message: { type?: string; id?: string; url?: string; key?: string | null; dark?: boolean };
     try {
       message = JSON.parse(event.nativeEvent.data);
     } catch {
@@ -209,6 +211,7 @@ export default function App() {
         tell({ type: 'needSiriKey' });
       }
     }
+    if (message.type === 'theme' && typeof message.dark === 'boolean') setPageDark(message.dark); // the bars follow
     if (message.type === 'siriKey') {
       if (typeof message.key === 'string' && /^tt_[0-9a-f]{48}$/.test(message.key)) await SecureStore.setItemAsync('key', message.key, KEY).catch(() => {});
       else if (message.key === null) await SecureStore.deleteItemAsync('key', KEY).catch(() => {});
@@ -243,7 +246,7 @@ export default function App() {
     const ink = { color: dark ? '#e3e3e3' : '#1f1f1f' };
     return (
       <View style={[styles.page, styles.failed, { backgroundColor: dark ? '#1b1b1b' : '#f8fafd' }]}>
-        <StatusBar style="auto" />
+        <StatusBar style={dark ? 'light' : 'dark'} />
         <Text style={[styles.sorry, ink]} accessibilityRole="header">Tab &amp; Tick couldn’t load</Text>
         <Text style={[styles.why, ink]}>Check your connection, then try again.</Text>
         <Pressable accessibilityRole="button" onPress={() => loadAgain()} style={({ pressed }) => [styles.again, { backgroundColor: dark ? '#bea8fa' : '#6d4bd8', opacity: pressed ? 0.8 : 1 }]}>
@@ -255,7 +258,7 @@ export default function App() {
 
   return (
     <View style={[styles.page, { backgroundColor: dark ? '#1b1b1b' : '#f8fafd' }]}>
-      <StatusBar style="auto" />
+      <StatusBar style={dark ? 'light' : 'dark'} />
       <WebView
         key={round}
         ref={web}

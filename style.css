@@ -19,30 +19,30 @@
   --on-toast: #f2f2f2;
   --toast-action: #d2c2ff;
   --shadow: rgba(0, 0, 0, 0.18);
-  color-scheme: light dark;
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --page: #1b1b1b;
-    --card: #131314;
-    --menu: #1e1f20;
-    --raised: #333537;
-    --text: #e3e3e3;
-    --muted: #c4c7c5;
-    --line: #444746;
-    --hover: rgba(227, 227, 227, 0.08);
-    --tint: #2b185f;            /* Google's #004a77 */
-    --on-tint: #d8cef3;
-    --accent: #bea8fa;          /* Google's #a8c7fa */
-    --accent-dark: #d2c2ff;
-    --on-accent: #131314;
-    --red: #f2b8b5;
-    --toast: #e3e3e3;
-    --on-toast: #303030;
-    --toast-action: #5636bd; /* 4.5:1 on the light bar */
-    --shadow: rgba(0, 0, 0, 0.5);
-  }
+/* Dark: as the device is set, or as chosen in the account menu (see theme.js) */
+:root.dark {
+  --page: #1b1b1b;
+  --card: #131314;
+  --menu: #1e1f20;
+  --raised: #333537;
+  --text: #e3e3e3;
+  --muted: #c4c7c5;
+  --line: #444746;
+  --hover: rgba(227, 227, 227, 0.08);
+  --tint: #2b185f;            /* Google's #004a77 */
+  --on-tint: #d8cef3;
+  --accent: #bea8fa;          /* Google's #a8c7fa */
+  --accent-dark: #d2c2ff;
+  --on-accent: #131314;
+  --red: #f2b8b5;
+  --toast: #e3e3e3;
+  --on-toast: #303030;
+  --toast-action: #5636bd; /* 4.5:1 on the light bar */
+  --shadow: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
 }
 
 * {
@@ -184,11 +184,9 @@ ul.list li.no-match {
   background: var(--accent-dark);
 }
 
-@media (prefers-color-scheme: dark) {
-  #authorize-button,
-  .empty-new {
-    color: var(--on-accent);
-  }
+.dark #authorize-button,
+.dark .empty-new {
+  color: var(--on-accent);
 }
 
 /* Your picture, as in Google's own apps, with a menu to log out */
@@ -2212,10 +2210,117 @@ dialog input:focus {
 }
 
 /* In Tab & Tick's iPhone and Android app (see inApp in auth.js): no Chrome Web Store,
-   and no links to the app itself */
+   and no links to the app itself. No Print, which the app can't do, and no theme to
+   choose until the app's own bars can follow it. */
+.in-app .print-only,
+.in-app:not(.app-themes) .theme-choice,
 .in-app a[href*="chromewebstore.google.com"],
 .in-app .actions a[href*="apps.apple.com"],
 .in-app .actions a[href*="play.google.com"],
 .in-app .get-app {
   display: none;
+}
+
+/* Printing: only the plain copy in #print (see printList in script.js), black on white */
+#print {
+  display: none;
+}
+
+@media print {
+  :root,
+  body {
+    background: #fff !important;
+    color: #000;
+  }
+
+  body > :not(#print) {
+    display: none !important;
+  }
+
+  #print {
+    display: block;
+    font: 11pt/1.4 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
+  }
+
+  #print section + section {
+    break-before: page;
+  }
+
+  #print h1 {
+    margin: 0 0 10pt;
+    font-size: 18pt;
+    font-weight: 500;
+  }
+
+  #print h2 {
+    margin: 18pt 0 6pt;
+    font-size: 12pt;
+    font-weight: 500;
+  }
+
+  #print ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  #print li {
+    position: relative;
+    padding: 4pt 0 4pt 22pt;
+    break-inside: avoid;
+  }
+
+  /* An empty circle for each task, as Google Tasks has; ticked, a tick in it */
+  #print li:before {
+    content: '';
+    position: absolute;
+    top: 5.5pt;
+    left: 0;
+    box-sizing: border-box;
+    width: 12pt;
+    height: 12pt;
+    border: 1.2pt solid #444;
+    border-radius: 50%;
+    font-size: 8pt;
+    line-height: 9.6pt;
+    text-align: center;
+  }
+
+  #print li.print-ticked:before {
+    content: '\2713';
+  }
+
+  #print li.print-sub {
+    margin-left: 22pt;
+  }
+
+  #print li.print-ticked .print-title {
+    color: #444;
+    text-decoration: line-through;
+  }
+
+  #print li.print-group {
+    margin-top: 8pt;
+    padding-left: 0;
+    font-weight: 500;
+  }
+
+  #print li.print-group:before {
+    content: none;
+  }
+
+  #print .print-when,
+  #print .print-notes {
+    display: block;
+    color: #444;
+    font-size: 9.5pt;
+  }
+
+  #print .print-notes {
+    white-space: pre-wrap;
+  }
+
+  #print .print-none {
+    color: #444;
+  }
 }

@@ -2,7 +2,7 @@
 // kept; when the network fails, the kept copy is used. Nothing else is touched: your
 // tasks go to and from Google as before, and aren't kept here.
 var CACHE = 'tabandtick-app';
-var FILES = ['./', 'index.html', 'style.css', 'jquery.js', 'auth.js', 'script.js', 'tasks.js', 'shared.js', 'supabase.js', 'cloud.js',
+var FILES = ['./', 'index.html', 'style.css', 'theme.js', 'jquery.js', 'auth.js', 'script.js', 'tasks.js', 'shared.js', 'supabase.js', 'cloud.js',
   'site.css', 'app.webmanifest', 'icons/logo.svg', 'icons/icon-32.png', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 // Kept once they've been shown, rather than fetched for everyone: the home page's still
 // pictures of its demo, which show in place of the video (that isn't kept) without one

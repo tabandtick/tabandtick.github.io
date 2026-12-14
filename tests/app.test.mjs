@@ -760,6 +760,66 @@ await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: '?', code: 'Slash', 
 await wait(100);
 check('...but ? while typing is just a question mark', [await js(`$('#shortcuts').prop('open')`), await js(`document.activeElement.value`)], [false, 'Alpha, changed elsewhere?']);
 
+// ---- Light or dark, from the account menu: as the device is set until one's chosen, and
+// kept in this browser (theme.js)
+{
+  const shows = () => js(`[document.documentElement.classList.contains('dark') ? 'dark' : 'light', getComputedStyle(document.documentElement).getPropertyValue('--page').trim(),
+    $('#account [data-theme][aria-checked=true]').text(), $('meta[name=theme-color]').map(function() { return this.content; }).get().join(' ')]`);
+  const choose = async which => {
+    await click(...(await box(`$('#account-button')[0]`)).slice(0, 2));
+    await click(...(await box(`$('#account [data-theme="${which}"]')[0]`)).slice(0, 2));
+    await wait(50);
+  };
+  check('the page is light on a light device', await shows(), ['light', '#f8fafd', 'System default', '#f8fafd #1b1b1b']);
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await wait(50);
+  check('...and turns dark with it', await shows(), ['dark', '#1b1b1b', 'System default', '#f8fafd #1b1b1b']);
+  await choose('light');
+  check('Light in the account menu keeps it light on a dark device, the browser’s bar too', [await shows(), await js(`localStorage.getItem('tabandtick-theme')`), await js(`$('#account').hasClass('menu-open')`)],
+    [['light', '#f8fafd', 'Light', '#f8fafd #f8fafd'], 'light', false]);
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await choose('dark');
+  check('Dark keeps it dark on a light device, with dark date pickers and scroll bars', [await shows(), await js(`getComputedStyle(document.documentElement).colorScheme`)],
+    [['dark', '#1b1b1b', 'Dark', '#1b1b1b #1b1b1b'], 'dark']);
+  await js(`theme.choose(''); true`); // as the page opens again
+  await js(`localStorage.setItem('tabandtick-theme', 'dark'); window.dispatchEvent(new StorageEvent('storage', { key: 'tabandtick-theme' })); true`);
+  check('choosing in another tab changes this one too', (await shows())[0], 'dark');
+  await choose('');
+  check('System default follows the device again, and forgets the choice', [await shows(), await js(`localStorage.getItem('tabandtick-theme')`)],
+    [['light', '#f8fafd', 'System default', '#f8fafd #1b1b1b'], null]);
+  check('choosing a theme: no page errors', pageErrors, []);
+}
+
+// ---- Printing a list, from its menu: a plain copy of it, with its subtasks, dates and
+// notes, is all that's printed
+{
+  await reset([{ id: 'p1', title: 'Milk', position: '1', due: dayIso(1) }, { id: 'p2', title: 'Eggs', parent: 'p1', position: '1', notes: 'Free range\nA dozen' },
+    { id: 'p3', title: 'Bread', position: '2' }]);
+  await js(`window.realPrint = window.print; window.printed = [];
+    window.print = function() {
+      window.dispatchEvent(new Event('beforeprint'));
+      var p = $('#print');
+      printed.push({ lists: p.find('h1').map(function() { return $(this).text(); }).get(),
+        tasks: p.find('li').map(function() { return (this.className ? '[' + this.className + '] ' : '') + $(this).children().map(function() { return $(this).text(); }).get().join(' / '); }).get(),
+        shown: getComputedStyle(p[0]).display });
+      window.dispatchEvent(new Event('afterprint'));
+    }; true`);
+  const first = await js(`$('#cards .card').first()[0].list`);
+  await click(...(await box(`cardFor('${first}').find('.card-head .more')[0]`)).slice(0, 2));
+  await click(...(await box(`cardFor('${first}').find('[data-list-do=print]')[0]`)).slice(0, 2));
+  const printed = await js(`printed[0]`);
+  check('Print in a list’s menu prints just that list: each task, its date, and a subtask’s notes in full', printed && [printed.lists.length, printed.tasks],
+    [1, ['Milk / ' + await js(`dayName('${dayIso(1).slice(0, 10)}')`), '[print-sub] Eggs / Free range\nA dozen', 'Bread']]);
+  check('...and the copy is emptied afterwards', await js(`$('#print').children().length`), 0);
+  await cdp('Emulation.setEmulatedMedia', { media: 'print', features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await js(`fillPrint(); true`);
+  check('printing from the browser prints every list shown, and only that', await js(`[$('#print h1').length === $('#cards > .card:visible').length, $('#print').is(':visible'), $('#header').is(':visible'), $('#cards').is(':visible')]`),
+    [true, true, false, false]);
+  await cdp('Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+  await js(`$('#print').empty(); window.print = realPrint; true`);
+  check('printing: no page errors', pageErrors, []);
+}
+
 // ---- Search
 await reset([{ id: 's1', title: 'Alpha', position: '1' }, { id: 's2', title: 'Bravo', position: '2' },
   { id: 's3', title: 'Buy milk', parent: 's2', position: '1' }, { id: 's4', title: 'Bake bread', parent: 's2', position: '2' },
@@ -2341,6 +2401,7 @@ await cdp('Page.navigate', { url: base + 'index.html' });
 await loaded();
 check('in the app, the page knows, and offers no Chrome Web Store, nor the app itself', await js(`[document.documentElement.classList.contains('in-app'),
   $('#home a').filter(function() { return /chromewebstore|apps\\.apple\\.com|play\\.google\\.com/.test(this.href); }).is(':visible'), $('#home .get-app').is(':visible')]`), [true, false, false]);
+check('...nor Print, which an app can’t do, nor a theme, until the app’s bars can follow it', await js(`[$('[data-list-do=print]').first().css('display'), $('#account .theme-choice').filter(function() { return $(this).css('display') !== 'none'; }).length]`), ['none', 0]);
 check('...and in the iPhone app the home page’s video stays a still picture, as iOS would play it full screen', await js(`$('#home video').filter(':visible').map(function() { return [$(this).attr('poster'), !!$(this).attr('src'), this.paused]; }).get()`),
   ['img/demo-light-poster.png', false, true]);
 await js(`window.signIns = [];
