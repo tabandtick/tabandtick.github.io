@@ -68,6 +68,20 @@ function fromWidget(url: string | null | undefined): { type: 'open'; list: strin
   return { type: 'open', list: asked.list || '', add: asked.add === '1' };
 }
 
+// tabandtick.com/join/#list=<id>, a link to a shared list (Copy link makes them): the
+// list's id, to open the page with. The phone opens the app with these (associatedDomains
+// and intentFilters in app.json, and the site's .well-known).
+function fromInvite(url: string | null | undefined): string | null {
+  try {
+    const u = new URL(url || '');
+    if (u.origin !== SITE.origin || !u.pathname.startsWith(SITE.pathname + 'join')) return null;
+    const m = u.hash.match(/^#list=([\w-]+)$/);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 // The widgets fetch their list again
 function reloadWidgets() {
   if (Platform.OS === 'ios') ExtensionStorage.reloadWidget('TaskList');
@@ -85,6 +99,7 @@ export default function App() {
   const ready = useRef(false); // the page has shown its lists, so can be told things
   const waiting = useRef<object[]>([]);
   const [round, setRound] = useState(0); // goes up to load the page afresh
+  const [start, setStart] = useState(SITE.href); // where it loads: the site, or a shared list's link
   const [failed, setFailed] = useState(false); // it couldn't be loaded
   const goneAt = useRef(0);
   const dark = useColorScheme() === 'dark';
@@ -109,10 +124,17 @@ export default function App() {
     setFailed(true);
   }
 
-  function loadAgain() {
+  function loadAgain(at: string = SITE.href) {
     noPage();
     setFailed(false);
+    setStart(at);
     setRound((n) => n + 1);
+  }
+
+  // A link to a shared list: the page, loaded afresh at it, opens the list once you're
+  // logged in, as the site does (after joining it, if it was shared with you since)
+  function openInvite(list: string) {
+    loadAgain(SITE.href + '#list=' + list);
   }
 
   // The phone closes the page's process if it's short of memory, or it crashes, which
@@ -139,16 +161,16 @@ export default function App() {
     resetShareIntent();
   }, [hasShareIntent]);
 
-  // The widget, tapped: the app opened by it, or brought back
+  // The widget, tapped, or a link to a shared list: the app opened by it, or brought back
   useEffect(() => {
-    Linking.getInitialURL().then((url) => {
+    function opened(url: string | null | undefined) {
       const asked = fromWidget(url);
       if (asked) tell(asked);
-    }).catch(() => {});
-    const listener = Linking.addEventListener('url', ({ url }) => {
-      const asked = fromWidget(url);
-      if (asked) tell(asked);
-    });
+      const list = fromInvite(url);
+      if (list) openInvite(list);
+    }
+    Linking.getInitialURL().then(opened).catch(() => {});
+    const listener = Linking.addEventListener('url', ({ url }) => opened(url));
     return () => listener.remove();
   }, []);
 
@@ -208,6 +230,11 @@ export default function App() {
   function onShouldStartLoadWithRequest(request: ShouldStartLoadRequest): boolean {
     if (request.isTopFrame === false || request.url === 'about:blank' || isApp(request.url)) return true;
     if (request.url.startsWith('tabandtick:')) return false;
+    const list = fromInvite(request.url); // tapped in the app: opened here, not in the browser
+    if (list) {
+      openInvite(list);
+      return false;
+    }
     openOutside(request.url);
     return false;
   }
@@ -219,7 +246,7 @@ export default function App() {
         <StatusBar style="auto" />
         <Text style={[styles.sorry, ink]} accessibilityRole="header">Tab &amp; Tick couldn’t load</Text>
         <Text style={[styles.why, ink]}>Check your connection, then try again.</Text>
-        <Pressable accessibilityRole="button" onPress={loadAgain} style={({ pressed }) => [styles.again, { backgroundColor: dark ? '#bea8fa' : '#6d4bd8', opacity: pressed ? 0.8 : 1 }]}>
+        <Pressable accessibilityRole="button" onPress={() => loadAgain()} style={({ pressed }) => [styles.again, { backgroundColor: dark ? '#bea8fa' : '#6d4bd8', opacity: pressed ? 0.8 : 1 }]}>
           <Text style={[styles.againText, { color: dark ? '#131314' : '#fff' }]}>Try again</Text>
         </Pressable>
       </View>
@@ -232,7 +259,7 @@ export default function App() {
       <WebView
         key={round}
         ref={web}
-        source={{ uri: SITE.href }}
+        source={{ uri: start }}
         style={styles.page}
         injectedJavaScriptBeforeContentLoaded={BRIDGE}
         onMessage={onMessage}
