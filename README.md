@@ -198,8 +198,9 @@ and the parts marked `<!-- site -->` in `index.html` are left out of the extensi
 `app/` only sends the app's old address (`/app/`, which old share links use) on to `/`.
 Links to shared lists are `tabandtick.com/join/#list=<id>`. On a phone with the iPhone
 or Android app, they open the app: `.well-known/` says the app may (Apple's
-`apple-app-site-association` and Google's `assetlinks.json`, with the fingerprint of Play's
-signing key), and `_config.yml` has GitHub Pages include it. Anywhere else, `join/` sends
+`apple-app-site-association` and Google's `assetlinks.json`, with the fingerprints of Play's
+signing key, for the store's copy, and of the EAS key the builds are signed with, for a
+build installed directly), and `_config.yml` has GitHub Pages include it. Anywhere else, `join/` sends
 the link on to `/`, as `app/` does.
 
 Google sign-in only works from addresses listed under "Authorised JavaScript

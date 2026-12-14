@@ -4,7 +4,10 @@
     "target": {
       "namespace": "android_app",
       "package_name": "com.tabandtick.app",
-      "sha256_cert_fingerprints": ["A7:B7:08:EA:C8:A0:37:33:36:1E:79:76:5D:4C:75:FD:65:88:DE:E6:C1:2E:F7:93:7B:D6:23:76:31:8F:74:FC"]
+      "sha256_cert_fingerprints": [
+        "A7:B7:08:EA:C8:A0:37:33:36:1E:79:76:5D:4C:75:FD:65:88:DE:E6:C1:2E:F7:93:7B:D6:23:76:31:8F:74:FC",
+        "78:45:DE:41:F3:7B:41:62:9B:2B:46:7C:BE:10:C8:0E:DB:94:39:C1:E4:39:FD:22:CD:D8:81:FF:39:AF:C3:97"
+      ]
     }
   }
 ]
