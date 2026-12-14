@@ -1119,9 +1119,11 @@ var shared = (function() {
 
   // ---- Sharing
 
+  // tabandtick.com/join/#list=<id>: it opens the iPhone or Android app if it's there
+  // (see .well-known), and otherwise goes on to the site, at /#list=<id>
   function link(listId) {
-    var page = location.protocol === 'chrome-extension:' ? 'https://tabandtick.com/' : location.origin + location.pathname;
-    return page + '#list=' + encodeURIComponent(hubOf(listId) || '');
+    var site = location.protocol === 'chrome-extension:' ? 'https://tabandtick.com/' : location.origin + location.pathname.replace(/[^/]*$/, '');
+    return site + 'join/#list=' + encodeURIComponent(hubOf(listId) || '');
   }
 
   // Who's in the list: done([{ id, user, name, email, role, type, photo, pending }]).

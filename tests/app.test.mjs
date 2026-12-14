@@ -2208,10 +2208,14 @@ await cdp('Page.reload');
 await loaded();
 check('logged in before, it opens on the app', await js('homeAtStart'), false);
 await js(`localStorage.clear(); true`);
-await cdp('Page.navigate', { url: base + '#list=abc123' }); // tabandtick.com/#list=…, as Copy link makes
+await cdp('Page.navigate', { url: base + '#list=abc123' }); // tabandtick.com/#list=…, as Copy link made before /join/
 await loaded();
 check('a link to a shared list, logged out: the home page says to log in for it', [await js('homeAtStart'), await js(`$('#home .invite').is(':visible')`), await js('linkToOpen'), await js('location.hash')],
   [true, true, 'cloud:abc123', '']);
+await cdp('Page.navigate', { url: base + 'join/#list=abc123' }); // as Copy link makes: it opens the phone apps, if they're there
+await loaded();
+check('a link to a shared list at /join/ goes on to the list, without the app', [await js('location.pathname'), await js(`$('#home .invite').is(':visible')`), await js('linkToOpen')],
+  ['/', true, 'cloud:abc123']);
 await cdp('Page.navigate', { url: base + 'app/#list=abc123' }); // the old address, as the extension's Copy link made before 1.1.7
 await loaded();
 check('a link to the old address goes on to the same shared list', [await js('location.pathname'), await js(`$('#home .invite').is(':visible')`), await js('linkToOpen')],
