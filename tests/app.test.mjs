@@ -820,6 +820,55 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('printing: no page errors', pageErrors, []);
 }
 
+// ---- Putting lists in another order, kept on this device, as Google Tasks keeps none:
+// Move left and Move right in a list's menu, or dragging it in the sidebar
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  const sideWas = await js(`window.sideWas = $('#lists').children().detach(); window.getWas = window.answerGet;
+    answerGet = function(path) { return /^lists\\/L[23]\\/tasks/.test(path) ? { items: [] } : null; };
+    showLists(); window.tasksWere = cardFor('L1').find('.claire li').length; true`);
+  const order = () => js(`[$('#cards .card').map(function() { return this.list; }).get().join(' '), $('#lists input').map(function() { return $(this).attr('data-list'); }).get().join(' '),
+    $('#list-tabs .tab[data-list]').map(function() { return $(this).attr('data-list'); }).get().join(' ')]`);
+  const moves = () => js(`$('#cards .card').map(function() { return $(this).find('[data-list-do=left], [data-list-do=right]').filter(function() { return !this.hidden; }).map(function() { return $(this).text(); }).get().join('+') || '-'; }).get()`);
+  check('(two lists, in Google’s order)', await order(), ['L1 L2', 'L1 L2', 'L1 L2']);
+  check('the first list can move right, the last left', await moves(), ['Move right', 'Move left']);
+  await click(...(await box(`cardFor('L1').find('.card-head .more')[0]`)).slice(0, 2));
+  await click(...(await box(`cardFor('L1').find('[data-list-do=right]')[0]`)).slice(0, 2));
+  await wait(150);
+  check('Move right puts it after the next: its card, the sidebar and the phone’s tabs, its tasks with it', [await order(), await js(`cardFor('L1').find('.claire li').length === tasksWere`)],
+    [['L2 L1', 'L2 L1', 'L2 L1'], true]);
+  check('...kept on this device, with focus on its menu button, and said', [await js('listOrder()'), await js(`document.activeElement === cardFor('L1').find('.card-head .more')[0]`), await js(`$('#announce').text()`), await moves()],
+    [['L2', 'L1'], true, 'Moved right', ['Move right', 'Move left']]);
+  await js(`lists = [{ id: 'L1', title: 'Test' }, { id: 'L2', title: 'Other' }, { id: 'L3', title: 'New' }]; showLists(); true`); // as Google gives them again
+  await wait(100);
+  check('Google’s lists again keep that order, and a list made since goes last', await order(), ['L2 L1 L3', 'L2 L1 L3', 'L2 L1 L3']);
+  const drag = (from, to, below) => js(`(function() {
+    var items = $('#lists li'), a = items.eq(${from})[0], b = items.eq(${to})[0], dt = new DataTransfer(), r = b.getBoundingClientRect();
+    var y = r.top + (${below} ? r.height - 2 : 2);
+    a.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    b.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
+    var line = [$(a).hasClass('dragged'), b.className];
+    b.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
+    a.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+    return line.concat($('#lists li[class]').length);
+  })()`);
+  check('dragging a list in the sidebar over the top half of another shows a line above it', await drag(2, 0, false), [true, 'drop-before', 0]);
+  check('...and dropping it puts it there', await order(), ['L3 L2 L1', 'L3 L2 L1', 'L3 L2 L1']);
+  check('dragging over the bottom half shows a line below, and drops it there', [await drag(0, 1, true), await order()], [[true, 'drop-after', 0], ['L2 L3 L1', 'L2 L3 L1', 'L2 L3 L1']]);
+  await js(`hiddenLists(['L3']); showLists(); true`);
+  await click(...(await box(`cardFor('L2').find('.card-head .more')[0]`)).slice(0, 2));
+  await click(...(await box(`cardFor('L2').find('[data-list-do=right]')[0]`)).slice(0, 2));
+  await wait(150);
+  check('Move right goes past a hidden list, to after the next one shown', await order(), ['L1 L2', 'L3 L1 L2', 'L1 L2']);
+  await js(`hiddenLists([]); listOrder([]); closeMenu(); lists = [{ id: 'L1', title: 'Test' }, { id: 'L2', title: 'Other' }];
+    cardFor('L2').remove(); cardFor('L3').remove(); $('#cards').prepend(cardFor('L1')); $('#lists').empty().append(sideWas); showTabs();
+    answerGet = getWas; true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('putting lists in order: no page errors', pageErrors, []);
+}
+
 // ---- Search
 await reset([{ id: 's1', title: 'Alpha', position: '1' }, { id: 's2', title: 'Bravo', position: '2' },
   { id: 's3', title: 'Buy milk', parent: 's2', position: '1' }, { id: 's4', title: 'Bake bread', parent: 's2', position: '2' },

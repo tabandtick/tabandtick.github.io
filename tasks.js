@@ -303,6 +303,32 @@ function isHidden(id) {
   return $.inArray(id, hiddenLists()) >= 0;
 }
 
+// The order you've put your lists in, on this device: Google Tasks keeps none. Pass the
+// ids, all of them, to set it. Until it's set, lists are in Google's order.
+var orderHere = [];
+
+function listOrder(ids) {
+  var key = 'tabandtick-order' + (currentAccount() ? ':' + currentAccount() : '');
+  try {
+    if (ids) localStorage.setItem(key, JSON.stringify(ids));
+    return JSON.parse(localStorage.getItem(key)) || [];
+  } catch (e) { // storage is blocked, or not ours
+    if (ids) orderHere = ids;
+    return orderHere;
+  }
+}
+
+// Sorts lists into your order. Any not in it, as a list made since, go last, in Google's order.
+function putInOrder(all) {
+  var order = listOrder(), at = {};
+  if (!order.length) return all;
+  $.each(all, function(i, list) {
+    var n = $.inArray(list.id, order);
+    at[list.id] = n < 0 ? order.length + i : n;
+  });
+  return all.sort(function(a, b) { return at[a.id] - at[b.id]; });
+}
+
 // Your Google Tasks lists. Google returns at most 100 at a time.
 function fetchLists(done, failed, before, pageToken) {
   send('GET', 'users/@me/lists?maxResults=100' + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''), null, function(result) {
@@ -819,8 +845,9 @@ function cardFor(id) {
 
 // The sidebar, and a card for each list that isn't hidden.
 function showLists() {
+  putInOrder(lists);
   $('#lists').empty().append($.map(lists, function(list) {
-    return $('<li></li>').append($('<label></label>').append(
+    return $('<li draggable="true"></li>').append($('<label></label>').append(
       $('<input type="checkbox"/>').prop('checked', !isHidden(list.id)).attr('data-list', list.id),
       $('<span class="name"></span>').text(list.title),
       list.shared ? $(PEOPLE).attr('aria-label', 'Shared').attr('role', 'img') : null,
@@ -832,12 +859,17 @@ function showLists() {
   $('#cards .card').each(function() {
     if (!findList(this.list) || isHidden(this.list)) $(this).remove();
   });
+  var last = null; // the card before, once it's in its place
   $.each(lists, function(i, list) {
     if (isHidden(list.id)) return countHidden(list);
     var card = cardFor(list.id), made = !card.length;
     if (made) card = newCard(list);
     if (list.shared && !card[0].seenBefore) card[0].seenBefore = lastSeen(list.id);
-    if (made || !card.is($('#cards').children().eq(i))) $('#cards').append(card);
+    if (made || !card.is(last ? last.next() : $('#cards').children().first())) {
+      if (last) last.after(card);
+      else $('#cards').prepend(card);
+    }
+    last = card;
     if (!card.find('.list-title').is(':focus')) card.find('.list-title').val(list.title);
     card.find('.claire').attr('aria-label', list.title);
     card.toggleClass('shared', !!list.shared);
@@ -845,6 +877,11 @@ function showLists() {
     if (made && list.shared) showSharers(card);
     card.find('.done-list').attr('aria-label', 'Completed in ' + list.title);
     if (made) loadCard(card);
+  });
+  var cards = $('#cards .card');
+  cards.each(function(i) {
+    $(this).find('[data-list-do=left]').prop('hidden', i === 0);
+    $(this).find('[data-list-do=right]').prop('hidden', i === cards.length - 1);
   });
   showTabs();
   refreshRows();
@@ -986,6 +1023,28 @@ function showList(id, show) {
   });
 }
 
+// Puts a list just before another, or last, on this device.
+function moveList(id, before) {
+  if (id === before) return;
+  var ids = $.map(lists, function(list) { return list.id === id ? null : list.id; }), at = before ? $.inArray(before, ids) : -1;
+  ids.splice(at < 0 ? ids.length : at, 0, id);
+  listOrder(ids);
+  showLists();
+}
+
+// Moves a list's card past the card beside it, -1 to the left and 1 to the right. Hidden
+// lists between them stay where they are.
+function moveCard(card, by) {
+  var cards = $('#cards .card'), other = cards[cards.index(card) + by];
+  if (!other) return;
+  if (by < 0) moveList(card[0].list, other.list);
+  else {
+    var next = lists[$.inArray(findList(other.list), lists) + 1];
+    moveList(card[0].list, next ? next.id : null);
+  }
+  card.find('.card-head .more').focus();
+  announce(by < 0 ? 'Moved left' : 'Moved right');
+}
 
 function createList(title) {
   send('POST', 'users/@me/lists', { title: title }, function(list) {

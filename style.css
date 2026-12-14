@@ -507,6 +507,19 @@ body:not(.can-switch) .switch-only {
   color: var(--muted);
 }
 
+/* Dragging a list to another place: a line where it would go */
+#lists li.dragged {
+  opacity: 0.5;
+}
+
+#lists li.drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+#lists li.drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
 /* As Google Tasks' Create button: filled, raised a little, a plus and the words */
 #create {
   display: flex;
@@ -1491,6 +1504,10 @@ li.menu-open .menu {
   color: inherit;
   text-align: left;
   text-decoration: none;
+}
+
+.menu [hidden] {
+  display: none;
 }
 
 .menu a:hover {

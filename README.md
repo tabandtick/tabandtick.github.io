@@ -65,7 +65,10 @@ server or build step. Not made or endorsed by Google.
   title, as Google Tasks can; this device remembers it, and My order puts Google's
   order back. Tasks are reordered in My order. A phone shows one list at a time, with a tab for each, and swiping
   sideways goes to the next list or the one before; once a list is hidden, **Hidden
-  lists** at the end of the tabs opens the lists, to show it again.
+  lists** at the end of the tabs opens the lists, to show it again. Drag a list in the
+  sidebar, or use **Move left** and **Move right** in its menu, to put your lists in
+  another order. Google Tasks keeps no order for lists, so this device remembers it,
+  and a list made since goes last.
 
 **Shared lists** can be shared with anyone with a Google
 account, to see and change together, such as a household's shopping. Google Tasks can't

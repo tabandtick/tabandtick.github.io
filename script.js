@@ -934,6 +934,7 @@ $(document).ready(function() {
 		if (how === 'share') shareList(card[0].list);
 		else if (how === 'rename') card.find('.list-title').focus().select();
 		else if (how === 'hide') showList(card[0].list, false);
+		else if (how === 'left' || how === 'right') moveCard(card, how === 'left' ? -1 : 1);
 		else if (how === 'print') printList(card);
 		else if (how === 'delete-done') deleteCompleted(card[0].list);
 		else deleteList(card[0].list);
@@ -966,6 +967,35 @@ $(document).ready(function() {
 	});
 	$('#authorize-button, #home .log-in-button').click(handleAuthClick);
 	$('#lists').on('change', 'input', function() { showList($(this).attr('data-list'), this.checked); });
+	// Dragging a list in the sidebar puts it in another place, on this device: see moveList.
+	// A line shows where, above or below the list it's over.
+	var draggedList = null;
+	function dropLines() { $('#lists li').removeClass('drop-before drop-after dragged'); }
+	$('#lists').on('dragstart', 'li', function(event) {
+		draggedList = $(this).find('input').attr('data-list');
+		var data = event.originalEvent.dataTransfer;
+		data.effectAllowed = 'move';
+		data.setData('application/x-tabandtick-list', draggedList); // Firefox drags only with some data
+		$(this).addClass('dragged');
+	}).on('dragover', 'li', function(event) {
+		if (!draggedList) return;
+		event.preventDefault();
+		var r = this.getBoundingClientRect(), below = event.originalEvent.clientY > r.top + r.height / 2;
+		if ($(this).hasClass(below ? 'drop-after' : 'drop-before')) return;
+		$('#lists li').removeClass('drop-before drop-after');
+		$(this).addClass(below ? 'drop-after' : 'drop-before');
+	}).on('drop', 'li', function(event) {
+		if (!draggedList) return;
+		event.preventDefault();
+		var li = $(this), before = li.hasClass('drop-after') ? li.next().find('input').attr('data-list') : li.find('input').attr('data-list');
+		var id = draggedList;
+		draggedList = null;
+		dropLines();
+		moveList(id, before || null);
+	}).on('dragend', 'li', function() {
+		draggedList = null;
+		dropLines();
+	});
 	// The chevron by Lists folds them away, and they stay that way next time
 	function foldLists(folded) {
 		$('body').toggleClass('lists-folded', folded);
