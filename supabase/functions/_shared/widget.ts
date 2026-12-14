@@ -56,7 +56,7 @@ export async function widgetList(d: Deps, tasklist: string | null, fallback: str
   const all: G[] = [];
   let page = '';
   do {
-    const answer = await ask('GET', 'lists/' + enc(list.id) + '/tasks?maxResults=100&showCompleted=false&showHidden=false' + (page ? '&pageToken=' + enc(page) : ''));
+    const answer = await ask('GET', 'lists/' + enc(list.id) + '/tasks?maxResults=100&showCompleted=false&showHidden=false&showAssigned=true' + (page ? '&pageToken=' + enc(page) : ''));
     check(answer, true);
     all.push(...(answer.body?.items || []));
     page = answer.body?.nextPageToken || '';

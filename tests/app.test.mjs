@@ -1615,7 +1615,7 @@ await js(`(function() {
     var find = function(id) { return g.tasks.find(function(t) { return t.id === id; }); };
     if (method !== 'GET') g.calls.push(method + ' ' + p + (body && body.title ? ' ' + body.title : ''));
     if (method === 'GET' && (m = p.match(/^lists\\/(\\w+)\\/tasks\\?/))) return reply({ items: live().filter(function(t) {
-      return t.list === m[1] && (q.get('showCompleted') === 'true' || t.status === 'needsAction');
+      return t.list === m[1] && (q.get('showCompleted') === 'true' || t.status === 'needsAction') && (q.get('showAssigned') === 'true' || !t.assignmentInfo);
     }) });
     if (method === 'DELETE' && (m = p.match(/^lists\\/\\w+\\/tasks\\/(\\w+)$/))) {
       if (g.refuse === m[1]) return setTimeout(function() { failed(500); }, 10);
@@ -1749,6 +1749,15 @@ await js(`$('#dialog .ok').click(); true`);
 await wait(400);
 check('if one can’t be deleted, it stays, and that’s said', [(await cardState()).done, await js(`$('#message span').text().replace(/ Google said:.*/, '')`)],
   ['✓Paid', 'Could not delete 1 of the 4 completed tasks.']);
+await withCompleted();
+await js(`g.tasks.push({ id: 'k9', title: 'Comment on the doc', status: 'completed', completed: '2026-12-02T10:00:00.000Z', list: 'L1',
+  assignmentInfo: { surfaceType: 'DOCUMENT', linkToTask: 'https://docs.google.com/document/d/abc/edit' } }); true`);
+await deleteAllCompleted();
+check('one assigned to you in Google Docs or Chat stays, as deleting it would delete it there too', (await dialogAsks())[1],
+  `4 completed tasks in “${await js(`findList('L1').title`)}” will be deleted from Google Tasks too. This can’t be undone. 1 completed task has open subtasks, so it stays. 1 completed task was assigned to you in Google Docs or Chat, so it stays.`);
+await js(`$('#dialog .ok').click(); true`);
+await wait(400);
+check('...and it isn’t deleted', (await js('g.calls')).filter(c => /k9/.test(c)), []);
 await js(`send = realSend; cardFor('L1').find('.claire, .done-list').empty(); hideMessage(); true`);
 check('deleting a repeating task, and all completed ones: no page errors', pageErrors, []);
 
@@ -1880,6 +1889,48 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('...and it’s there while the task is edited, under its details', await js(`$('#e1').parent().find('.links a').is(':visible') && $('#e1').parent().children('.details').is(':visible')`), true);
   await js(`document.activeElement.blur(); true`);
   check('showing where tasks came from: no page errors', pageErrors, []);
+}
+
+// ---- Tasks assigned to you in a Google Doc or a Chat space: shown, as in Google Tasks,
+// with where they're from. Google won't let one have subtasks or be one, nor one from a
+// doc have notes, and deleting one deletes it there too.
+{
+  await reset([{ id: 'g1', title: 'Review the draft', position: '1', assignmentInfo: { surfaceType: 'DOCUMENT', linkToTask: 'https://docs.google.com/document/d/abc/edit', driveResourceInfo: { driveFileId: 'abc' } } },
+    { id: 'g2', title: 'Book the room', position: '2', assignmentInfo: { surfaceType: 'SPACE', linkToTask: 'https://chat.google.com/room/xyz', spaceInfo: { space: 'spaces/xyz' } } },
+    { id: 'g3', title: 'Plain', position: '3' }]);
+  check('lists are asked for the tasks assigned to you too, which Google leaves out unless asked', await js(`(function() {
+    var asked = [], was = send; send = function(m, p) { asked.push(p); }; fetchAll('L1', 'showCompleted=false', function() {}); send = was; return /showAssigned=true/.test(asked[0]); })()`), true);
+  const order = () => js(`$('#cards .card').first().find('.claire li').map(function() { return $(this).children('.todo').val(); }).get().join(' ')`);
+  const chip = id => js(`$('#${id}').parent().find('.links .assigned-from').map(function() { return [$(this).text(), $(this).attr('href'), $(this).attr('target'), $(this).attr('title')].join(' | '); }).get()`);
+  check('one assigned in a doc says so under it, opening it there', await chip('g1'),
+    ['Google Docs | https://docs.google.com/document/d/abc/edit | _blank | Assigned to you in Google Docs']);
+  check('...and one from a Chat space', await chip('g2'), ['Google Chat | https://chat.google.com/room/xyz | _blank | Assigned to you in Google Chat']);
+  await js(`focusRow('Review the draft')`);
+  const notesShown = () => js(`$(document.activeElement).parent().find('.notes-line').is(':visible')`);
+  const one = await notesShown();
+  await js(`focusRow('Book the room')`);
+  check('one from a doc has no notes, as Google won’t have them; one from Chat can', [one, await notesShown()], [false, true]);
+  check('...and its menu doesn’t offer a subtask', await js(`$('#g2').parent().find('[data-move=subtask], [data-move=indent]').map(function() { return $(this).css('display'); }).get()`), ['none', 'none']);
+  await key('Tab');
+  check('Tab doesn’t make it a subtask, and says why', [await order(), await js(`$('#message span').text()`)],
+    ['Review the draft Book the room Plain', 'Tasks assigned to you in Google Docs or Chat can’t be subtasks.']);
+  await js(`focusRow('Plain')`);
+  await key('Tab');
+  check('...nor a task under one', [await order(), await js(`$('#message span').text()`)],
+    ['Review the draft Book the room Plain', 'Tasks assigned to you in Google Docs or Chat can’t have subtasks.']);
+  await caretIn('Book the room', 0);
+  await key('Backspace');
+  check('Backspace doesn’t join it to the one above, which would delete it in the doc', [await order(), await js(`$('#message span').text()`)],
+    ['Review the draft Book the room Plain', 'Tasks assigned to you in Google Docs or Chat can’t be joined.']);
+  await js(`window.wasShared2 = shared.isShared; shared.isShared = function(l) { return l === 'L2'; }; moveToList($('#g1'), 'L2'); shared.isShared = wasShared2; true`);
+  check('it doesn’t go to a shared list, which copies and deletes', [await order(), await js(`$('#message span').text()`)],
+    ['Review the draft Book the room Plain', 'Tasks assigned to you in Google Docs or Chat can’t go in a shared list.']);
+  await js(`deleteAndMoveOn($('#g2')); true`);
+  check('deleting one says it’s deleted there too, and can be undone', [await order(), await js(`$('#message span').text()`), await js(`$('#message button').text()`)],
+    ['Review the draft Plain', 'Task deleted, in Google Chat too.', 'Undo']);
+  await js(`undoRemoval(); hideMessage(); document.activeElement.blur(); true`);
+  check('...and Undo brings it back before Google hears of it', [await order(), await js(`$('#g2').parent().hasClass('assigned')`)], ['Review the draft Book the room Plain', true]);
+  check('tasks assigned to you: no page errors', pageErrors, []);
 }
 
 // ---- The website's sign-in. Logging in gets a one-time code from Google's window,

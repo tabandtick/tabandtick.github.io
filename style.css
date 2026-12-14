@@ -1300,6 +1300,14 @@ li.menu-open > .more,
   flex: none;
 }
 
+/* Assigned to you in Google Docs or Chat (see assignedFrom in tasks.js): it can't have
+   subtasks or be one, and one from a doc can't have notes */
+li.assigned > .menu [data-move='subtask'],
+li.assigned > .menu [data-move='indent'],
+li.no-notes .notes-line {
+  display: none;
+}
+
 .meta {
   display: none;
   overflow: hidden;

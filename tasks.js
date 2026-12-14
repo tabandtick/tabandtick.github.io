@@ -366,7 +366,9 @@ var kept = (function() {
     return !!task && !!task.id && task.status !== 'completed' && !task.deleted && !task.hidden;
   }
   function slim(task) {
-    return { id: task.id, title: task.title, notes: task.notes, due: task.due, parent: task.parent, position: task.position, links: task.links };
+    var a = task.assignmentInfo;
+    return { id: task.id, title: task.title, notes: task.notes, due: task.due, parent: task.parent, position: task.position, links: task.links,
+      assignmentInfo: a ? { surfaceType: a.surfaceType, linkToTask: a.linkToTask } : undefined };
   }
   function without(tasks, id, subtasks) {
     return $.grep(tasks, function(task) { return task.id !== id && !(subtasks && task.parent === id); });
@@ -1025,7 +1027,11 @@ function deleteCompleted(id) {
   settle('Go on anyway', function() {
     finishRemovals();
     fetchAll(id, 'showCompleted=true&showHidden=true', function(tasks) {
-      var open = {}, gone = {}, ids = [], kept = 0, total = 0;
+      var open = {}, gone = {}, ids = [], kept = 0, total = 0, assigned = 0;
+      tasks = $.grep(tasks, function(task) { // deleting those would delete them where they were assigned too
+        if (task.assignmentInfo && task.status === 'completed') assigned++;
+        return !task.assignmentInfo;
+      });
       $.each(tasks, function(i, task) { if (task.parent && task.status !== 'completed') open[task.parent] = true; });
       $.each(tasks, function(i, task) { // tasks first, then subtasks, which may go with them
         if (task.parent || task.status !== 'completed') return;
@@ -1041,6 +1047,7 @@ function deleteCompleted(id) {
       total += Object.keys(gone).length;
       var some = function(n) { return n + ' completed task' + (n > 1 ? 's' : ''); };
       var stays = kept ? ' ' + some(kept) + (kept > 1 ? ' have open subtasks, so they stay.' : ' has open subtasks, so it stays.') : '';
+      if (assigned) stays += ' ' + some(assigned) + (assigned > 1 ? ' were' : ' was') + ' assigned to you in Google Docs or Chat, so ' + (assigned > 1 ? 'they stay' : 'it stays') + '.';
       if (!total) return showMessage(kept ? stays.slice(1) : 'There are no completed tasks in “' + list.title + '”.', null, null, 5000);
       ask({
         title: 'Delete all completed tasks?',
@@ -1798,7 +1805,7 @@ function showProfile(profile) {
 
 // Google returns at most 100 tasks at a time.
 function fetchAll(list, query, done, failed, tasks, pageToken) {
-  var path = 'lists/' + encodeURIComponent(list) + '/tasks?maxResults=100&' + query;
+  var path = 'lists/' + encodeURIComponent(list) + '/tasks?maxResults=100&' + query + (/showAssigned=/.test(query) ? '' : '&showAssigned=true'); // (see assignedFrom)
   send('GET', path + (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : ''), null, function(result) {
     var all = (tasks || []).concat((result && result.items) || []);
     if (result && result.nextPageToken) return fetchAll(list, query, done, failed, all, result.nextPageToken);
@@ -2641,14 +2648,48 @@ var LINK_KINDS = {
   generic: ['Link', '<path d="M7.5 10.5l3-3M8 5.5l1-1a2.8 2.8 0 0 1 4 4l-1 1M10 12.5l-1 1a2.8 2.8 0 0 1-4-4l1-1"/>']
 };
 
-function sourceLinks(links) {
-  return $('<div class="links"></div>').append($.map(links || [], function(link) {
+function sourceLinks(links, assigned) {
+  return $('<div class="links"></div>').append(assignedLink(assigned), $.map(links || [], function(link) {
     if (!link || !/^https:\/\//.test(link.link || '')) return null;
     var kind = LINK_KINDS[link.type] || LINK_KINDS.generic, about = $.trim(link.description || '');
     return $('<a class="chip" target="_blank" rel="noopener noreferrer"></a>').attr({ href: link.link, title: kind[0] + (about ? ': ' + about : '') }).append(
       '<svg class="icon" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">' + kind[1] + '</svg>',
       $('<span class="label"></span>').text(about || kind[0]))[0];
   }));
+}
+
+// ---- Tasks assigned to you in a Google Doc or a Chat space, which Google Tasks shows
+// with the others (Google's API leaves them out unless asked: see fetchAll). Google won't
+// let one have subtasks or be one, nor one from a doc have notes. Deleting one deletes it
+// where it was assigned too, so they stay when all completed tasks are deleted, and don't
+// go to or from a shared list, as that copies and deletes. Each shows where it's from,
+// and opens it there.
+var ASSIGNED_IN = { DOCUMENT: 'Google Docs', SPACE: 'Google Chat' };
+
+// Where it was assigned: 'Google Docs', 'Google Chat', or '' if it wasn't
+function assignedFrom(task) {
+  var a = task && task.assignmentInfo;
+  return a ? ASSIGNED_IN[a.surfaceType] || 'Google Docs or Chat' : '';
+}
+
+function assignedLink(info) {
+  if (!info) return null;
+  var where = assignedFrom({ assignmentInfo: info }), link = /^https:\/\//.test(info.linkToTask || '') ? info.linkToTask : null;
+  var icon = info.surfaceType === 'SPACE' ? LINK_KINDS.chat_message[1] : '<path d="M5 2.5h5.5l3 3v10H5z M10.5 2.5v3h3 M7 9h5M7 11.5h5"/>';
+  return $(link ? '<a class="chip assigned-from" target="_blank" rel="noopener noreferrer"></a>' : '<span class="chip assigned-from"></span>')
+    .attr({ href: link, title: 'Assigned to you in ' + where }).append(
+      '<svg class="icon" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icon + '</svg>',
+      $('<span class="label"></span>').text(where))[0];
+}
+
+// Whether Google would refuse these tasks under parent (a task's key), as one is
+// assigned: said, if so
+function cantNest(todos, parent) {
+  var under = parent && byKey(parent)[0];
+  var text = todos.filter(function() { return this.assigned; }).length ? 'Tasks assigned to you in Google Docs or Chat can\u2019t be subtasks.'
+    : under && under.assigned ? 'Tasks assigned to you in Google Docs or Chat can\u2019t have subtasks.' : '';
+  if (text) showMessage(text, null, null, 4000);
+  return !!text;
 }
 
 // Values are set with .val() and .text(), so quotes and HTML stay as text.
@@ -2658,7 +2699,8 @@ function taskRow(task, card) {
     .val(text(task.title));
   var notes = $('<textarea class="notes" rows="1" placeholder="Details" aria-label="Details"></textarea>').val(text(task.notes));
   var due = $('<input type="date" class="due" aria-label="Due date" min="2000-01-01" max="2999-12-31"/>').val((task.due || '').slice(0, 10));
-  var row = $('<li></li>').toggleClass('subtask', !!task.parent).append(
+  var row = $('<li></li>').toggleClass('subtask', !!task.parent).toggleClass('assigned', !!assignedFrom(task))
+    .toggleClass('no-notes', !!task.assignmentInfo && task.assignmentInfo.surfaceType === 'DOCUMENT').append(
     $('<span class="handle" title="Drag to move" aria-hidden="true">&#8942;&#8942;</span>'),
     $('<input type="checkbox" aria-label="Completed"/>').prop('checked', done),
     todo,
@@ -2672,7 +2714,7 @@ function taskRow(task, card) {
         '<button type="button" class="chip" data-due="1">Tomorrow</button>',
         $('<span class="pick"></span>').append('<button type="button" class="chip pick-date" aria-label="Pick a date"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="pick-label"></span></button>', due),
         '<button type="button" class="chip clear-due" aria-label="Clear date">&times;</button>')),
-    sourceLinks(task.links),
+    sourceLinks(task.links, task.assignmentInfo),
     $('<div class="menu" role="menu"></div>').append($.map([
       ['select', 'Select'], ['details', 'Notes and due date'], ['subtask', 'Add a subtask'], ['indent', 'Make subtask'], ['outdent', 'Move out'],
       ['top', 'Move to top'], ['up', 'Move up'], ['down', 'Move down'], ['delete', 'Delete']
@@ -2688,6 +2730,7 @@ function taskRow(task, card) {
   todo[0].completedAt = done ? doneDate(task) : undefined;
   todo[0].changedBy = task.changedBy;
   todo[0].changedAt = task.updated;
+  todo[0].assigned = assignedFrom(task);
   todo[0].saved = { title: todo.val(), notes: notes.val(), due: due.val() };
   todo[0].lastTitle = todo.val();
   renderMeta(row);
@@ -3301,6 +3344,9 @@ function removeRow(todo, message, onUndo) {
   });
   removal.text = message || (todo.length > 1 ? rows.length + ' tasks deleted.'
     : 'Task ' + (subtasks ? 'and ' + subtasks + ' subtask' + (subtasks > 1 ? 's ' : ' ') : '') + 'deleted.');
+  var from = [];
+  rows.children('.todo').each(function() { if (this.assigned && $.inArray(this.assigned, from) < 0) from.push(this.assigned); });
+  if (from.length) removal.text = removal.text.replace(/\.$/, ', in ' + (from.length > 1 ? 'Google Docs and Chat' : from[0]) + ' too.');
   removal.todos.each(function() {
     clearTimeout(this.timer);
     this.deleted = true; // before detaching, which fires focusout
@@ -3451,6 +3497,11 @@ function mergeRows(target, source) {
     return;
   }
   var before = current(target), from = current(source), key = taskKey(source[0]);
+  // One assigned in Docs or Chat would be deleted there; under one, or its notes on one from a doc, Google won't have
+  if (source[0].assigned || (target[0].assigned && (subtasks.length || (from.notes && target.parent().hasClass('no-notes'))))) {
+    showMessage('Tasks assigned to you in Google Docs or Chat can\u2019t be joined.', null, null, 4000);
+    return;
+  }
   var parent = target.parent().hasClass('subtask') ? target[0].parentTask : taskKey(target[0]);
   var todos = subtasks.children('.todo');
   function adopt(todos, parent) { // where they are, so the undo list only has the join
@@ -3638,6 +3689,7 @@ function moveRow(todo, how) {
     if (!parent) return;
     // Google has one level, so its own subtasks become the new parent's, where they are
     var own = family(row).not(row);
+    if (cantNest(todo, parent)) return true;
     if (own.children('.todo.checked').length) { // Google won't move a completed task under another
       showMessage('That task has completed subtasks, so it can\u2019t become one.', null, null, 4000);
       return true; // dealt with: don't move focus as well
@@ -3667,6 +3719,7 @@ function moveRow(todo, how) {
 function addSubtask(todo) {
   var id = taskKey(todo[0]);
   if (todo.parent().hasClass('subtask')) return; // Google only has one level
+  if (cantNest($(), id)) return;
   var row = taskRow({ parent: id }, todo[0].card);
   family(todo.parent()).last().after(row);
   refreshRows();
@@ -3683,6 +3736,9 @@ function moveToList(todos, id, previous) {
   todos = todos.filter(function() { return !this.parentTask || picked.indexOf(this.parentTask) < 0; });
   var several = todos.length > 1;
   var kidRows = todos.map(function() { return [subtaskRows($(this)).get()]; }).get(); // each one's, in order
+  if ((shared.isShared(id) || shared.isShared(from[0].list)) && todos.filter(function() { return this.assigned; }).length) { // it'd be copied, and deleted where it was assigned
+    return showMessage('Tasks assigned to you in Google Docs or Chat can\u2019t go in a shared list.', null, null, 5000);
+  }
   var unmade = todos.add($($.map(kidRows, function(r) { return r; })).children('.todo')).filter(function() { return !this.id; });
   if (unmade.length) return showMessage(unmade.val() ? 'Still saving that task. Try again in a moment.' : 'Give that task a title first.', null, null, 4000);
 
