@@ -654,7 +654,9 @@ function dropPlace(x, y, dx) {
 	// nested, and its subtasks come too, as Tab does. A completed one's subtasks
 	// are completed too, and Google won't put those under another task.
 	var whole = drag.family && (drag.picked || drag.done);
-	if (whole || other) while (i < rows.length && rows.eq(i).hasClass('subtask')) i++; // stay out of another family
+	// One assigned in Google Docs or Chat can't be a subtask, nor have one (see assignedFrom)
+	var assigned = drag.rows.children('.todo').is(function() { return this.assigned; });
+	if (whole || other || assigned) while (i < rows.length && rows.eq(i).hasClass('subtask')) i++; // stay out of another family
 	var above = rows.eq(i - 1), below = rows.eq(i);
 	if (i === 0) above = $();
 	var level = drag.level + (dx > 24 ? 1 : dx < -24 ? -1 : 0);
@@ -665,9 +667,9 @@ function dropPlace(x, y, dx) {
 		if (dx < -24 && drag.level === 1 && !drag.picked && !other) adopt = below.add(below.nextUntil('li:not(.subtask)'));
 		else level = 1;
 	}
-	if (whole || !above.length || other) level = 0;
-	if (level > 0) adopt = $();
 	var todo = above.children('.todo');
+	if (whole || !above.length || other || assigned || (todo[0] && todo[0].assigned)) level = 0;
+	if (level > 0) adopt = $();
 	var parent = level > 0 ? (above.hasClass('subtask') ? todo[0].parentTask : taskKey(todo[0])) : undefined;
 	var list = card.find('.claire')[0].getBoundingClientRect();
 	var box = below[0] || above[0] ? (below[0] || above[0]).getBoundingClientRect() : list;
