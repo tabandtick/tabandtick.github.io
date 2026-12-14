@@ -154,6 +154,8 @@ After changing a file, press reload on `chrome://extensions`.
     node tests/app.test.mjs
     node tests/shared.test.mjs
     deno test -A supabase/tests/copies.test.ts
+    deno test -A supabase/tests/session.test.ts
+    deno test -A supabase/tests/sign_in.test.ts
     deno test -A supabase/tests/voice.test.ts
     deno test -A supabase/tests/widget.test.ts
 
@@ -165,6 +167,11 @@ Tasks in memory (`supabase/tests/sync_server.ts`, Deno), and a stranger who must
 none of it. The third tests the sync on its own, against Google Tasks in memory
 (`supabase/tests/fake_google.ts`, which behaves as Google was seen to). The second and
 third need Docker and the local server (see their first lines), and Deno.
+`session.test.ts` and `sign_in.test.ts` check logging in and staying logged in, against
+a Supabase and a Google that exist only in the test: a refresh token never leaves the
+server, and no one is logged out because something didn't answer. `voice.test.ts` and
+`widget.test.ts` test Siri's and the home-screen widget's parts of the server. These
+four need nothing else running.
 `supabase/tests/shared_lists.sql` checks the server's rules on their own.
 `SHOTS=folder` saves pictures of the screens. GitHub runs them all on every push.
 
