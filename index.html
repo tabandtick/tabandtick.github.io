@@ -42,6 +42,8 @@
     <meta name="theme-color" content="#f8fafd" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#1b1b1b" media="(prefers-color-scheme: dark)">
     <link rel="stylesheet" href="style.css">
+    <!-- Light or dark from the start, as chosen in the account menu -->
+    <script src="theme.js"></script>
   </head>
 
   <body>
@@ -129,6 +131,11 @@
           <div id="other-accounts" class="switch-only"></div>
           <button type="button" id="add-account" class="switch-only" role="menuitem"><svg class="icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="7" r="3.2" fill="currentColor"/><path d="M2 16.5c.6-3.1 3-4.8 6-4.8s5.4 1.7 6 4.8z" fill="currentColor"/><path d="M15.5 5.5v6M12.5 8.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Add another account</button>
           <div class="divider switch-only" role="separator"></div>
+          <p class="menu-label theme-choice">Theme</p>
+          <button type="button" class="theme-choice" role="menuitemradio" aria-checked="true" data-theme="">System default</button>
+          <button type="button" class="theme-choice" role="menuitemradio" aria-checked="false" data-theme="light">Light</button>
+          <button type="button" class="theme-choice" role="menuitemradio" aria-checked="false" data-theme="dark">Dark</button>
+          <div class="divider theme-choice" role="separator"></div>
           <button type="button" id="shortcuts-button" role="menuitem">Keyboard shortcuts</button>
           <button type="button" id="siri-button" role="menuitem">Add tasks with Siri</button>
           <a role="menuitem" href="https://tabandtick.com/support/" target="_blank" rel="noopener">Help and support</a>
@@ -176,6 +183,7 @@
             <button type="button" role="menuitem" data-list-do="share" class="share-only">Share&hellip;</button>
             <button type="button" role="menuitem" data-list-do="rename">Rename</button>
             <button type="button" role="menuitem" data-list-do="hide">Hide</button>
+            <button type="button" role="menuitem" data-list-do="print" class="print-only">Print</button>
             <button type="button" role="menuitem" data-list-do="delete-done">Delete all completed tasks</button>
             <button type="button" role="menuitem" data-list-do="delete">Delete list</button>
           </div>
@@ -279,6 +287,8 @@
       <button type="button" data-pick="delete">Delete</button>
       <button type="button" data-pick="done">Done</button>
     </div>
+    <!-- What's printed: see printList() in script.js -->
+    <div id="print"></div>
     <!-- For screen readers: what picking and moving did, which can't be seen -->
     <div id="announce" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 

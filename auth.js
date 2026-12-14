@@ -208,7 +208,8 @@ function extensionAuth() {
 // ---- In Tab & Tick's iPhone and Android app (mobile/), which shows this page and, before
 // it loads, sets window.tabandtickApp = { platform, version, post(message) }. The page
 // asks the app, by message, for what only an app can do; the app answers by calling
-// tabandtickApp.answer(id, value). The app also tells the page, by calling
+// tabandtickApp.answer(id, value). It also says which theme it shows, { type: 'theme',
+// dark }, for the app's bars to match. The app also tells the page, by calling
 // tabandtickApp.tell(message), of what's come to it: { type: 'share', text, url, title }
 // for something shared to Tab & Tick from another app, { type: 'needSiriKey' } if it has
 // no key of its own, for Siri and the widget (see giveAppSiriKey in tasks.js), and
@@ -230,9 +231,22 @@ var inApp = (function() {
     if (message && message.type === 'open' && window.openFromWidget) openFromWidget(message);
   };
   document.documentElement.classList.add('in-app');
+  // From 1.1.4 the app's own bars follow the theme chosen here (see theme.js), so it can
+  // be chosen; before then they follow the phone, and so does the page.
+  var themes = newer(app.version, '1.1.4');
+  if (themes) document.documentElement.classList.add('app-themes');
+  else theme.choose('');
+  function newer(version, than) { // at least than
+    var a = String(version || '').split('.'), b = than.split('.');
+    for (var i = 0; i < b.length; i++) {
+      if ((+a[i] || 0) !== +b[i]) return (+a[i] || 0) > +b[i];
+    }
+    return true;
+  }
   return {
     platform: app.platform,
     ready: function() { app.post({ type: 'ready' }); },
+    theme: function(dark) { if (themes) app.post({ type: 'theme', dark: dark }); },
     giveSiriKey: function(key) { app.post({ type: 'siriKey', key: key }); }, // null to forget it
     // Opens a page in the phone's browser, made for signing in, until it goes to
     // tabandtick://...: done(that address), or done(null) if it was closed
