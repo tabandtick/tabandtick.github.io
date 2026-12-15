@@ -3,7 +3,7 @@
     "name": "Tab & Tick",
     "slug": "tabandtick",
     "owner": "startbook",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "scheme": "tabandtick",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -12,7 +12,7 @@
     "ios": {
       "bundleIdentifier": "com.tabandtick.app",
       "appleTeamId": "TA676U3VV6",
-      "buildNumber": "9",
+      "buildNumber": "10",
       "supportsTablet": true,
       "config": {
         "usesNonExemptEncryption": false
@@ -25,7 +25,7 @@
     },
     "android": {
       "package": "com.tabandtick.app",
-      "versionCode": 6,
+      "versionCode": 7,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#ffffff"
