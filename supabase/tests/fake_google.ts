@@ -139,10 +139,11 @@ export class FakeGoogle {
     const taskId = parts[3];
     if (!taskId && method === 'GET') {
       const showCompleted = q.get('showCompleted') !== 'false', showHidden = q.get('showHidden') === 'true', showDeleted = q.get('showDeleted') === 'true';
-      const min = q.get('updatedMin');
+      const min = q.get('updatedMin'), dueMin = q.get('dueMin'), dueMax = q.get('dueMax');
       const all = [...list.tasks.values()].reverse() // not in order: the sync must sort
         .filter((t) => (showDeleted || !t.deleted) && (showHidden || !t.hidden) && (showCompleted || t.status !== 'completed'))
         .filter((t) => !min || t.updated >= min)
+        .filter((t) => (!dueMin || (!!t.due && t.due >= dueMin)) && (!dueMax || (!!t.due && t.due < dueMax)))
         .map((t) => this.taskOf(list, t));
       const max = Number(q.get('maxResults') || 20), from = Number(q.get('pageToken') || 0);
       const page = all.slice(from, from + max);

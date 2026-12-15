@@ -136,6 +136,7 @@
           <button type="button" class="theme-choice" role="menuitemradio" aria-checked="false" data-theme="light">Light</button>
           <button type="button" class="theme-choice" role="menuitemradio" aria-checked="false" data-theme="dark">Dark</button>
           <div class="divider theme-choice" role="separator"></div>
+          <button type="button" id="reminders-button" role="menuitem">Reminders <span class="reminders-when"></span></button>
           <button type="button" id="shortcuts-button" role="menuitem">Keyboard shortcuts</button>
           <button type="button" id="siri-button" role="menuitem">Add tasks with Siri</button>
           <a role="menuitem" href="https://tabandtick.com/support/" target="_blank" rel="noopener">Help and support</a>
@@ -272,6 +273,17 @@
       <div class="buttons"><button type="button" class="close">Done</button></div>
     </dialog>
 
+    <dialog id="reminders" aria-labelledby="reminders-title">
+      <h2 id="reminders-title">Reminders</h2>
+      <p>On the day a task is due, Tab &amp; Tick reminds you of it, on your phone and computer.</p>
+      <p class="reminders-choice">
+        <label><input type="checkbox" class="reminders-on"> Remind me</label>
+        <label>at <input type="time" class="reminders-at" step="300" aria-label="Time of day"></label>
+      </p>
+      <p class="reminders-here" role="status"><span></span> <button type="button" class="link"></button></p>
+      <div class="buttons"><button type="button" class="close">Done</button></div>
+    </dialog>
+
     <dialog id="shortcuts" aria-labelledby="shortcuts-title">
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
       <div class="shortcut-groups"></div>
@@ -317,5 +329,6 @@
     <script src="script.js"></script>
     <script src="tasks.js"></script>
     <script src="shared.js"></script>
+    <script src="reminders.js"></script>
   </body>
 </html>

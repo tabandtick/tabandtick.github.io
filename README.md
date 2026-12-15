@@ -97,6 +97,13 @@ they're signed in to Google in Chrome. For shared lists, it gets its own session
 Tab & Tick's server from Google's page, quietly, and gives the server permission to keep
 them in your Google Tasks when you click **Allow**.
 
+**Reminders:** on the day a task is due, at 9:00 unless you choose another time, as
+Google's own apps do. **Reminders** in the account menu turns them off or moves them, for
+the account on every device. Tab & Tick's server sends them to the phone app and to
+browsers that allow notifications (Web Push; `sw.js` shows them), and the Chrome extension
+reminds by itself with `chrome.alarms` (`background.js`), from the tasks with dates the page
+last saw. Clicking one opens its task. See `reminders.js`.
+
 **Siri:** "Hey Siri, add a task" on an iPhone, iPad or Mac runs a shortcut (`siri/`), which
 asks what, and adds it to your Google Tasks through Tab & Tick's server: "Milk to Shopping"
 names a list, and a date at the end is read as when typed. **Add tasks with Siri** in the
@@ -112,8 +119,8 @@ to delete anything once that time is up, or when the page closes.
 
 ## Known limits
 
-- Stars, repeats, deadlines, times of day, attachments and reminders aren't in
-  Google's API. Tasks assigned from Docs or Chat aren't shown.
+- Stars, repeats, deadlines, times of day, attachments and Google's own reminders
+  aren't in Google's API. Tab & Tick's reminders (below) are its own.
 - A task that repeats keeps its date, as Google won't clear it; Tab & Tick says so.
 - A task with subtasks can't be moved to another list.
 - On the website, Google's sign-in lasts an hour. Tab & Tick's server (below) keeps
@@ -130,7 +137,9 @@ to delete anything once that time is up, or when the page closes.
 | `siri/` | The Siri shortcut, and how to set it up. `tools/make-shortcut.py` makes and signs the shortcut, on a Mac signed in to iCloud; its signature lasts until December 2027, so make it again before then |
 | `auth.js` | Signing in, as a website or as an extension |
 | `tasks.js` | Lists, tasks, and everything that talks to Google Tasks |
-| `sw.js` | Keeps the website's own files, so it opens offline |
+| `sw.js` | Keeps the website's own files, so it opens offline, and shows reminders sent to the browser |
+| `reminders.js` | Reminders: says where they go and when, and the Reminders dialog |
+| `background.js` | The extension's own reminders |
 | `cloud.js`, `supabase.js` | The link to Tab & Tick's server, and Supabase's library (2.49.4) |
 | `supabase/` | The server: Google sign-in tokens and the functions that use them, and shared lists, with their rules and tests |
 | `shared.js` | Shared lists: which of your Google lists are shared, telling the server of changes, and showing a list from the server (answering as Google Tasks would) until it's in your Google Tasks |
@@ -218,7 +227,7 @@ signed in. Logging in gets a one-time code from Google's window; the function
 `google-sign-in` swaps it for Google's tokens and keeps the refresh token, encrypted
 (AES-GCM, with `TOKEN_KEY`, a function secret). `google-token` returns a fresh
 hour-long Google token for a signed-in Supabase session, and `google-sign-out` forgets
-it unless you're in a shared list. `delete-account` deletes an account and everything
+it unless you're in a shared list, have a Siri key, or get reminders on another device. `delete-account` deletes an account and everything
 kept for it, when you choose Delete account in the account menu (`forget_account`, then
 the account itself). Only tokens limited to Tab & Tick's own scopes are kept, and ones
 unused for six months are deleted daily.
@@ -246,11 +255,23 @@ For the phone app's home-screen widget, the function `widget` takes the app's ow
 or your lists' names to choose one, or ticks a task, waking the sync if it's a shared
 list. It keeps none of it (`supabase/functions/_shared/widget.ts`).
 
+Reminders: each phone and browser that takes them says so to `reminders`, with its push
+address and time zone. Every minute, `pg_cron` wakes the same function with the vault's
+`reminders_key`; `claim_reminders` gives it the devices whose chosen time has come
+(within two hours, once a day), and it reads what's due that day from Google Tasks and
+sends it: through Apple (APNs) to iPhones, Firebase Cloud Messaging to Android, and Web
+Push (RFC 8291, signed with VAPID) to browsers (`supabase/functions/_shared/reminders.ts`,
+`push.ts`). A device the push service says is gone is forgotten, as is one unseen for three
+months.
+
     supabase db push --remote                 # the tables, in supabase/migrations
     supabase functions deploy google-copies   # each function in supabase/functions
 
 Function secrets: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (the Website sign-in
-client's), `TOKEN_KEY`. Google is turned on as a sign-in provider in Supabase with the
+client's), `TOKEN_KEY`; for reminders, `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (its
+public half is in `reminders.js`), `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_KEY` (an Apple
+push key, .p8), and `FIREBASE_SERVICE_ACCOUNT` (a service account's JSON key, for FCM).
+Without one, reminders to those devices are skipped. Google is turned on as a sign-in provider in Supabase with the
 same client ID. In the database's vault, `project_url` is the project's address, for the
 trigger and the cron to reach `google-copies`; the key they send is made by the
 migration.

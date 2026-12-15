@@ -475,7 +475,8 @@
     "google-copies": { "verify_jwt": false },
     "voice": { "verify_jwt": false },
     "widget": { "verify_jwt": false },
-    "delete-account": { "verify_jwt": false }
+    "delete-account": { "verify_jwt": false },
+    "reminders": { "verify_jwt": false }
   },
 
   "analytics": {

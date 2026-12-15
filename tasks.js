@@ -349,6 +349,7 @@ function start() {
     $('body').addClass('signed-in').toggleClass('can-share', !!auth.canShare).toggleClass('can-switch', !!auth.canSwitch);
     showAccounts();
     showLists();
+    openFromAddress(); // a reminder clicked
     loadProfile();
     if (inApp) inApp.ready(); // for anything shared to it meanwhile
     if (currentAccount()) startShared(); // the first time, once it's known who you are: see loadProfile
@@ -386,6 +387,7 @@ var kept = (function() {
       try { localStorage.setItem(key(c.email), JSON.stringify(c)); } catch (e) { // too big: none, rather than an old one
         try { localStorage.removeItem(key(c.email)); } catch (e2) { /* storage is blocked */ }
       }
+      if (window.reminders) reminders.saw(c); // the extension reminds from it
     }, 1000);
   }
   function open(task) {
@@ -1744,6 +1746,7 @@ function resetSession() {
 // Log out of this account. If you've added others, it goes to the next of them.
 function endSession() {
   var email = currentAccount(), others = $.grep(accounts(), function(a) { return a.email !== email; });
+  if (email && window.reminders) reminders.forget(email, !others.length);
   resetSession(); // which may keep what's unsaved, as the page closing does
   if (email) {
     kept.forget(email);
@@ -1865,6 +1868,7 @@ function loadProfile() {
     if (was !== profile.email) showLists(); // its own hidden lists
     if (keyWanted) giveAppSiriKey();
     else checkAppSiriKey();
+    if (window.reminders) reminders.start(); // this device takes them, for this account
     // Now it's known who this is, shared lists on Tab & Tick's server can be looked for
     if (was !== profile.email || (auth.cloudSession && !shared.inCloud())) startShared();
   });
@@ -4208,6 +4212,26 @@ function openFromWidget(asked) {
   if (!id || !findList(id)) return asked.add ? newTask(currentCard()) : undefined; // another account's, or gone
   var card = bringUp(id);
   if (card.length && asked.add) newTask(card);
+  if (card.length && asked.task) showTask(card, String(asked.task));
+}
+
+// A reminder was tapped: its task, once its list has loaded
+function showTask(card, task, tries) {
+  var todo = card.find('.claire .todo').filter(function() { return this.id === task; }).first();
+  if (!todo.length) {
+    if ((tries || 0) < 40 && !card[0].loaded) setTimeout(function() { showTask(card, task, (tries || 0) + 1); }, 250);
+    return;
+  }
+  todo.setCursorPosition(todo.val().length);
+  if (todo[0].scrollIntoView) todo[0].scrollIntoView({ block: 'center' });
+}
+
+// Opened from a reminder in a browser: ?list=&task= (see sw.js and background.js)
+function openFromAddress() {
+  var q = new URLSearchParams(location.search), list = q.get('list');
+  if (!list) return;
+  if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
+  openFromWidget({ list: list, task: q.get('task') || '' });
 }
 
 // Shows a list, if it's hidden or on a phone isn't the one on screen: its card

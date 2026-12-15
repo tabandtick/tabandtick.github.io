@@ -12,6 +12,10 @@
 //     home-screen widget on both (targets/widget on iPhone, widget/ on Android).
 //   { type: 'open', list, add }  the widget's list was tapped (tabandtick://open?list=),
 //     or its + (&add=1): the page shows that list, and starts a task there.
+//   { type: 'push', kind, token }  the phone's address for reminders, from Apple or
+//     Google, once you've allowed notifications (asked when your lists first show). The
+//     page gives it to Tab & Tick's server, which sends a reminder on the day a task is due.
+//   { type: 'open', list, task }  a reminder was tapped: the page shows its task.
 // Links away from the app itself (help, privacy, other sites) open in the phone's browser.
 // When the app is left, the widgets fetch their list again, to show any changes.
 // If the page can't be loaded, as with no signal, it says so, and tries again when asked
@@ -19,6 +23,7 @@
 import { ExtensionStorage } from '@bacons/apple-targets';
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
+import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import { useShareIntent } from 'expo-share-intent';
@@ -82,6 +87,30 @@ function fromInvite(url: string | null | undefined): string | null {
   }
 }
 
+// Reminders show even with the app open, as they come
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: true, shouldSetBadge: false }),
+});
+
+// The phone's address for reminders, asking for permission if it never has: or null
+async function pushAddress(): Promise<{ type: 'push'; kind: 'ios' | 'android'; token: string } | null> {
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('reminders', { name: 'Reminders', importance: Notifications.AndroidImportance.HIGH });
+  }
+  let { status, canAskAgain } = await Notifications.getPermissionsAsync();
+  if (status !== 'granted' && canAskAgain) ({ status } = await Notifications.requestPermissionsAsync());
+  if (status !== 'granted') return null;
+  const token = await Notifications.getDevicePushTokenAsync();
+  return typeof token.data === 'string' ? { type: 'push', kind: Platform.OS === 'ios' ? 'ios' : 'android', token: token.data } : null;
+}
+
+// A reminder's task: { list, task }, as the server sends it (supabase/functions/_shared/push.ts)
+function fromReminder(response: Notifications.NotificationResponse | null | undefined): { type: 'open'; list: string; task: string } | null {
+  const data = response?.notification.request.content.data as { list?: unknown; task?: unknown } | null | undefined;
+  if (!data || typeof data.list !== 'string' || !data.list) return null;
+  return { type: 'open', list: data.list, task: typeof data.task === 'string' ? data.task : '' };
+}
+
 // The widgets fetch their list again
 function reloadWidgets() {
   if (Platform.OS === 'ios') ExtensionStorage.reloadWidget('TaskList');
@@ -106,6 +135,8 @@ export default function App() {
   const [pageDark, setPageDark] = useState<boolean | null>(null); // the theme the page last said it shows, chosen there
   const dark = pageDark ?? device;
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
+  const reminder = Notifications.useLastNotificationResponse();
+  const askedPush = useRef(false);
 
   function tell(message: object) {
     if (!ready.current) {
@@ -176,6 +207,22 @@ export default function App() {
     return () => listener.remove();
   }, []);
 
+  // A reminder tapped, the app opened by it or brought back: its task
+  useEffect(() => {
+    const asked = fromReminder(reminder);
+    if (!asked) return;
+    tell(asked);
+    Notifications.clearLastNotificationResponse();
+  }, [reminder]);
+
+  // The phone's address for reminders changes now and then: the page tells the server
+  useEffect(() => {
+    const listener = Notifications.addPushTokenListener((token) => {
+      if (typeof token.data === 'string') tell({ type: 'push', kind: Platform.OS === 'ios' ? 'ios' : 'android', token: token.data });
+    });
+    return () => listener.remove();
+  }, []);
+
   // Left: the widgets show what's changed
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
@@ -204,6 +251,10 @@ export default function App() {
     if (message.type === 'ready') {
       ready.current = true;
       waiting.current.splice(0).forEach(tell);
+      if (!askedPush.current) { // once a launch: your lists show, so reminders make sense now
+        askedPush.current = true;
+        pushAddress().then((address) => address && tell(address)).catch(() => {});
+      }
       if (!(await SecureStore.getItemAsync('key', KEY).catch(() => null))) {
         // On iPhone, a key kept where the widget can't read it is made again (the page
         // removes the old one from the server)

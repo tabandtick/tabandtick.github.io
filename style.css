@@ -684,8 +684,63 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
 }
 
 #share,
-#siri {
+#siri,
+#reminders {
   width: min(440px, calc(100vw - 32px));
+}
+
+/* Reminders: on or off, and when, for the account; and what this device does */
+#reminders-button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+#reminders-button .reminders-when {
+  color: var(--muted);
+}
+
+.reminders-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.reminders-choice label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reminders-on {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.reminders-at {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.reminders-at:disabled {
+  opacity: 0.5;
+}
+
+.reminders-here {
+  color: var(--muted);
+}
+
+.reminders-here button {
+  padding: 0;
+  color: var(--accent);
+  font-weight: 600;
 }
 
 /* Siri: making a key for the shortcut */
