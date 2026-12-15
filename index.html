@@ -31,7 +31,10 @@
       }
     </script>
     <!-- /site -->
-    <!-- On a phone's home screen: its icon, and opening as an app -->
+    <!-- On a phone's home screen: its icon, and opening as an app. The manifest has no
+         theme_color: on Android, Chrome would paint the bottom bar with it, with a grey line
+         above it when it's light (since August 2026). The theme-color tags below still
+         colour the bar at the top. -->
     <link rel="manifest" href="app.webmanifest">
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
     <meta name="apple-mobile-web-app-title" content="Tab &amp; Tick">
