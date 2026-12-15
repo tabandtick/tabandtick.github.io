@@ -1063,6 +1063,7 @@ $(document).ready(function() {
 	});
 	$('#shortcuts-button').click(showShortcuts);
 	$('#siri-button').click(showSiri);
+	$('#reminders-button').click(function() { reminders.show(); });
 	// Light, dark, or as the device is: see theme.js
 	$('#account').on('click', '[data-theme]', function() {
 		closeMenu();
@@ -1271,6 +1272,10 @@ $(document).ready(function() {
 	var local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 	if ('serviceWorker' in navigator && (location.protocol === 'https:' || local)) {
 		navigator.serviceWorker.register('sw.js').catch(function() { /* only a convenience */ });
+		// A reminder clicked while Tab & Tick is open: its task (see sw.js)
+		navigator.serviceWorker.addEventListener('message', function(event) {
+			if (event.data && event.data.type === 'open' && tasksLoaded) openFromWidget(event.data);
+		});
 	}
 	var offlineShown = false;
 	$(window).on('offline', function() {

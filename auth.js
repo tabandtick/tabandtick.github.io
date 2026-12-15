@@ -214,8 +214,9 @@ function extensionAuth() {
 // for something shared to Tab & Tick from another app, { type: 'needSiriKey' } if it has
 // no key of its own, for Siri and the widget (see giveAppSiriKey in tasks.js), and
 // { type: 'open', list, add } when the home-screen widget's list, or its +, was tapped
-// (see openFromWidget). It waits until the page says it's ready (its lists are shown)
-// to tell it.
+// (see openFromWidget), or { type: 'open', list, task } when a reminder was; and, from
+// 1.1.5, { type: 'push', kind, token }, the phone's address for reminders (reminders.js).
+// It waits until the page says it's ready (its lists are shown) to tell it.
 var inApp = (function() {
   var app = window.tabandtickApp;
   if (!app || typeof app.post !== 'function') return null;
@@ -229,6 +230,7 @@ var inApp = (function() {
     if (message && message.type === 'share' && window.addFromShare) addFromShare(message);
     if (message && message.type === 'needSiriKey' && window.giveAppSiriKey) giveAppSiriKey();
     if (message && message.type === 'open' && window.openFromWidget) openFromWidget(message);
+    if (message && message.type === 'push' && window.reminders) reminders.fromApp(message);
   };
   document.documentElement.classList.add('in-app');
   // From 1.1.4 the app's own bars follow the theme chosen here (see theme.js), so it can
@@ -245,6 +247,7 @@ var inApp = (function() {
   }
   return {
     platform: app.platform,
+    reminds: newer(app.version, '1.1.5'), // gives its address for reminders (reminders.js)
     ready: function() { app.post({ type: 'ready' }); },
     theme: function(dark) { if (themes) app.post({ type: 'theme', dark: dark }); },
     giveSiriKey: function(key) { app.post({ type: 'siriKey', key: key }); }, // null to forget it

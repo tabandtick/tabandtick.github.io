@@ -1,0 +1,302 @@
+// Reminders (functions/_shared/reminders.ts and push.ts): which tasks are due, what's
+// sent for them, to which devices, and how, against Google Tasks in memory
+// (fake_google.ts) and push services that only listen. Needs nothing else running:
+//   deno test -A supabase/tests/reminders.test.ts
+
+import { assert, assertEquals } from 'jsr:@std/assert@1';
+import { FakeGoogle } from './fake_google.ts';
+import { type Claimed, type Deps, dueTasks, messagesFor, reminderRequest, sendDue } from '../functions/_shared/reminders.ts';
+import { b64url, type Device, encrypt, forgetPushTokens, fromB64url, type Message, sendAndroid, sendApple, sendWeb } from '../functions/_shared/push.ts';
+import { allLists } from '../functions/_shared/keys.ts';
+import { signOut } from '../functions/_shared/sign_out.ts';
+
+const DAY = '2026-12-15';
+
+async function account() {
+  const fake = new FakeGoogle(), token = 'tok-alex';
+  const mine = await fake.as(token, 'POST', 'users/@me/lists', { title: 'My Tasks' });
+  const shop = await fake.as(token, 'POST', 'users/@me/lists', { title: 'Shopping' });
+  const add = (list: string, title: string, extra: Record<string, unknown> = {}) => fake.as(token, 'POST', 'lists/' + list + '/tasks', { title, ...extra });
+  const dentist = await add(mine.id, 'Dentist', { due: DAY + 'T00:00:00.000Z' });
+  await add(mine.id, 'Tomorrow’s', { due: '2026-12-16T00:00:00.000Z' });
+  await add(mine.id, 'Yesterday’s', { due: '2026-12-14T00:00:00.000Z' });
+  await add(mine.id, 'No date');
+  await add(mine.id, 'Done already', { due: DAY + 'T00:00:00.000Z', status: 'completed' });
+  await add(mine.id, '  ', { due: DAY + 'T00:00:00.000Z' });
+  const milk = await add(shop.id, 'Milk', { due: DAY + 'T00:00:00.000Z' });
+  const ask = (method: string, path: string, body?: unknown) => fake.google(method, path, token, body);
+  return { fake, token, mine, shop, dentist, milk, ask };
+}
+
+Deno.test('the open tasks due that day, from every list', async () => {
+  const { ask, mine, shop, dentist, milk } = await account();
+  const due = await dueTasks(ask, DAY);
+  assertEquals(due, [
+    { list: mine.id, listTitle: 'My Tasks', task: dentist.id, title: 'Dentist' },
+    { list: shop.id, listTitle: 'Shopping', task: milk.id, title: 'Milk' },
+  ]);
+  assertEquals((await allLists(ask) as { lists: unknown[] }).lists.length, 2);
+});
+
+Deno.test('one reminder each for a few, and one naming them for more', () => {
+  const t = (n: number) => ({ list: 'L' + (n % 2), listTitle: n % 2 ? 'Shopping' : '', task: 'T' + n, title: 'Task ' + n });
+  assertEquals(messagesFor([t(1), t(2)], DAY), [
+    { title: 'Task 1', body: 'Due today · Shopping', tag: 'task-T1', list: 'L1', task: 'T1' },
+    { title: 'Task 2', body: 'Due today', tag: 'task-T2', list: 'L0', task: 'T2' },
+  ]);
+  assertEquals(messagesFor([1, 2, 3, 4, 5].map(t), DAY), [
+    { title: '5 tasks due today', body: 'Task 1, Task 2, Task 3 and 2 more', tag: 'due-' + DAY, list: undefined },
+  ]);
+  assertEquals(messagesFor([], DAY), []);
+  assertEquals(messagesFor([{ ...t(1), title: 'x'.repeat(300) }], DAY)[0].title.length, 200);
+});
+
+function server(fake: FakeGoogle, claims: Claimed[][], outcomes: Record<string, string> = {}) {
+  const sent: string[] = [], again: string[] = [], forgotten: string[] = [];
+  const d: Deps = {
+    claim: () => Promise.resolve(claims.shift() || []),
+    again: (ids) => { again.push(...ids); return Promise.resolve(); },
+    forget: (ids) => { forgotten.push(...ids); return Promise.resolve(); },
+    google: fake.google,
+    token: (sub) => Promise.resolve(sub === 'g-alex' ? 'tok-alex' : sub === 'g-busy' ? 'tok-busy' : null),
+    forgetToken: () => Promise.resolve(),
+    send: (device: Device, message: Message) => {
+      sent.push(device.address + ': ' + message.title);
+      return Promise.resolve((outcomes[device.address] || 'sent') as 'sent');
+    },
+  };
+  return { d, sent, again, forgotten };
+}
+
+const device = (id: string, sub: string | null, address = id, kind: Device['kind'] = 'ios'): Claimed =>
+  ({ id, google_sub: sub, kind, address, keys: null, day: DAY });
+
+Deno.test('every device whose time has come gets them, and Google is asked once for each account', async () => {
+  const { fake } = await account();
+  const { d, sent } = server(fake, [[device('phone', 'g-alex'), device('laptop', 'g-alex', 'laptop', 'web')]]);
+  const before = fake.calls;
+  assertEquals(await sendDue(d), { sent: 4, devices: 2 });
+  assertEquals(sent, ['phone: Dentist', 'phone: Milk', 'laptop: Dentist', 'laptop: Milk']);
+  assertEquals(fake.calls - before, 3); // the lists, and each list's tasks
+});
+
+Deno.test('a device that no longer takes them is forgotten; one that couldn’t be reached is tried again', async () => {
+  const { fake } = await account();
+  const { d, forgotten, again } = server(fake, [[device('old', 'g-alex'), device('away', 'g-alex'), device('fine', 'g-alex')]], { old: 'gone', away: 'failed' });
+  await sendDue(d);
+  assertEquals(forgotten, ['old']);
+  assertEquals(again, ['away']);
+});
+
+Deno.test('Google busy: tried again; no permission, or nothing due: nothing sent', async () => {
+  const { fake } = await account();
+  fake.busy = 10;
+  const busy = server(fake, [[device('a', 'g-alex')]]);
+  await sendDue(busy.d);
+  assertEquals([busy.sent, busy.again], [[], ['a']]);
+  fake.busy = 0;
+  const none = server(fake, [[device('b', 'g-nobody'), device('c', null)], [device('d', 'g-busy')]]);
+  await sendDue(none.d);
+  assertEquals([none.sent, none.again, none.forgotten], [[], [], []]); // tok-busy has no lists, so nothing's due
+});
+
+Deno.test('a kind that isn’t set up yet sends nothing, and isn’t tried again', async () => {
+  const { fake } = await account();
+  const { d, again } = server(fake, [[device('p', 'g-alex')]], { p: 'off' });
+  assertEquals((await sendDue(d)).sent, 0);
+  assertEquals(again, []);
+});
+
+// ---- Web Push
+
+Deno.test('a browser’s message is encrypted as RFC 8291’s own example', async () => {
+  // RFC 8291, Appendix A
+  const asPrivate = 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw';
+  const asPublic = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8';
+  const uaPublic = 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4';
+  const auth = 'BTBZMqHH6r4Tts7J_aSIgg', salt = 'DGv6ra1nlYgDCS1FRnbzlw';
+  const pub = fromB64url(asPublic);
+  const keys = {
+    privateKey: await crypto.subtle.importKey('jwk', { kty: 'EC', crv: 'P-256', d: asPrivate, x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33)), ext: true },
+      { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']),
+    publicKey: await crypto.subtle.importKey('raw', pub, { name: 'ECDH', namedCurve: 'P-256' }, true, []),
+  };
+  const body = await encrypt(new TextEncoder().encode('When I grow up, I want to be a watermelon'), uaPublic, auth, { salt: fromB64url(salt), keys });
+  assertEquals(b64url(body), 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+});
+
+async function vapidPair() {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+  return { pair, vapid: { publicKey: b64url(raw), privateKey: jwk.d!, subject: 'https://tabandtick.com/support/' } };
+}
+
+async function verifies(token: string, key: CryptoKey, how: AlgorithmIdentifier | EcdsaParams): Promise<Record<string, unknown>> {
+  const [head, claims, sig] = token.split('.');
+  assert(await crypto.subtle.verify(how, key, fromB64url(sig), new TextEncoder().encode(head + '.' + claims)), 'signed');
+  return JSON.parse(new TextDecoder().decode(fromB64url(claims)));
+}
+
+Deno.test('a browser’s push service gets the message, named by the server’s VAPID key; 410 means forget it', async () => {
+  const { pair, vapid } = await vapidPair();
+  const ua = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+  const p256dh = b64url(new Uint8Array(await crypto.subtle.exportKey('raw', ua.publicKey)));
+  const seen: { url: string; init: RequestInit }[] = [];
+  let status = 201;
+  const f = (url: string, init: RequestInit) => { seen.push({ url, init }); return Promise.resolve(new Response(null, { status })); };
+  const browser: Device = { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh, auth: b64url(crypto.getRandomValues(new Uint8Array(16))) } };
+  const message = { title: 'Dentist', body: 'Due today', tag: 'task-T1', list: 'L1', task: 'T1' };
+  assertEquals(await sendWeb(f, vapid, browser, message), 'sent');
+  const headers = seen[0].init.headers as Record<string, string>;
+  assertEquals([seen[0].url, headers['Content-Encoding'], headers.Topic], [browser.address, 'aes128gcm', 'task-T1']);
+  const [, t, k] = headers.Authorization.match(/^vapid t=([^,]+), k=(.+)$/)!;
+  assertEquals(k, vapid.publicKey);
+  const claims = await verifies(t, pair.publicKey, { name: 'ECDSA', hash: 'SHA-256' });
+  assertEquals([claims.aud, claims.sub], ['https://fcm.googleapis.com', 'https://tabandtick.com/support/']);
+  status = 410;
+  assertEquals(await sendWeb(f, vapid, browser, message), 'gone');
+  status = 500;
+  assertEquals(await sendWeb(f, vapid, browser, message), 'failed');
+});
+
+// ---- Apple and Google
+
+function pem(bytes: ArrayBuffer): string {
+  return '-----BEGIN PRIVATE KEY-----\n' + btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/(.{64})/g, '$1\n') + '\n-----END PRIVATE KEY-----\n';
+}
+
+Deno.test('an iPhone gets it through Apple, with Tab & Tick’s key; a token Apple no longer knows is forgotten', async () => {
+  forgetPushTokens();
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+  const apple = { keyId: 'KEY123', teamId: 'TEAM456', key: pem(await crypto.subtle.exportKey('pkcs8', pair.privateKey)), topic: 'com.tabandtick.app' };
+  const seen: { url: string; init: RequestInit }[] = [];
+  let answer: [number, unknown] = [200, {}];
+  const f = (url: string, init: RequestInit) => { seen.push({ url, init }); return Promise.resolve(new Response(JSON.stringify(answer[1]), { status: answer[0] })); };
+  const phone: Device = { kind: 'ios', address: 'ab'.repeat(32) };
+  assertEquals(await sendApple(f, apple, phone, { title: 'Dentist', body: 'Due today', tag: 'task-T1', list: 'L1', task: 'T1' }), 'sent');
+  const headers = seen[0].init.headers as Record<string, string>;
+  assertEquals([seen[0].url, headers['apns-topic'], headers['apns-push-type']], ['https://api.push.apple.com/3/device/' + phone.address, 'com.tabandtick.app', 'alert']);
+  assertEquals(JSON.parse(seen[0].init.body as string), { aps: { alert: { title: 'Dentist', body: 'Due today' }, sound: 'default', 'thread-id': 'reminders' }, body: { list: 'L1', task: 'T1' } });
+  const claims = await verifies(headers.authorization.replace('bearer ', ''), pair.publicKey, { name: 'ECDSA', hash: 'SHA-256' });
+  assertEquals(claims.iss, 'TEAM456');
+  answer = [400, { reason: 'BadDeviceToken' }];
+  assertEquals(await sendApple(f, apple, phone, { title: 'x', body: '', tag: 't' }), 'gone');
+  answer = [410, { reason: 'Unregistered' }];
+  assertEquals(await sendApple(f, apple, phone, { title: 'x', body: '', tag: 't' }), 'gone');
+  answer = [503, {}];
+  assertEquals(await sendApple(f, apple, phone, { title: 'x', body: '', tag: 't' }), 'failed');
+});
+
+Deno.test('an Android phone gets it through Firebase, as its service account; an unregistered one is forgotten', async () => {
+  forgetPushTokens();
+  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+  const firebase = { project_id: 'tabandtick', client_email: 'push@tabandtick.iam.gserviceaccount.com', private_key: pem(await crypto.subtle.exportKey('pkcs8', pair.privateKey)) };
+  const seen: { url: string; init: RequestInit }[] = [];
+  let sendAnswer: [number, unknown] = [200, { name: 'm1' }];
+  const f = (url: string, init: RequestInit) => {
+    seen.push({ url, init });
+    if (url.startsWith('https://oauth2')) return Promise.resolve(new Response(JSON.stringify({ access_token: 'fcm-access', expires_in: 3600 })));
+    return Promise.resolve(new Response(JSON.stringify(sendAnswer[1]), { status: sendAnswer[0] }));
+  };
+  const phone: Device = { kind: 'android', address: 'fcm-token-' + 'x'.repeat(30) };
+  assertEquals(await sendAndroid(f, firebase, phone, { title: 'Dentist', body: 'Due today', tag: 'task-T1', list: 'L1', task: 'T1' }), 'sent');
+  const assertion = new URLSearchParams(seen[0].init.body as string).get('assertion')!;
+  const claims = await verifies(assertion, pair.publicKey, { name: 'RSASSA-PKCS1-v1_5' });
+  assertEquals([claims.iss, claims.scope], [firebase.client_email, 'https://www.googleapis.com/auth/firebase.messaging']);
+  assertEquals(seen[1].url, 'https://fcm.googleapis.com/v1/projects/tabandtick/messages:send');
+  assertEquals((seen[1].init.headers as Record<string, string>).authorization, 'Bearer fcm-access');
+  const sent = JSON.parse(seen[1].init.body as string).message;
+  assertEquals([sent.token, sent.notification, sent.data, sent.android.notification], [phone.address, { title: 'Dentist', body: 'Due today' }, { list: 'L1', task: 'T1' }, { channel_id: 'reminders', tag: 'task-T1' }]);
+  sendAnswer = [404, { error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }];
+  assertEquals(await sendAndroid(f, firebase, phone, { title: 'x', body: '', tag: 't' }), 'gone');
+  assertEquals(seen.filter((s) => s.url.startsWith('https://oauth2')).length, 1); // its access is kept for the hour
+});
+
+// ---- A signed-in page saying where reminders go, and when
+
+function fakeDb() {
+  const tables: Record<string, Record<string, unknown>[]> = { reminder_devices: [], reminder_settings: [], google_tokens: [], google_copies: [], voice_keys: [] };
+  const query = (table: string) => {
+    const tests: [string, unknown][] = [];
+    let deleting = false;
+    const matching = () => tables[table].filter((row) => tests.every(([c, v]) => row[c] === v));
+    const q = {
+      select: () => q,
+      limit: () => q,
+      eq: (c: string, v: unknown) => { tests.push([c, v]); return q; },
+      delete: () => { deleting = true; return q; },
+      upsert: (row: Record<string, unknown>, o: { onConflict: string }) => {
+        const keys = o.onConflict.split(',');
+        const found = tables[table].find((r) => keys.every((k) => r[k] === row[k]));
+        if (found) Object.assign(found, row);
+        else tables[table].push({ ...row });
+        return Promise.resolve({ error: null });
+      },
+      maybeSingle: () => Promise.resolve({ data: matching()[0] || null, error: null }),
+      then: (done: (a: unknown) => unknown) => {
+        const found = matching();
+        if (deleting) tables[table] = tables[table].filter((row) => !found.includes(row));
+        return Promise.resolve({ data: found, error: null }).then(done);
+      },
+    };
+    return q;
+  };
+  // deno-lint-ignore no-explicit-any
+  return { tables, db: { from: query, rpc: () => Promise.resolve({ data: 'g-u1', error: null }) } as any };
+}
+
+Deno.test('a page says this device takes reminders, and the account’s choice; on at 9:00 to start; and whether the server may read its tasks', async () => {
+  const { tables, db } = fakeDb();
+  const web = { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }, zone: 'Europe/London' };
+  assertEquals(await reminderRequest(db, 'u1', { device: web }), { status: 200, body: { on: true, at: 540, allowed: false } });
+  tables.google_tokens.push({ google_sub: 'g-u1' });
+  assertEquals(await reminderRequest(db, 'u1', { device: { ...web, zone: 'America/New_York' } }), { status: 200, body: { on: true, at: 540, allowed: true } });
+  assertEquals(tables.reminder_devices.map((r) => [r.user_id, r.kind, r.time_zone]), [['u1', 'web', 'America/New_York']]); // the same browser, moved
+  assertEquals(await reminderRequest(db, 'u1', { on: false, at: 450 }), { status: 200, body: { on: false, at: 450, allowed: true } });
+  assertEquals(await reminderRequest(db, 'u1', { at: 480 }), { status: 200, body: { on: false, at: 480, allowed: true } });
+  await reminderRequest(db, 'u1', { forget: { kind: 'web', address: web.address } });
+  assertEquals(tables.reminder_devices.length, 0);
+});
+
+Deno.test('only real push addresses, phone tokens and time zones are taken', async () => {
+  const { tables, db } = fakeDb();
+  const bad = [
+    { kind: 'web', address: 'https://example.com/push', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }, zone: 'Europe/London' }, // not a push service
+    { kind: 'web', address: 'http://fcm.googleapis.com/x', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }, zone: 'Europe/London' },
+    { kind: 'web', address: 'https://fcm.googleapis.com/x', zone: 'Europe/London' }, // no keys
+    { kind: 'ios', address: 'not-hex', zone: 'Europe/London' },
+    { kind: 'ios', address: 'ab'.repeat(32), zone: 'Mars/Olympus' },
+    { kind: 'fax', address: 'ab'.repeat(32), zone: 'Europe/London' },
+  ];
+  for (const device of bad) assertEquals((await reminderRequest(db, 'u1', { device })).status, 400);
+  assertEquals((await reminderRequest(db, 'u1', { at: 1440 })).status, 400);
+  assertEquals((await reminderRequest(db, 'u1', { on: 'yes' })).status, 400);
+  assertEquals(tables.reminder_devices.length + tables.reminder_settings.length, 0);
+  assertEquals((await reminderRequest(db, 'u1', { device: { kind: 'ios', address: 'ab'.repeat(32), zone: 'Europe/London' } })).status, 200);
+  assertEquals((await reminderRequest(db, 'u1', { device: { kind: 'android', address: 'fcm:' + 'x'.repeat(40), zone: 'Asia/Kolkata' } })).status, 200);
+});
+
+Deno.test('logging out of one device: it takes no more reminders, and the server keeps its permission while another does', async () => {
+  const { tables, db } = fakeDb();
+  const phone = { kind: 'ios', address: 'ab'.repeat(32), zone: 'Europe/London' };
+  const web = { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }, zone: 'Europe/London' };
+  await reminderRequest(db, 'u1', { device: phone });
+  await reminderRequest(db, 'u1', { device: web });
+  tables.google_tokens.push({ google_sub: 'g-u1' });
+  assertEquals(await signOut(db, 'u1', 'g-u1', { device: { kind: 'web', address: web.address } }), { kept: true });
+  assertEquals([tables.reminder_devices.map((r) => r.kind), tables.google_tokens.length], [['ios'], 1]);
+  await reminderRequest(db, 'u1', { on: false });
+  assertEquals(await signOut(db, 'u1', 'g-u1', {}), { kept: false }); // turned off: nothing needs it
+  assertEquals(tables.google_tokens.length, 0);
+  tables.google_tokens.push({ google_sub: 'g-u1' });
+  await reminderRequest(db, 'u1', { on: true });
+  assertEquals(await signOut(db, 'u1', 'g-u1', { device: phone }), { kept: false }); // the last one
+  assertEquals([tables.reminder_devices.length, tables.google_tokens.length], [0, 0]);
+  tables.google_tokens.push({ google_sub: 'g-u1' });
+  tables.voice_keys.push({ id: 'k', user_id: 'u1' });
+  assertEquals(await signOut(db, 'u1', 'g-u1', {}), { kept: true }); // a Siri key still adds with it
+  await reminderRequest(db, 'u1', { device: phone });
+  assertEquals(await signOut(db, 'u1', 'g-u1', { forget: true }), { kept: false }); // forgetting the account
+  assertEquals([tables.voice_keys.length, tables.reminder_devices.length, tables.google_tokens.length], [0, 0, 0]);
+});

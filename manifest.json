@@ -15,8 +15,16 @@
   "chrome_url_overrides": {
     "newtab": "index.html"
   },
+  "background": {
+    "service_worker": "background.js"
+  },
   "permissions": [
-    "identity"
+    "identity",
+    "alarms",
+    "storage"
+  ],
+  "optional_permissions": [
+    "notifications"
   ],
   "host_permissions": [
     "https://tasks.googleapis.com/*"

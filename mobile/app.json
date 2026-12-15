@@ -62,6 +62,15 @@
         }
       ],
       "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#6d4bd8",
+          "defaultChannel": "reminders",
+          "mode": "production"
+        }
+      ],
       "./plugins/withSiri",
       "./plugins/withFreshLaunch",
       "@bacons/apple-targets",

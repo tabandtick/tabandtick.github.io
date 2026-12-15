@@ -27,6 +27,8 @@
 //                         can keep its shared lists in its Google Tasks: done(kept)
 //   syncCopy(email, list, done)  have the server sync your Google list for that shared
 //                         list now: done({ state, tasklist }) or done(null)
+//   reminders(email, body, done)  where and when reminders go (see reminders.js):
+//                         done({ on, at, allowed }) or done(null)
 // An answer is Google's { access_token, expires_in, scope }.
 
 var cloud = (function() {
@@ -130,6 +132,16 @@ var cloud = (function() {
       });
     },
 
+    // Reminders (functions/reminders): what reminders.js says; done(answer) or done(null)
+    reminders: function(email, body, done) {
+      session(email, function(s) {
+        if (!s) return done(null);
+        call('reminders', body, s.access_token, function(status, answer) {
+          done(status === 200 ? answer : null);
+        });
+      });
+    },
+
     withIdToken: function(email, idToken, nonce, done) {
       var c = client(email);
       if (!c) return done(false);
@@ -148,7 +160,8 @@ var cloud = (function() {
       session(email, function(s) {
         // The server's told first, as it's the session that says whose sign-in to delete
         var c = client(email);
-        if (s) call('google-sign-out', { forget: !!forgetIt }, s.access_token, function() {
+        var device = window.reminders && reminders.here(); // takes no more reminders for it
+        if (s) call('google-sign-out', { forget: !!forgetIt, device: device || undefined }, s.access_token, function() {
           c.auth.admin.signOut(s.access_token, 'local').catch(function() {});
         });
         forget(email);

@@ -1,0 +1,277 @@
+// ---- Reminders: on the day a task is due, at 9:00 unless you choose another time, as
+// Google's own apps do. They're on to start with, and can be turned off or moved in
+// Reminders, in the account menu; the choice is the account's, on every device.
+//
+// Tab & Tick's server sends them (supabase/functions/_shared/reminders.ts), reading what's
+// due from Google Tasks then, to each phone and browser that's said it takes them, at
+// that time where it is. Here, each tells the server so:
+//   in the phone app, the app has asked the phone for permission, and gives the page its
+//   address from Apple or Google ({ type: 'push', kind, token }: see auth.js)
+//   in a browser, once you've let it show notifications (asked once, by a message), the
+//   browser gives an address of its own (Web Push), which sw.js listens on
+//   in the Chrome extension, the extension reminds by itself instead (background.js),
+//   from the tasks with dates the page last saw, and nothing goes to the server
+//
+//   reminders.start()       the account's lists are shown: say this device takes them
+//   reminders.fromApp(m)    the app's { kind, token }
+//   reminders.here()        this device, as last said to the server: logging out says so
+//                           (cloud.signOut), and it takes no more for that account
+//   reminders.forget(email, last)  logging out of that account here (last: of the last one)
+//   reminders.show()        the Reminders dialog
+//   reminders.saw(copy)     (in the extension) the account's tasks as kept (see kept)
+var reminders = (function() {
+  // The server's public key, which browsers' push services check its messages against
+  var VAPID = 'BLfZfgHI-4pZ6tHJ-Eej1XBQiQ6QainiXVaSRRpfkSzmNGZ2QmlusMpYtm-MXKngVO3xmU5uHrIBVdecB-SA-Qo';
+  var ASK = 'Get a reminder on the day a task is due?';
+  var app = null;      // the phone app's { kind, token }
+  var here = null;     // { kind, address }, as last said to the server
+  var allowed = true;  // whether the server may read the account's tasks, as it last said
+  var extension = !!(window.chrome && chrome.identity && chrome.identity.getAuthToken && chrome.storage); // as auth.js tells
+
+  function choiceKey(email) { return 'tabandtick-reminders:' + (email || currentAccount()); }
+
+  // The account's choice, as last known here: { on, at } (minutes after midnight)
+  function choice(value) {
+    var c = stored(choiceKey(), value);
+    return c && typeof c.at === 'number' ? c : { on: true, at: 540 };
+  }
+
+  function zone() {
+    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; }
+  }
+
+  function canPush() {
+    return !inApp && !extension && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !!window.cloud;
+  }
+
+  // Tells the server, as this account: done(answer) or done(null)
+  function tell(body, done) {
+    var email = currentAccount();
+    if (!email || !window.cloud || !cloud.reminders) return done && done(null);
+    if (body.device) here = { kind: body.device.kind, address: body.device.address };
+    cloud.reminders(email, body, function(answer) {
+      if (answer && email === currentAccount()) {
+        choice({ on: answer.on, at: answer.at });
+        allowed = answer.allowed !== false;
+        showChoice();
+      }
+      if (done) done(answer);
+    });
+  }
+
+  function key() {
+    var raw = atob(VAPID.replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(raw, function(c) { return c.charCodeAt(0); });
+  }
+
+  // This browser's push address: done({ kind, address, keys }) or done(null). Only asks for
+  // one (subscribe) once notifications are allowed.
+  function browserDevice(done) {
+    if (!canPush() || Notification.permission !== 'granted') return done(null);
+    navigator.serviceWorker.ready.then(function(sw) {
+      return sw.pushManager.getSubscription().then(function(had) {
+        return had || sw.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key() });
+      });
+    }).then(function(sub) {
+      var json = sub && sub.toJSON();
+      done(json && json.endpoint ? { kind: 'web', address: json.endpoint, keys: json.keys } : null);
+    }, function() { done(null); });
+  }
+
+  function thisDevice(done) {
+    if (app) return done({ kind: app.kind, address: app.token });
+    browserDevice(done);
+  }
+
+  function start() {
+    if (!currentAccount()) return; // loadProfile calls again, once it's known
+    showChoice();
+    if (extension) return askOnce();
+    thisDevice(function(device) {
+      if (device) return tell({ device: $.extend(device, { zone: zone() }) }, afterTold);
+      tell({}, afterTold); // the choice, and whether the server may read the tasks
+      askOnce();
+    });
+  }
+
+  function afterTold(answer) {
+    if (answer && answer.on && answer.allowed === false) askToAllowReminders();
+  }
+
+  // Once, in a browser that's never been asked: a message to turn them on, as a browser
+  // only asks for permission when you click something
+  function askOnce() {
+    if (!choice().on || stored('tabandtick-reminders-asked')) return;
+    if (extension ? !chrome.permissions : !(canPush() && Notification.permission === 'default')) return;
+    if (extension && notificationsAllowed === true) return;
+    if (extension && notificationsAllowed === null) return checkExtension(askOnce);
+    stored('tabandtick-reminders-asked', true);
+    showMessage(ASK, 'Turn on', turnOnHere, 30000);
+  }
+
+  // The extension may show notifications only once you've said so (optional_permissions)
+  var notificationsAllowed = null;
+  function checkExtension(then) {
+    if (!chrome.permissions) return;
+    chrome.permissions.contains({ permissions: ['notifications'] }, function(yes) {
+      notificationsAllowed = !!yes;
+      if (then) then();
+    });
+  }
+
+  // From a click: lets this browser show them, and says so to the server
+  function turnOnHere(then) {
+    if (extension) {
+      return chrome.permissions.request({ permissions: ['notifications'] }, function(yes) {
+        notificationsAllowed = !!yes;
+        if (yes && !choice().on) setChoice(true, choice().at);
+        showHere();
+        if (then) then();
+      });
+    }
+    if (!canPush()) return;
+    Notification.requestPermission().then(function(answer) {
+      if (answer !== 'granted') return showHere();
+      if (!choice().on) setChoice(true, choice().at);
+      browserDevice(function(device) {
+        if (device) tell({ device: $.extend(device, { zone: zone() }) }, afterTold);
+        showHere();
+        if (then) then();
+      });
+    });
+  }
+
+  var REMINDERS_ALLOW = 'For reminders, Tab & Tick needs your permission to see which tasks are due.';
+  var askedAllow = false;
+  function askToAllowReminders() {
+    if (askedAllow || !auth.allowServer) return;
+    askedAllow = true;
+    showMessage(REMINDERS_ALLOW, 'Allow', allowNow, 30000);
+  }
+
+  function allowNow() {
+    allowServer(function() { tell({}, function() { showHere(); }); });
+  }
+
+  function setChoice(on, at) {
+    choice({ on: on, at: at });
+    showChoice();
+    if (extension) return saveForExtension();
+    tell({ on: on, at: at });
+  }
+
+  // The server's told by logging out (here()). In the extension, that account's tasks go;
+  // in a browser logged out of altogether, its push address too, so none can come.
+  function forget(email, last) {
+    if (extension) {
+      try { chrome.storage.local.get('reminderTasks', function(got) {
+        var all = (got && got.reminderTasks) || {};
+        delete all[email];
+        chrome.storage.local.set({ reminderTasks: all });
+      }); } catch (e) { /* not there */ }
+      return;
+    }
+    if (!last || !canPush()) return;
+    here = null;
+    navigator.serviceWorker.ready.then(function(sw) { return sw.pushManager.getSubscription(); })
+      .then(function(sub) { return sub && sub.unsubscribe(); }).catch(function() { /* it goes when the server next sends to it */ });
+  }
+
+  // ---- The dialog
+
+  function hhmm(at) {
+    return ('0' + Math.floor(at / 60)).slice(-2) + ':' + ('0' + at % 60).slice(-2);
+  }
+
+  function showChoice() {
+    var c = choice(), dialog = $('#reminders');
+    dialog.find('.reminders-on').prop('checked', c.on);
+    var time = dialog.find('.reminders-at');
+    if (!time.is(':focus')) time.val(hhmm(c.at));
+    time.prop('disabled', !c.on);
+    $('#reminders-button .reminders-when').text(c.on ? hhmm(c.at) : 'Off');
+  }
+
+  // What this phone or browser does with them
+  function showHere() {
+    var here = $('#reminders .reminders-here'), button = here.find('button').hide().off('click'), say = here.find('span');
+    function offer(text, label, action) {
+      say.text(text);
+      if (label) button.text(label).show().on('click', action);
+    }
+    if (!allowed && !extension) return offer('Tab & Tick needs your permission to see which tasks are due.', auth.allowServer ? 'Allow' : '', allowNow);
+    if (inApp) {
+      return offer(app ? 'This phone gets them.' : inApp.reminds ? 'To get them on this phone, allow notifications for Tab & Tick in its settings.'
+        : 'To get them on this phone, update Tab & Tick’s app.');
+    }
+    if (extension) {
+      if (notificationsAllowed === null) return checkExtension(showHere);
+      return notificationsAllowed ? offer('Chrome shows them on this computer, from your lists as they were when you last opened a new tab.')
+        : offer('Chrome can show them on this computer.', 'Turn on', function() { turnOnHere(); });
+    }
+    if (!canPush()) {
+      return offer(/iPhone|iPad/.test(navigator.userAgent) ? 'To get them on this iPhone, use Tab & Tick’s app, or add this page to your Home Screen.'
+        : 'This browser can’t get them. Your phone can, with Tab & Tick’s app.');
+    }
+    if (Notification.permission === 'granted') return offer('This browser gets them too.');
+    if (Notification.permission === 'denied') return offer('This browser’s notifications are blocked for Tab & Tick. Allow them in its settings for this site.');
+    offer('This browser can get them too.', 'Turn on', function() { turnOnHere(); });
+  }
+
+  function show() {
+    closeMenu();
+    var dialog = $('#reminders');
+    showChoice();
+    showHere();
+    dialog.find('.reminders-on').off('change').on('change', function() { setChoice(this.checked, choice().at); });
+    dialog.find('.reminders-at').off('change').on('change', function() {
+      var m = /^(\d\d):(\d\d)/.exec(this.value);
+      if (m) setChoice(choice().on, +m[1] * 60 + +m[2]);
+    });
+    dialog.find('.close').off('click').on('click', function() { dialog[0].close(); });
+    dialog[0].showModal();
+    if (!extension) tell({}, function() { showHere(); }); // as it is now, set on another device perhaps
+  }
+
+  // ---- In the extension: background.js reminds from what's saved here, for each account
+  // you use: the open tasks due in the next few weeks, and the choice
+
+  var savedFor = null;
+  function saw(copy) {
+    if (!extension || !copy || !copy.lists) return;
+    var soon = new Date(Date.now() + 35 * 86400000).toISOString().slice(0, 10), due = [];
+    $.each(copy.lists, function(i, list) {
+      $.each(copy.tasks[list.id] || [], function(j, t) {
+        var day = (t.due || '').slice(0, 10), title = $.trim(t.title || '');
+        if (day && title && day <= soon) due.push({ list: list.id, listTitle: list.title || '', task: t.id, title: title.slice(0, 200), day: day });
+      });
+    });
+    savedFor = { email: copy.email, due: due };
+    saveForExtension();
+  }
+
+  function saveForExtension() {
+    if (!extension) return;
+    try {
+      chrome.storage.local.get('reminderTasks', function(got) {
+        var all = (got && got.reminderTasks) || {};
+        if (savedFor) all[savedFor.email] = savedFor.due;
+        chrome.storage.local.set({ reminderTasks: all, reminderChoice: choice() });
+      });
+    } catch (e) { /* not there */ }
+  }
+
+  return {
+    start: start,
+    fromApp: function(message) {
+      if (!message || !/^(ios|android)$/.test(message.kind) || !message.token) return;
+      app = { kind: message.kind, token: String(message.token) };
+      if (currentAccount()) tell({ device: { kind: app.kind, address: app.token, zone: zone() } }, afterTold);
+    },
+    here: function() { return here; },
+    forget: forget,
+    show: show,
+    saw: saw,
+    choice: choice
+  };
+})();

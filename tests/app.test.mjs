@@ -772,7 +772,7 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   };
   check('the page is light on a light device', await shows(), ['light', '#f8fafd', 'System default', '#f8fafd #1b1b1b']);
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-  await wait(50);
+  for (let i = 0; i < 40 && (await shows())[0] !== 'dark'; i++) await wait(50); // as soon as Chrome tells the page
   check('...and turns dark with it', await shows(), ['dark', '#1b1b1b', 'System default', '#f8fafd #1b1b1b']);
   await choose('light');
   check('Light in the account menu keeps it light on a dark device, the browser’s bar too', [await shows(), await js(`localStorage.getItem('tabandtick-theme')`), await js(`$('#account').hasClass('menu-open')`)],
@@ -867,6 +867,194 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await cdp('Emulation.clearDeviceMetricsOverride');
   await wait(200);
   check('putting lists in order: no page errors', pageErrors, []);
+}
+
+// ---- Reminders, on the day a task is due, at 9:00 to start: the server sends them to each
+// phone and browser that's said it takes them (reminders.js); the extension reminds by
+// itself (background.js), and sw.js shows them in a browser
+{
+  const ME = 'rem@example.com';
+  await js(`window.accountsWere = localStorage.getItem('tabandtick-accounts'); window.accountWas = localStorage.getItem('tabandtick-account');
+    accounts([{ email: '${ME}', name: 'Rem' }]); currentAccount('${ME}');
+    window.told = []; window.serverSays = { on: true, at: 540, allowed: true };
+    window.cloudRemindersWas = cloud.reminders;
+    cloud.reminders = function(email, body, done) { told.push([email, JSON.parse(JSON.stringify(body))]); setTimeout(function() { done($.extend({}, serverSays)); }, 5); };
+    window.permission = 'default'; window.permissionNext = 'granted'; window.subscribed = [];
+    Object.defineProperty(Notification, 'permission', { get: function() { return permission; }, configurable: true });
+    window.requestWas = Notification.requestPermission;
+    Notification.requestPermission = function() { permission = permissionNext; return Promise.resolve(permission); };
+    window.swWas = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { ready: Promise.resolve({ pushManager: {
+      getSubscription: function() { return Promise.resolve(null); },
+      subscribe: function(o) { subscribed.push(o.applicationServerKey.length + ' ' + o.userVisibleOnly);
+        return Promise.resolve({ toJSON: function() { return { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'pkey', auth: 'akey' } }; } }); } } }) } });
+    localStorage.removeItem('tabandtick-reminders-asked'); hideMessage();
+    reminders.start(); true`);
+  await wait(100);
+  const zone = await js(`Intl.DateTimeFormat().resolvedOptions().timeZone`);
+  check('once lists show, the server’s asked for the account’s choice; the menu says when', [await js('told'), await js(`$('#reminders-button').text()`)],
+    [[[ME, {}]], 'Reminders 09:00']);
+  check('...and a browser that’s never been asked is asked once, as it can only ask on a click', await js(`[$('#message span').text(), $('#message button').text(), $('#message').is(':visible')]`),
+    ['Get a reminder on the day a task is due?', 'Turn on', true]);
+  await js(`hideMessage(); told = []; reminders.start(); true`);
+  await wait(50);
+  check('...only once', await js(`$('#message').is(':visible')`), false);
+  await js(`localStorage.removeItem('tabandtick-reminders-asked'); told = []; reminders.start(); true`);
+  await wait(50);
+  await click(...(await box(`$('#message button')[0]`)).slice(0, 2));
+  await wait(100);
+  check('Turn on: the browser’s permission, then its push address, for the server’s key, said to the server with its time zone', [await js('subscribed'), (await js('told')).slice(-1)],
+    [['65 true'], [[ME, { device: { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'pkey', auth: 'akey' }, zone } }]]]);
+  await js(`told = []; reminders.start(); true`);
+  await wait(50);
+  check('...and each time the page opens again, so the server knows it’s still there', (await js('told')).map(t => Object.keys(t[1])), [['device']]);
+
+  // The dialog, from the account menu
+  await click(...(await box(`$('#account-button')[0]`)).slice(0, 2));
+  await click(...(await box(`$('#reminders-button')[0]`)).slice(0, 2));
+  await wait(50);
+  const dialogNow = () => js(`[$('#reminders').is('[open]'), $('#reminders .reminders-on').prop('checked'), $('#reminders .reminders-at').val(), $('#reminders .reminders-at').prop('disabled'), $('#reminders .reminders-here span').text()]`);
+  check('Reminders in the account menu: on, at 9:00, and this browser gets them', await dialogNow(), [true, true, '09:00', false, 'This browser gets them too.']);
+  await js(`told = []; serverSays = { on: false, at: 540, allowed: true }; true`);
+  await click(...(await box(`$('#reminders .reminders-on')[0]`)).slice(0, 2));
+  await wait(50);
+  check('turned off, for the account, on every device', [await js('told'), (await dialogNow())[3], await js(`$('#reminders-button .reminders-when').text()`)], [[[ME, { on: false, at: 540 }]], true, 'Off']);
+  await js(`told = []; serverSays = { on: true, at: 450, allowed: true }; $('#reminders .reminders-on').prop('checked', true).trigger('change'); $('#reminders .reminders-at').val('07:30').trigger('change'); true`);
+  await wait(50);
+  check('...on again, and at another time', [await js('told'), (await dialogNow()).slice(1, 3), await js(`$('#reminders-button .reminders-when').text()`)],
+    [[[ME, { on: true, at: 540 }], [ME, { on: true, at: 450 }]], [true, '07:30'], '07:30']);
+  await js(`permission = 'denied'; $('#reminders')[0].close(); reminders.show(); true`);
+  await wait(50);
+  check('a browser whose notifications are blocked says where to allow them', (await dialogNow())[4], 'This browser’s notifications are blocked for Tab & Tick. Allow them in its settings for this site.');
+  await js(`$('#reminders')[0].close(); permission = 'granted'; serverSays = { on: true, at: 540, allowed: false }; hideMessage(); reminders.start(); true`);
+  await wait(100);
+  check('the server without permission to read the tasks: asked for it, once', await js(`[$('#message span').text(), $('#message button').text()]`),
+    ['For reminders, Tab & Tick needs your permission to see which tasks are due.', 'Allow']);
+  await js(`hideMessage(); serverSays = { on: true, at: 540, allowed: true }; true`);
+
+  // The phone app gives its own address, from Apple or Google
+  await js(`told = []; reminders.fromApp({ kind: 'ios', token: '${'ab'.repeat(32)}' }); true`);
+  await wait(50);
+  check('the phone app’s address is said to the server', await js('told'), [[ME, { device: { kind: 'ios', address: 'ab'.repeat(32), zone } }]]);
+  check('logging out: the server’s told this device takes no more for that account', await js(`reminders.here()`), { kind: 'ios', address: 'ab'.repeat(32) });
+
+  // A reminder tapped or clicked: its task
+  await reset([{ id: 'r1', title: 'Milk', position: '1' }, { id: 'r2', title: 'Dentist', position: '2' }]);
+  await js(`document.activeElement.blur(); openFromWidget({ list: 'L1', task: 'r2' }); true`);
+  await wait(50);
+  check('a reminder opens its task', await js(`document.activeElement.id`), 'r2');
+  await js(`document.activeElement.blur(); history.replaceState(null, '', location.pathname + '?list=L1&task=r1'); openFromAddress(); true`);
+  await wait(50);
+  check('...in a browser too, from its address, which is then tidied', [await js(`document.activeElement.id`), await js('location.search')], ['r1', '']);
+
+  // In the extension: what's due soon is saved for background.js
+  const saved = await js(`(function() {
+    var sets = [];
+    var chromeWas = window.chrome;
+    window.chrome = { identity: { getAuthToken: function() {} }, storage: { local: {
+      get: function(k, done) { done({ reminderTasks: { 'other@example.com': [{ title: 'Theirs' }] } }); },
+      set: function(v) { sets.push(JSON.parse(JSON.stringify(v))); } } } };
+    var r = new Function(${JSON.stringify(readFileSync(join(app, 'reminders.js'), 'utf8'))} + '; return reminders;')();
+    var day = function(n) { return new Date(Date.now() + n * 86400000).toISOString().slice(0, 10); };
+    r.saw({ email: '${ME}', lists: [{ id: 'L1', title: 'Test' }], tasks: { L1: [
+      { id: 'a', title: 'Dentist', due: day(0) + 'T00:00:00.000Z' }, { id: 'b', title: 'Far off', due: day(60) + 'T00:00:00.000Z' }, { id: 'c', title: 'No date' }] } });
+    window.chrome = chromeWas;
+    return [sets, day(0)];
+  })()`);
+  check('in the extension, the open tasks due in the next few weeks are saved for it to remind from, each account’s', saved[0],
+    [{ reminderTasks: { 'other@example.com': [{ title: 'Theirs' }], [ME]: [{ list: 'L1', listTitle: 'Test', task: 'a', title: 'Dentist', day: saved[1] }] }, reminderChoice: { on: true, at: 540 } }]);
+
+  await js(`cloud.reminders = cloudRemindersWas; Notification.requestPermission = requestWas; delete Notification.permission;
+    if (swWas) Object.defineProperty(navigator, 'serviceWorker', swWas); else delete navigator.serviceWorker;
+    localStorage.removeItem('tabandtick-reminders:${ME}');
+    if (accountsWere === null) localStorage.removeItem('tabandtick-accounts'); else localStorage.setItem('tabandtick-accounts', accountsWere);
+    if (accountWas === null) localStorage.removeItem('tabandtick-account'); else localStorage.setItem('tabandtick-account', accountWas);
+    accountHere = undefined; hideMessage(); closeMenu(); true`);
+  check('reminders: no page errors', pageErrors, []);
+}
+
+// sw.js: a reminder pushed to a browser is shown, and clicked, opens its task
+{
+  const vm = await import('node:vm');
+  const shown = [], opened = [], posted = [];
+  let clients = [];
+  const handlers = {};
+  const self = {
+    addEventListener: (type, f) => { handlers[type] = f; },
+    registration: { scope: 'https://tabandtick.com/', showNotification: (title, o) => { shown.push([title, o]); return Promise.resolve(); } },
+    clients: { matchAll: () => Promise.resolve(clients), openWindow: (url) => { opened.push(url); return Promise.resolve(); }, claim: () => Promise.resolve() },
+    skipWaiting: () => Promise.resolve(),
+  };
+  vm.runInNewContext(readFileSync(join(app, 'sw.js'), 'utf8'), { self, caches: {}, fetch: () => {}, URL, Response: { error: () => null } });
+  const waits = [];
+  handlers.push({ data: { json: () => ({ title: 'Dentist', body: 'Due today · Test', tag: 'task-r2', list: 'L1', task: 'r2' }) }, waitUntil: (p) => waits.push(p) });
+  await Promise.all(waits);
+  check('a reminder pushed to a browser is shown', shown, [['Dentist', { body: 'Due today · Test', tag: 'task-r2', icon: 'icons/icon-192.png', data: { list: 'L1', task: 'r2' } }]]);
+  const click = async () => {
+    const w = [];
+    handlers.notificationclick({ notification: { data: { list: 'L1', task: 'r2' }, close: () => {} }, waitUntil: (p) => w.push(p) });
+    await Promise.all(w);
+  };
+  await click();
+  check('...and clicked, with Tab & Tick closed, opens it on the task', opened, ['https://tabandtick.com/?list=L1&task=r2']);
+  let focused = 0;
+  clients = [{ url: 'https://tabandtick.com/', postMessage: (m) => posted.push(m), focus: () => { focused++; return Promise.resolve(); } }];
+  await click();
+  check('...or, with it open, shows the task there', [posted, focused, opened.length], [[{ type: 'open', list: 'L1', task: 'r2' }], 1, 1]);
+}
+
+// background.js: the extension's own reminders
+{
+  const vm = await import('node:vm');
+  const store = {}, alarms = [], notes = [], tabs = [], listeners = {};
+  const on = (name) => ({ addListener: (f) => { listeners[name] = f; }, hasListener: () => false });
+  const chrome = {
+    storage: { local: {
+      get: (keys, done) => { const got = {}; [].concat(keys).forEach(k => { if (k in store) got[k] = JSON.parse(JSON.stringify(store[k])); }); setTimeout(() => done(got)); },
+      set: (v, done) => { Object.assign(store, JSON.parse(JSON.stringify(v))); if (done) setTimeout(done); } }, onChanged: on('changed') },
+    alarms: { clear: (n, done) => { alarms.length = 0; setTimeout(done); }, create: (n, o) => alarms.push([n, o.when]), onAlarm: on('alarm') },
+    runtime: { onStartup: on('startup'), onInstalled: on('installed'), getURL: (p) => 'chrome-extension://x/' + p },
+    permissions: { onAdded: on('added') },
+    notifications: { create: (id, o) => notes.push([id, o.title, o.message]), clear: () => {}, onClicked: on('clicked') },
+    tabs: { create: (o) => tabs.push(o.url) },
+  };
+  vm.runInNewContext(readFileSync(join(app, 'background.js'), 'utf8'), { chrome, Date, JSON, Object, URLSearchParams, setTimeout });
+  const settle = () => wait(30);
+  const d = new Date(), today = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const minutes = d.getHours() * 60 + d.getMinutes();
+  // A time that's neither now nor in the last two hours
+  const later = (minutes + 180) % 1440;
+  store.reminderChoice = { on: true, at: later };
+  listeners.startup();
+  await settle();
+  const when = new Date(alarms[0] && alarms[0][1]);
+  check('the extension sets an alarm for the time chosen, next', [alarms.length, when.getHours() * 60 + when.getMinutes(), when > d], [1, later, true]);
+  store.reminderTasks = { 'a@x': [{ list: 'L1', listTitle: 'Test', task: 't1', title: 'Dentist', day: today }, { list: 'L1', listTitle: 'Test', task: 't2', title: 'Tomorrow', day: '2999-01-01' }],
+    'b@x': [{ list: 'L9', listTitle: '', task: 't9', title: 'Call Sam', day: today }] };
+  listeners.alarm({ name: 'remind' });
+  await settle();
+  check('...then a notification for each task due today, in every account', notes, [['task ["a@x","L1","t1"]', 'Dentist', 'Due today · Test'], ['task ["b@x","L9","t9"]', 'Call Sam', 'Due today']]);
+  listeners.alarm({ name: 'remind' });
+  await settle();
+  check('...once a day', [notes.length, store.remindedOn], [2, today]);
+  notes.length = 0;
+  store.remindedOn = '';
+  store.reminderTasks = { 'a@x': [1, 2, 3, 4, 5].map(n => ({ list: 'L1', listTitle: 'Test', task: 't' + n, title: 'Task ' + n, day: today })) };
+  listeners.alarm({ name: 'remind' });
+  await settle();
+  check('...one for more than three, naming some', notes, [['task ["a@x","L1",""]', '5 tasks due today', 'Task 1, Task 2, Task 3 and 2 more']]);
+  listeners.clicked('task ["a@x","L1","t1"]');
+  check('clicked: a new tab, on its task', tabs, ['chrome-extension://x/index.html?list=L1&task=t1']);
+  store.reminderChoice = { on: true, at: minutes };
+  store.remindedOn = '';
+  notes.length = 0;
+  listeners.startup();
+  await settle();
+  check('Chrome opened after the time, the same morning: reminded then', notes.length, 1);
+  store.reminderChoice = { on: false, at: later };
+  listeners.changed({ reminderChoice: {} }, 'local');
+  await settle();
+  check('turned off: no alarm', alarms.length, 0);
 }
 
 // ---- Search
@@ -2049,7 +2237,7 @@ check('...and when it can, your lists', await loggingIn(), [false, '', true]);
 await js(`localStorage.setItem('tabandtick-logged-out', '1'); true`);
 await cdp('Page.reload');
 await loaded(1200);
-check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared list, and signs out', await js(`(function() {
+check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared list, says where reminders go, and signs out, with this device', await js(`(function() {
   var posted = [], stored = {};
   var payload = btoa(JSON.stringify({ email: 'kim@example.com', sub: '42' })).replace(/=+$/, '');
   window.fetch = function(url, options) {
@@ -2059,6 +2247,7 @@ check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared
       'google-sign-in': [200, { access_token: 'g1', expires_in: 3600, scope: 's', id_token: 'h.' + payload + '.sig', kept: true }],
       'google-token': [200, { access_token: 'g2', expires_in: 3600, scope: 's' }],
       'google-copies': [200, { state: 'on', tasklist: 'T1' }],
+      'reminders': [200, { on: true, at: 480, allowed: true }],
       'google-sign-out': [200, { ok: true }]
     }[name];
     return Promise.resolve(new Response(JSON.stringify(answers[1]), { status: answers[0] }));
@@ -2077,16 +2266,22 @@ check('cloud.js: signs in with the code, keeps a session, renews, syncs a shared
       var had = cloud.has('kim@example.com');
       cloud.token(email, function(fresh) {
         cloud.syncCopy(email, 'L1', function(synced) {
-          cloud.signOut(email);
-          setTimeout(function() {
-            resolve([answer.access_token, email, stored.idToken, had, fresh.access_token, synced.tasklist, cloud.has('kim@example.com'), posted]);
-          }, 50);
+          cloud.reminders(email, { at: 480 }, function(when) {
+            var hereWas = reminders.here;
+            reminders.here = function() { return { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/abc' }; };
+            cloud.signOut(email);
+            setTimeout(function() {
+              reminders.here = hereWas;
+              resolve([answer.access_token, email, stored.idToken, had, fresh.access_token, synced.tasklist, when.at, cloud.has('kim@example.com'), posted]);
+            }, 50);
+          });
         });
       });
     });
   });
-})()`), ['g1', 'kim@example.com', true, true, 'g2', 'T1', false,
-  ['google-sign-in key {"code":"code-9"}', 'google-token session {}', 'google-copies session {"list":"L1"}', 'google-sign-out session {"forget":false}', 'end jwt-1 local']]);
+})()`), ['g1', 'kim@example.com', true, true, 'g2', 'T1', 480, false,
+  ['google-sign-in key {"code":"code-9"}', 'google-token session {}', 'google-copies session {"list":"L1"}', 'reminders session {"at":480}',
+    'google-sign-out session {"forget":false,"device":{"kind":"web","address":"https://fcm.googleapis.com/fcm/send/abc"}}', 'end jwt-1 local']]);
 check('cloud.js: answers as soon as the server has, and makes the session meanwhile; what needs it waits for it', await js(`(function() {
   var order = [], finish, session = null;
   var payload = btoa(JSON.stringify({ email: 'lee@example.com', sub: '43' })).replace(/=+$/, '');
@@ -2501,6 +2696,13 @@ await cdp('Page.navigate', { url: base + 'index.html' });
 await loaded();
 check('in the app, the page knows, and offers no Chrome Web Store, nor the app itself', await js(`[document.documentElement.classList.contains('in-app'),
   $('#home a').filter(function() { return /chromewebstore|apps\\.apple\\.com|play\\.google\\.com/.test(this.href); }).is(':visible'), $('#home .get-app').is(':visible')]`), [true, false, false]);
+check('the app’s address for reminders goes to them', await js(`(function() {
+  var got = [], was = reminders.fromApp;
+  reminders.fromApp = function(m) { got.push(m.kind + ' ' + m.token); };
+  tabandtickApp.tell({ type: 'push', kind: 'ios', token: 'abc' });
+  reminders.fromApp = was;
+  return got;
+})()`), ['ios abc']);
 check('...nor Print, which an app can’t do, nor a theme, until the app’s bars can follow it', await js(`[$('[data-list-do=print]').first().css('display'), $('#account .theme-choice').filter(function() { return $(this).css('display') !== 'none'; }).length]`), ['none', 0]);
 check('...and in the iPhone app the home page’s video stays a still picture, as iOS would play it full screen', await js(`$('#home video').filter(':visible').map(function() { return [$(this).attr('poster'), !!$(this).attr('src'), this.paused]; }).get()`),
   ['img/demo-light-poster.png', false, true]);

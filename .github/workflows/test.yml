@@ -24,12 +24,14 @@ jobs:
       - name: Start the local server
         run: supabase start -x studio,storage-api,imgproxy,edge-runtime,logflare,vector,mailpit,supavisor,postgres-meta
       - name: Check its rules
-        run: docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/shared_lists.sql
+        run: |
+          docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/shared_lists.sql
+          docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/reminders.sql
       # The sync that keeps shared lists matched across everyone's Google Tasks
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Test the sync, logging in, Siri and the widget
-        run: deno test -A supabase/tests/copies.test.ts supabase/tests/session.test.ts supabase/tests/sign_in.test.ts supabase/tests/voice.test.ts supabase/tests/widget.test.ts
+      - name: Test the sync, logging in, Siri, the widget and reminders
+        run: deno test -A supabase/tests/copies.test.ts supabase/tests/session.test.ts supabase/tests/sign_in.test.ts supabase/tests/voice.test.ts supabase/tests/widget.test.ts supabase/tests/reminders.test.ts
       - name: Run the tests
         run: node tests/app.test.mjs && node tests/shared.test.mjs
