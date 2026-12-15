@@ -201,7 +201,7 @@ var reminders = (function() {
     }
     if (!allowed && !extension) return offer('Tab & Tick needs your permission to see which tasks are due.', auth.allowServer ? 'Allow' : '', allowNow);
     if (inApp) {
-      return offer(app ? 'This phone gets them.' : inApp.reminds ? 'To get them on this phone, allow notifications for Tab & Tick in its settings.'
+      return offer(app ? 'This device gets them.' : inApp.reminds ? 'To get them on this phone, allow notifications for Tab & Tick in its settings.'
         : 'To get them on this phone, update Tab & Tick’s app.');
     }
     if (extension) {
