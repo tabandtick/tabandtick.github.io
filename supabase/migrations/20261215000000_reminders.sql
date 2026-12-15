@@ -40,16 +40,19 @@ language plpgsql volatile security definer set search_path = '' as $$
 #variable_conflict use_column
 begin
   return query
-  with zones as (select name from pg_catalog.pg_timezone_names),
-  due as (
-    select d.id, (now() at time zone d.time_zone)::date as day
+  -- The time where each device is, from its zone's offset now. Only zones Postgres knows
+  -- are joined, so one it doesn't can't stop the rest (at time zone would fail on it,
+  -- whatever the where clause says, as Postgres may work it out first).
+  with due as (
+    select d.id, here.local_now::date as day
     from public.reminder_devices d
+    join pg_catalog.pg_timezone_names z on z.name = d.time_zone
+    cross join lateral (select (now() at time zone 'UTC') + z.utc_offset as local_now) here
     left join public.reminder_settings s on s.user_id = d.user_id
-    where d.time_zone in (select name from zones)
-      and coalesce(s.turned_on, true)
-      and (extract(hour from now() at time zone d.time_zone) * 60 + extract(minute from now() at time zone d.time_zone))
+    where coalesce(s.turned_on, true)
+      and extract(hour from here.local_now) * 60 + extract(minute from here.local_now)
         between coalesce(s.at_minute, 540) and coalesce(s.at_minute, 540) + 119
-      and d.sent_on is distinct from (now() at time zone d.time_zone)::date
+      and d.sent_on is distinct from here.local_now::date
     order by d.id
     limit how_many
     for update of d skip locked
