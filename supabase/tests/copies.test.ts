@@ -557,6 +557,17 @@ Deno.test('shared lists, when people change the same things', async (t) => {
     await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
   });
 
+  // As when Tab & Tick closes just after they're added: each is sent on its own, at once
+  await t.step('a subtask that reaches the server before its task goes under it when that comes', async () => {
+    await as(SAM, `insert into public.tasks (list_id, id, parent, title, position) values ('${list}', 'tmince', 'tpie', 'Mince', '5')`);
+    for (const user of [ALEX, SAM]) await sync(user);
+    assert(fake.view(A, shop.id).includes('Mince'), 'on its own till then');
+    await as(SAM, `insert into public.tasks (list_id, id, title, position) values ('${list}', 'tpie', 'Pie', '99999999')`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam', 'Pie', '  Mince']);
+    await as(SAM, `update public.tasks set deleted_at = now() where list_id = '${list}' and id in ('tpie', 'tmince')`);
+    await both(['Oat milk', 'Bread', 'Eggs', 'Jam']);
+  });
+
   await t.step('subtasks stay one level deep, however people put them together', async () => {
     const id = (token: string, l: string, title: string) => fake.find(token, l, title).id;
     await fake.as(A, 'POST', `lists/${shop.id}/tasks/${id(A, shop.id, 'Jam')}/move?parent=${id(A, shop.id, 'Eggs')}`);
