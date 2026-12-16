@@ -450,7 +450,11 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   // ---- Order. Google doesn't say when something moves, so its order is read when
   // anything changed, when someone's waiting, and every few minutes. Moving a task to
   // another list doesn't say so either: it's just gone, or there.
-  const moved = (h: Hub, l: Link) => !!l.base.pos && (h.parent !== l.base.parent || h.position !== l.base.pos);
+  const live = (id?: string | null) => { const h = id ? hub.get(id) : undefined; return h && !h.deleted_at ? h : undefined; };
+  // The task it's under, if that's here. A new subtask can reach the server before its task:
+  // till that comes it's on its own in Google, and noted so, or it'd look moved out there.
+  const under = (h: Hub) => (live(h.parent) ? h.parent : null);
+  const moved = (h: Hub, l: Link) => !!l.base.pos && (under(h) !== l.base.parent || h.position !== l.base.pos);
   const hubMoved = [...links.values()].some((l) => { const h = hub.get(l.task_id); return h && !h.deleted_at && moved(h, l); });
   const unmade = [...hub.values()].some((h) => !h.deleted_at && !links.get(h.id)?.google_id);
   const readOrder = !made && (fresh || asked || googleChanged || write.size > 0 || patches.size > 0 || deletes.size > 0 ||
@@ -487,11 +491,10 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   for (const h of hub.values()) {
     if (h.deleted_at) continue;
     const l = links.get(h.id);
-    if (!l) links.set(h.id, { task_id: h.id, google_id: null, base: { ...ofHub(h), parent: h.parent, pos: h.position } });
+    if (!l) links.set(h.id, { task_id: h.id, google_id: null, base: baseOf(h, under(h)) });
     if (!links.get(h.id)!.google_id) toMake.add(h.id);
   }
   const hubOf = (googleId?: string) => (googleId ? byGoogle.get(googleId)?.task_id ?? fromGoogle.get(googleId) : undefined);
-  const live = (id?: string | null) => { const h = id ? hub.get(id) : undefined; return h && !h.deleted_at ? h : undefined; };
 
   // Google's open tasks, by parent, in its order
   const gGroups = new Map<string, string[]>();
@@ -572,7 +575,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   const broughtIn = [...fromGoogle.values()].map((id) => links.get(id)).filter((l) => !!l);
   if (broughtIn.length) {
     const { error } = await db.from('google_copy_tasks').upsert(broughtIn.map((l) => ({
-      list_id: c.list_id, user_id: c.user_id, task_id: l.task_id, google_id: l.google_id, base: baseOf(hub.get(l.task_id)!),
+      list_id: c.list_id, user_id: c.user_id, task_id: l.task_id, google_id: l.google_id, base: baseOf(hub.get(l.task_id)!, under(hub.get(l.task_id)!)),
     })));
     if (error) throw error;
   }
@@ -581,7 +584,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   const record = async () => {
     if (!toMake.size) return;
     const { error } = await db.from('google_copy_tasks').upsert([...toMake].map((id) => ({
-      list_id: c.list_id, user_id: c.user_id, task_id: id, google_id: null, base: baseOf(hub.get(id)!),
+      list_id: c.list_id, user_id: c.user_id, task_id: id, google_id: null, base: baseOf(hub.get(id)!, under(hub.get(id)!)),
     })));
     if (error) throw error;
   };
@@ -641,7 +644,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   for (const h of hub.values()) {
     if (h.deleted_at || !links.has(h.id)) continue;
     if (h.status === 'completed' && !toMake.has(h.id)) continue; // order matters for open tasks
-    const parent = h.parent && live(h.parent) ? h.parent : '';
+    const parent = under(h) ?? '';
     hubGroups.set(parent, [...(hubGroups.get(parent) || []), h.id]);
   }
   const groups = [...hubGroups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0));
@@ -693,7 +696,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   for (const l of links.values()) {
     const h = live(l.task_id);
     if (!h || !l.google_id) continue;
-    const base = baseOf(h);
+    const base = baseOf(h, under(h));
     if (left.has(l.task_id)) Object.assign(base, { parent: l.base.parent, pos: l.base.pos }); // not moved yet
     const old = before.get(l.task_id);
     if (!old || old.google_id !== l.google_id || !sameBase(old.base, base)) {
@@ -712,8 +715,8 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   return { tasklist, title_seen: title, pulled_to: pulledTo, order_seen: readOrder ? now : c.order_seen, ...(left.size ? { dirty: true } : {}) };
 }
 
-function baseOf(h: Hub): Base {
-  return { ...ofHub(h), parent: h.parent, pos: h.position };
+function baseOf(h: Hub, parent: string | null): Base {
+  return { ...ofHub(h), parent, pos: h.position };
 }
 
 function sameBase(a: Base, b: Base): boolean {
