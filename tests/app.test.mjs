@@ -580,6 +580,9 @@ const today = await js('dayFrom(0)'), tomorrow = await js('dayFrom(1)');
 await chip('Tomorrow');
 check('Tomorrow sets the date', [await dueOf(), await js(`$(${bravo}).find('[data-due=1]').hasClass('on')`)], [tomorrow, true]);
 check('...and the details stay open', await shown(`$(${bravo}).children('.details')`), true);
+// Safari and the iPhone take the focus off the title when you press a button, which would close
+// the details before the click lands: so pressing one mustn't move the focus at all
+check('...and pressing it leaves the caret in the title', (await s()).focus, 'TEXTAREA:Bravo');
 await chip('Today');
 check('Today replaces it', [await dueOf(), await js(`$(${bravo}).find('.on').text()`)], [today, 'Today']);
 await chip('Today');
