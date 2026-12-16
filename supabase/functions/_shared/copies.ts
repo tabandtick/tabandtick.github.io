@@ -450,10 +450,10 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   // ---- Order. Google doesn't say when something moves, so its order is read when
   // anything changed, when someone's waiting, and every few minutes. Moving a task to
   // another list doesn't say so either: it's just gone, or there.
-  const live = (id?: string | null) => { const h = id ? hub.get(id) : undefined; return h && !h.deleted_at ? h : undefined; };
-  // The task it's under, if that's here. A new subtask can reach the server before its task:
-  // till that comes it's on its own in Google, and noted so, or it'd look moved out there.
-  const under = (h: Hub) => (live(h.parent) ? h.parent : null);
+  // The task it's under, if that's here (or was: a deleted one is). A new subtask can reach the
+  // server before its task: till that comes it's on its own in Google, and noted so, or it'd
+  // look moved out there.
+  const under = (h: Hub) => (h.parent && hub.has(h.parent) ? h.parent : null);
   const moved = (h: Hub, l: Link) => !!l.base.pos && (under(h) !== l.base.parent || h.position !== l.base.pos);
   const hubMoved = [...links.values()].some((l) => { const h = hub.get(l.task_id); return h && !h.deleted_at && moved(h, l); });
   const unmade = [...hub.values()].some((h) => !h.deleted_at && !links.get(h.id)?.google_id);
@@ -495,6 +495,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     if (!links.get(h.id)!.google_id) toMake.add(h.id);
   }
   const hubOf = (googleId?: string) => (googleId ? byGoogle.get(googleId)?.task_id ?? fromGoogle.get(googleId) : undefined);
+  const live = (id?: string | null) => { const h = id ? hub.get(id) : undefined; return h && !h.deleted_at ? h : undefined; };
 
   // Google's open tasks, by parent, in its order
   const gGroups = new Map<string, string[]>();
@@ -644,7 +645,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   for (const h of hub.values()) {
     if (h.deleted_at || !links.has(h.id)) continue;
     if (h.status === 'completed' && !toMake.has(h.id)) continue; // order matters for open tasks
-    const parent = under(h) ?? '';
+    const parent = h.parent && live(h.parent) ? h.parent : '';
     hubGroups.set(parent, [...(hubGroups.get(parent) || []), h.id]);
   }
   const groups = [...hubGroups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0));
