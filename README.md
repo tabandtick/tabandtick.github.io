@@ -67,8 +67,8 @@ server or build step. Not made or endorsed by Google.
   sideways goes to the next list or the one before; once a list is hidden, **Hidden
   lists** at the end of the tabs opens the lists, to show it again. Drag a list by its
   heading or in the sidebar, or on a phone hold its tab and then move it, or use
-  **Move left** and **Move right** in its menu, to put your lists in another order. Google Tasks keeps no order for lists, so this device remembers it,
-  and a list made since goes last.
+  **Move left** and **Move right** in its menu, to put your lists in another order. Google Tasks keeps no order for lists, so Tab & Tick remembers it: on the website and in the phone apps for all your devices,
+  and in the extension on that browser. A list made since goes last.
 
 **Shared lists** can be shared with anyone with a Google
 account, to see and change together, such as a household's shopping. Google Tasks can't

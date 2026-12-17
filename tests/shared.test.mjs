@@ -523,6 +523,17 @@ await alex.js(`$('#dialog form')[0].requestSubmit(); true`);
 await eventually('Alex deletes it, with its tasks, from the server and Google Tasks', async () => [sql(`select count(*) from public.tasks where list_id = '${listId}'`), await sidebar(alex), await inGoogle('alex', 'Food shop')],
   ['0', 'My Tasks, Garden', null]);
 
+// The order of Alex's lists is kept on the server, for Alex's other devices
+await alex.js(`moveList(lists[1].id, lists[0].id); true`);
+const put = await alex.js(`listOrder().join(' ')`);
+await eventually('moving a list keeps the new order on the server', async () => [sql(`select array_to_string(list_ids, ' ') from public.list_orders where user_id = '${ids.alex}'`), await alex.js(`!!orderKept().at && !orderKept().waiting`), await sidebar(alex)],
+  [put, true, 'Garden, My Tasks']);
+await alex.js(`listOrder($.map(lists, function(list) { return list.id; }).reverse()); orderKept({}); showLists(); true`); // as on a device with an order of its own, never matched
+check('(a device with another order shows that)', await sidebar(alex), 'My Tasks, Garden');
+await alex.js(`syncListOrder(); true`);
+await eventually('...and takes the order from the server', async () => [await sidebar(alex), await alex.js(`listOrder().join(' ')`)], ['Garden, My Tasks', put]);
+check('nobody else’s order is there', [await sam.js(`new Promise(function(r) { shared.listOrder(r, r); })`), sql(`select count(*) from public.list_orders`)], [null, '1']);
+
 check('no errors in any page', [...alex.errors, ...sam.errors, ...eve.errors], []);
 sql(`delete from public.lists; delete from auth.users where email like '%@example.com';`);
 console.log(failures ? failures + ' failed' : 'all passed');

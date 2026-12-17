@@ -303,8 +303,10 @@ function isHidden(id) {
   return $.inArray(id, hiddenLists()) >= 0;
 }
 
-// The order you've put your lists in, on this device: Google Tasks keeps none. Pass the
-// ids, all of them, to set it. Until it's set, lists are in Google's order.
+// The order you've put your lists in: Google Tasks keeps none. It's kept on this device,
+// and on Tab & Tick's server where the account has a session there, so it's the same on
+// your other devices (see syncListOrder). Pass the ids, all of them, to set it. Until
+// it's set, lists are in Google's order.
 var orderHere = [];
 
 function listOrder(ids) {
@@ -316,6 +318,48 @@ function listOrder(ids) {
     if (ids) orderHere = ids;
     return orderHere;
   }
+}
+
+// What this device knows of the order the server keeps: { at: when the order it has was
+// kept there, waiting: true if it's been changed here since }
+function orderKept(now) {
+  var key = 'tabandtick-order-kept' + (currentAccount() ? ':' + currentAccount() : '');
+  try {
+    if (now) localStorage.setItem(key, JSON.stringify(now));
+    return JSON.parse(localStorage.getItem(key)) || {};
+  } catch (e) { return {}; }
+}
+
+// Matches the order here with the one the server keeps. Changed here since: the server
+// takes this one. Otherwise, if the server's is another (changed on another device, or
+// this device never had it), it's taken from there. The first device with an order
+// gives the server its own.
+function syncListOrder() {
+  if (!shared.inCloud()) return;
+  var started = session;
+  function send() {
+    var ids = listOrder();
+    shared.setListOrder(ids, function(at) {
+      if (started !== session || listOrder().join() !== ids.join()) return; // changed again meanwhile: that's sent too
+      orderKept({ at: at });
+    });
+  }
+  if (orderKept().waiting) return send();
+  shared.listOrder(function(kept) {
+    if (started !== session || orderKept().waiting) return;
+    if (!kept) {
+      if (listOrder().length) send();
+      return;
+    }
+    if (kept.at === orderKept().at) return;
+    if (typeof listDrag !== 'undefined' && listDrag) return; // not under a list that's being dragged: next time
+    orderKept({ at: kept.at });
+    if (kept.ids.join() === listOrder().join()) return;
+    listOrder(kept.ids);
+    var open = $('#cards .card.current')[0];
+    if (open) chosenTab(open.list);
+    showLists();
+  });
 }
 
 // Sorts lists into your order. Any not in it, as a list made since, go last, in Google's order.
@@ -832,6 +876,7 @@ function startShared() {
     if (started !== session) return;
     lists = withShared(lists);
     showLists();
+    syncListOrder();
     $('#cards .card.shared').each(function() { if (!this.sharers) showSharers($(this)); });
     openLink();
   });
@@ -1032,6 +1077,8 @@ function moveList(id, before) {
   var ids = $.map(lists, function(list) { return list.id === id ? null : list.id; }), at = before ? $.inArray(before, ids) : -1;
   ids.splice(at < 0 ? ids.length : at, 0, id);
   listOrder(ids);
+  orderKept({ at: orderKept().at, waiting: true });
+  syncListOrder();
   var open = $('#cards .card.current')[0];
   if (open) chosenTab(open.list); // on a phone, the list that's open stays open, though it's no longer first
   showLists();

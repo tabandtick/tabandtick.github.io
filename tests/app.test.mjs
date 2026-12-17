@@ -963,6 +963,27 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await click(...(await box(`cardFor('L2').find('[data-list-do=right]')[0]`)).slice(0, 2));
   await wait(150);
   check('Move right goes past a hidden list, to after the next one shown', await order(), ['L1 L2', 'L3 L1 L2', 'L1 L2']);
+  // The order is kept on the server too, where the account has a session there, so it's the same on your other devices
+  await js(`closeMenu(); window.orderThere = null; window.ordersSent = []; window.realIn = shared.inCloud; window.realGet = shared.listOrder; window.realSet = shared.setListOrder;
+    shared.inCloud = function() { return true; };
+    shared.listOrder = function(done) { setTimeout(function() { done(orderThere && { ids: orderThere.ids.slice(), at: orderThere.at }); }, 0); };
+    shared.setListOrder = function(ids, done) { ordersSent.push(ids.join(' ')); orderThere = { ids: ids.slice(), at: 'T' + ordersSent.length }; setTimeout(function() { done(orderThere.at); }, 0); };
+    orderKept({}); hiddenLists([]); showLists(); syncListOrder(); true`);
+  await wait(100);
+  check('the first device with an order gives it to the server', [await js('ordersSent'), await js('orderKept()')], [['L3 L1 L2'], { at: 'T1' }]);
+  await js(`moveList('L2', 'L3'); true`);
+  await wait(100);
+  check('moving a list sends the new order', [await js('ordersSent'), await js('orderKept()'), (await order())[0]], [['L3 L1 L2', 'L2 L3 L1'], { at: 'T2' }, 'L2 L3 L1']);
+  await js(`orderThere = { ids: ['L1', 'L3', 'L2'], at: 'T9' }; syncListOrder(); true`);
+  await wait(100);
+  check('an order changed on another device is taken here, and not sent back', [await order(), await js('ordersSent.length'), await js('orderKept()')], [['L1 L3 L2', 'L1 L3 L2', 'L1 L3 L2'], 2, { at: 'T9' }]);
+  await js(`window.fakeSet = shared.setListOrder; shared.setListOrder = function(ids, done, failed) { setTimeout(failed, 0); }; moveList('L2', 'L1'); true`);
+  await wait(100);
+  check('without a connection, a change here waits', [(await order())[0], await js('orderKept()'), await js('ordersSent.length')], ['L2 L1 L3', { at: 'T9', waiting: true }, 2]);
+  await js(`orderThere = { ids: ['L3', 'L2', 'L1'], at: 'T10' }; shared.setListOrder = fakeSet; syncListOrder(); true`);
+  await wait(100);
+  check('...and is sent once there is one, rather than lost to the server’s', [(await order())[0], await js('ordersSent[2]'), await js('orderKept()')], ['L2 L1 L3', 'L2 L1 L3', { at: 'T3' }]);
+  await js(`shared.inCloud = realIn; shared.listOrder = realGet; shared.setListOrder = realSet; orderKept({}); true`);
   await js(`hiddenLists([]); listOrder([]); closeMenu(); lists = [{ id: 'L1', title: 'Test' }, { id: 'L2', title: 'Other' }];
     cardFor('L2').remove(); cardFor('L3').remove(); $('#cards').prepend(cardFor('L1')); $('#lists').empty().append(sideWas); showTabs();
     answerGet = getWas; true`);

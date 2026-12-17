@@ -62,6 +62,8 @@ var shared = (function() {
     makeVoiceKey: makeVoiceKey,
     setVoiceList: setVoiceList,
     removeVoiceKey: removeVoiceKey,
+    listOrder: listOrder,
+    setListOrder: setListOrder,
     uninvite: uninvite,
     reset: reset,
     between: between
@@ -1177,6 +1179,23 @@ var shared = (function() {
   function removeVoiceKey(id, done, failed) {
     if (!client()) return later(failed, 401);
     answer(db.from('voice_keys').delete().eq('id', id), done, failed);
+  }
+
+  // ---- The order of your lists, kept so it's the same on all your devices
+
+  // done({ ids, at }), at being when it was kept; or done(null) if none is
+  function listOrder(done, failed) {
+    if (!client()) return later(failed, 401);
+    answer(db.from('list_orders').select('list_ids,updated_at').limit(1), function(rows) {
+      var row = rows && rows[0];
+      done(row ? { ids: row.list_ids || [], at: row.updated_at } : null);
+    }, failed);
+  }
+
+  // done(at): when it was kept
+  function setListOrder(ids, done, failed) {
+    if (!client()) return later(failed, 401);
+    answer(db.rpc('set_list_order', { ids: ids }), done, failed);
   }
 
   // Adds their email. They see the list when they next open Tab & Tick with it.

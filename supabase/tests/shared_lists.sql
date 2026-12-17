@@ -186,6 +186,23 @@ reset role;
 select pg_temp.check((select count(*) from public.google_copies_to_remove where tasklist = 'gl-alex-2') = 1, 'deleting the list deletes the owner''s Google list');
 select pg_temp.check((select count(*) from public.google_copies where list_id = (select id from g)) = 0, 'and its copies');
 
+-- ---- The order of your lists (see …_list_orders.sql): kept and seen only by whose it is
+reset role;
+select pg_temp.be('sam');
+select pg_temp.check(public.set_list_order(array['gl-b', 'gl-a']) is not null, 'Sam keeps the order of his lists');
+select pg_temp.check((select list_ids from public.list_orders) = array['gl-b', 'gl-a'], 'and sees it');
+select pg_temp.check(public.set_list_order(array['gl-a', 'gl-b']) > now(), 'a new order is kept at a later time');
+select pg_temp.check((select count(*) from public.list_orders) = 1 and (select list_ids from public.list_orders) = array['gl-a', 'gl-b'], 'and replaces the last');
+select pg_temp.refused($$insert into public.list_orders (user_id, list_ids) values ('a0000000-0000-0000-0000-000000000003', array['x'])$$, 'nobody writes one any other way');
+select pg_temp.refused($$update public.list_orders set list_ids = array['x'] where true$$, 'nor changes one');
+select pg_temp.refused($$select public.set_list_order(array_fill('x'::text, array[2001]))$$, 'an order of too many lists is refused');
+reset role;
+select pg_temp.be('eve');
+select pg_temp.check((select count(*) from public.list_orders) = 0, 'Eve sees nobody else''s order');
+select pg_temp.check(public.set_list_order(array['gl-e']) is not null, 'and keeps her own');
+reset role;
+select pg_temp.check((select list_ids from public.list_orders where user_id = 'a0000000-0000-0000-0000-000000000002') = array['gl-a', 'gl-b'], 'which leaves Sam''s as it was');
+
 -- ---- Siri keys (see …_voice_keys.sql): made only for someone whose Google sign-in the
 -- server keeps, seen and removed only by their owner, and their hashes by nobody
 reset role;
