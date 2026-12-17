@@ -13,7 +13,9 @@ server or build step. Not made or endorsed by Google.
   task until that is completed too, and reopening it reopens that.
 - **Editing a task** shows its details under it: notes, and **Today**, **Tomorrow** or
   any date as its due date, and **Add deadline** sets a second date, the day it must be done by, as in
-  Google Tasks (not in shared lists, nor for a repeating task). A list can be sorted by deadline, and reminders come on a deadline's day too. Elsewhere a line shows the date, the deadline and the start of the notes.
+  Google Tasks (not in shared lists, nor for a repeating task). A list can be sorted by deadline, and reminders come on a deadline's day too.
+  On the website and in the phone apps, **Add time** gives a dated task a reminder time of its own, in place of the time for all tasks: Google's API
+  has no time for a task, so Tab & Tick's server keeps it, and Google's own apps don't show it. Elsewhere a line shows the date, the deadline and the start of the notes.
   A task made from an email in Gmail shows the email under it, to open it, as do ones
   from a Keep note or a Chat message.
 - **The dots on the right** of a row open its menu: notes and due date, subtasks,

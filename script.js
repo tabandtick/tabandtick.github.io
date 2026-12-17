@@ -990,8 +990,9 @@ $(document).ready(function() {
 			pasteLines($(this), pasted);
 		})
 		.on('input', '.todo, .notes, .due, .deadline', function() { typed = true; })
-		.on('input change', '.todo, .notes, .due, .deadline', function() {
+		.on('input change', '.todo, .notes, .due, .deadline', function(event) {
 			var row = $(this).closest('li');
+			if (event.type === 'change' && $(this).is('.due') && !this.value) setTaskTime(row.children('.todo'), null); // no date, no time on it
 			renderMeta(row);
 			saveSoon(row.children('.todo'));
 			tellEditing(row.children('.todo')[0].card, row); // in a shared list, the others see your face on it
@@ -1030,6 +1031,19 @@ $(document).ready(function() {
 		.on('click', '.pick-date', function() {
 			var due = $(this).siblings('.due')[0];
 			try { due.showPicker(); } catch (e) { due.focus(); }
+		})
+		.on('click', '.pick-time', function() {
+			var time = $(this).siblings('.remind-at')[0];
+			try { time.showPicker(); } catch (e) { time.focus(); }
+		})
+		.on('change', '.remind-at', function() {
+			var at = this.value.split(':'), todo = $(this).closest('li').children('.todo');
+			setTaskTime(todo, this.value ? +at[0] * 60 + +at[1] : null);
+		})
+		.on('click', '.clear-time', function() {
+			var todo = $(this).closest('li').children('.todo');
+			setTaskTime(todo, null);
+			todo.setCursorPosition(todo.val().length);
 		})
 		.on('click', '.pick-deadline', function() {
 			var deadline = $(this).siblings('.deadline')[0];

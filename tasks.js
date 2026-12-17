@@ -878,6 +878,7 @@ function startShared() {
     lists = withShared(lists);
     showLists();
     syncListOrder();
+    loadTaskTimes();
     $('#cards .card.shared').each(function() { if (!this.sharers) showSharers($(this)); });
     openLink();
   });
@@ -1778,6 +1779,8 @@ function resetSession() {
   ticking = 0;
   flush(); // finishes any deletes
   session++;
+  taskTimes = {};
+  timesKnown = false;
   moves = [];
   shared.reset();
   tasksLoaded = false;
@@ -2861,7 +2864,11 @@ function taskRow(task, card) {
         '<button type="button" class="chip" data-due="0">Today</button>',
         '<button type="button" class="chip" data-due="1">Tomorrow</button>',
         $('<span class="pick"></span>').append('<button type="button" class="chip pick-date" aria-label="Pick a date"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="pick-label"></span></button>', due),
-        '<button type="button" class="chip clear-due" aria-label="Clear date">&times;</button>'),
+        '<button type="button" class="chip clear-due" aria-label="Clear date">&times;</button>',
+        // A time to be reminded at on that day, in place of the time for all tasks: see taskTimes
+        $('<span class="pick time-pick"></span>').append('<button type="button" class="chip pick-time"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 5v3.2l2 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="time-label"></span></button>',
+          '<input type="time" class="remind-at" aria-label="Reminder time"/>'),
+        '<button type="button" class="chip clear-time" aria-label="Clear reminder time">&times;</button>'),
       // A second date, as in Google Tasks: when it must be done by, while the date above is when you'll do it
       $('<div class="dates deadlines"></div>').append(
         $('<span class="pick"></span>').append('<button type="button" class="chip pick-deadline"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 14V2.5M4 3h7.5l-1.8 2.75L11.5 8.5H4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="deadline-label"></span></button>', deadline),
@@ -3223,6 +3230,15 @@ function renderMeta(row) {
   var by = completedAt && changer(row.children('.todo'));
   var when = completedAt ? 'Completed: ' + dayName(isoDay(new Date(completedAt))) + (by ? ', by ' + firstName(by) : '')
     : values.due ? (overdue ? 'Overdue: ' : '') + dayName(values.due) : '';
+  // Its own reminder time, where the server keeps those: offered once it has a date and Google has it
+  var el = row.children('.todo')[0], minute = values.due && el.id ? taskTimes[el.id] : undefined;
+  var timed = minute !== undefined, canTime = !!values.due && !!el.id && timesKnown && !completedAt && el.card && !shared.isCloud(el.card[0].list);
+  if (timed && !completedAt) when += ', ' + timeName(minute);
+  row.find('.time-pick').toggle(canTime).find('.pick-time').toggleClass('on', timed)
+    .attr('aria-label', timed ? 'Reminder at ' + timeName(minute) + ', pick another time' : 'Add a reminder time')
+    .find('.time-label').text(timed ? timeName(minute) : 'Add time');
+  row.find('.remind-at').val(timed ? ('0' + Math.floor(minute / 60)).slice(-2) + ':' + ('0' + minute % 60).slice(-2) : '');
+  row.find('.clear-time').toggle(canTime && timed);
   row.find('.when').text(when).toggleClass('overdue', !!overdue);
   // Its deadline, if it has one: red once that day has gone
   var late = values.deadline && values.deadline < isoDay(new Date()) && !completedAt;
@@ -3279,6 +3295,42 @@ function current(todo) {
     due: due.validity.valid ? due.value : todo[0].saved.due, // ignore half-typed dates
     deadline: deadline.validity.valid ? deadline.value : todo[0].saved.deadline
   };
+}
+
+// ---- A task's own reminder time: Google's API has no time for a task, so Tab & Tick's
+// server keeps one, to remind you then on the day it's due, in place of the time for
+// all tasks. Only where the account has a session there (the website and the phone apps).
+
+var taskTimes = {}, timesKnown = false; // minutes after midnight by task id; and whether the server's said
+
+function timeName(minute) {
+  return new Date(2000, 0, 1, Math.floor(minute / 60), minute % 60).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+function loadTaskTimes() {
+  if (!shared.inCloud()) return;
+  var started = session;
+  shared.taskTimes(function(times) {
+    if (started !== session) return;
+    taskTimes = times;
+    timesKnown = true;
+    $('#cards ul.list li').each(function() { renderMeta($(this)); });
+  });
+}
+
+// Sets it (minutes after midnight), or takes it off (null): shown at once, and put back if the server can't keep it
+function setTaskTime(todo, minute) {
+  var el = todo[0], id = el.id, was = taskTimes[id], row = todo.parent();
+  if (!id || was === (minute === null ? undefined : minute)) return;
+  if (minute === null) delete taskTimes[id];
+  else taskTimes[id] = minute;
+  renderMeta(row);
+  shared.setTaskTime(el.card[0].list, id, minute, null, function(status) {
+    if (was === undefined) delete taskTimes[id];
+    else taskTimes[id] = was;
+    if ($.contains(document, el)) renderMeta(todo.parent());
+    showFailure('Could not save the reminder time.', status);
+  });
 }
 
 // A deadline as Google has it, { date: { year, month, day } }, as a day (2026-12-24, or ''); and back

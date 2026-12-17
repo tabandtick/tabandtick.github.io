@@ -1495,6 +1495,7 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
 }
 
 .pick-date,
+.pick-time,
 .pick-deadline {
   padding: 0 9px;
 }
@@ -1513,6 +1514,7 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
 }
 
 .clear-due,
+.clear-time,
 .clear-deadline {
   padding: 0 10px;
   color: var(--muted);
@@ -1525,6 +1527,7 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
 }
 
 .due,
+.remind-at,
 .deadline {
   position: absolute;
   inset: 0;
@@ -1535,6 +1538,7 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
 }
 
 .ios .due,
+.ios .remind-at,
 .ios .deadline {
   pointer-events: auto;
 }
@@ -2041,6 +2045,7 @@ dialog input:focus {
   ul.list .todo,
   ul.list .notes,
   ul.list .due,
+  ul.list .remind-at,
   ul.list .deadline,
   dialog input {
     font-size: 16px;

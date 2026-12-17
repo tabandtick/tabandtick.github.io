@@ -10,7 +10,7 @@
 // (Android: the Firebase project's service account, as JSON).
 import { admin, cors, later, reply, sessionUserId } from '../_shared/common.ts';
 import { google } from '../_shared/copies.ts';
-import { type Claimed, reminderRequest, sendDue } from '../_shared/reminders.ts';
+import { type Claimed, type ClaimedTask, type Deps, reminderRequest, sendDue, sendTimed } from '../_shared/reminders.ts';
 import { type Device, type Message, sendAndroid, sendApple, sendWeb } from '../_shared/push.ts';
 import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 
@@ -39,7 +39,21 @@ Deno.serve(async (req) => {
     if (given) {
       if (!key) key = (await db.rpc('reminders_key')).data as string | null;
       if (!key || given !== key) return reply(req, 401, { error: 'key' });
-      later(sendDue({
+      const deps: Deps = {
+        claimTimed: async (n) => {
+          const { data, error } = await db.rpc('claim_task_reminders', { how_many: n });
+          if (error) throw error;
+          return (data || []) as ClaimedTask[];
+        },
+        againTimed: async (pairs) => {
+          for (const p of pairs) await db.from('task_reminders_sent').delete().eq('reminder_id', p.reminder).eq('device_id', p.id);
+        },
+        dropTimed: (ids) => db.from('task_reminders').delete().in('id', ids),
+        timed: async (sub) => {
+          const { data, error } = await db.rpc('timed_tasks', { sub });
+          if (error) throw error;
+          return (data || []) as string[];
+        },
         claim: async (n) => {
           const { data, error } = await db.rpc('claim_reminders', { how_many: n });
           if (error) throw error;
@@ -52,7 +66,12 @@ Deno.serve(async (req) => {
         forgetToken: (sub) => forgetToken(db, sub),
         send,
         until: Date.now() + 100000,
-      }).then((done) => { if (done.devices) console.log('reminders', done); }));
+      };
+      later(sendDue(deps).then(async (done) => {
+        if (done.devices) console.log('reminders', done);
+        const timed = await sendTimed(deps);
+        if (timed.devices) console.log('reminders at their own time', timed);
+      }));
       return reply(req, 202, { ok: true });
     }
 

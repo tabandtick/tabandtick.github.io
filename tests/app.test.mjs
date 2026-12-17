@@ -629,6 +629,35 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   check('a deadline is read from Google’s task', await js(`(function() { var r = taskRow({ id: 'dl1', title: 'Report', deadline: { date: { year: 2027, month: 1, day: 9 } } }, cardFor(lists[0].id)); return [r.find('.deadline').val(), current(r.children('.todo')).deadline, r.find('.until').text() === 'Deadline: ' + dayName('2027-01-09')]; })()`), ['2027-01-09', '2027-01-09', true]);
   await js(`window.noDeadline = false; send = sendWas; hideMessage(); true`);
 }
+// A reminder time of its own: kept on Tab & Tick's server, where the account has a session there
+{
+  const time = () => js(`(function() { var r = $(${bravo}); return [r.find('.time-pick').is(':visible'), r.find('.time-label').text(), r.find('.clear-time').is(':visible'), r.find('.when').text()]; })()`);
+  const day = await js(`dayName('2027-03-02')`), three = await js('timeName(905)');
+  check('without a session on the server, no time is offered', (await time())[0], false);
+  await js(`window.timesSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
+    shared.inCloud = function() { return true; };
+    shared.taskTimes = function(done) { setTimeout(function() { done({}); }, 0); };
+    shared.setTaskTime = function(list, task, minute, done, failed) { timesSent.push(minute); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
+    if (!$(${bravo}).children('.todo').attr('id')) $(${bravo}).children('.todo').attr('id', 'bravo-id');
+    loadTaskTimes(); true`);
+  await wait(100);
+  check('with one, a task with a date offers to add a time', await time(), [true, 'Add time', false, day]);
+  await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
+  await wait(100);
+  check('choosing one shows it on its chip and after the date, and keeps it on the server', [await time(), await js('timesSent')], [[true, three, true, day + ', ' + three], [905]]);
+  await js(`window.noTimes = true; $(${bravo}).find('.remind-at').val('08:00').trigger('change'); true`);
+  await wait(100);
+  check('one the server couldn’t keep goes back to what it was, saying so', [await time(), await js(`$('#message span').text().slice(0, 36)`)], [[true, three, true, day + ', ' + three], 'Could not save the reminder time.']);
+  await js(`window.noTimes = false; hideMessage(); true`);
+  await click(...(await box(`$(${bravo}).find('.clear-time')[0]`)).slice(0, 2));
+  await wait(100);
+  check('its cross takes it off, and the details stay', [await time(), (await js('timesSent')).pop(), await shown(`$(${bravo}).children('.details')`)], [[true, 'Add time', false, day], null, true]);
+  await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); $(${bravo}).find('.due').val('').trigger('change'); true`);
+  await wait(100);
+  check('clearing the date takes the time off too, and stops offering one', [(await time())[0], (await js('timesSent')).pop()], [false, null]);
+  await js(`$(${bravo}).find('.due').val('2027-03-02').trigger('change'); shared.inCloud = realInCloud2; shared.taskTimes = realTimes; shared.setTaskTime = realSetTime; taskTimes = {}; timesKnown = false;
+    if ($(${bravo}).children('.todo').attr('id') === 'bravo-id') $(${bravo}).children('.todo').removeAttr('id'); renderMeta($(${bravo})); true`);
+}
 const [nx, ny] = await box(`$(${bravo}).find('.notes')[0]`);
 await click(nx, ny);
 await cdp('Input.insertText', { text: 'Some notes' });
