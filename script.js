@@ -562,6 +562,8 @@ function fillPrint() {
 			.append($('<span class="print-title"></span>').text(values.title));
 		var when = row.find('.when').text();
 		if (when) item.append($('<span class="print-when"></span>').text(when));
+		var until = row.find('.until').text();
+		if (until) item.append($('<span class="print-when"></span>').text(until));
 		if ($.trim(values.notes)) item.append($('<span class="print-notes"></span>').text(values.notes));
 		ul.append(item);
 	}

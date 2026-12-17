@@ -2227,6 +2227,12 @@ check('swiping between lists: no page errors', pageErrors, []);
     [await js(`'Overdue: ' + dayName('${dayIso(-3).slice(0, 10)}')`)]);
   check('a date in another year is written out, as Google Tasks does', await js(`groupName((new Date().getFullYear() + 1) + '-01-01')`),
     await js(`new Date(new Date().getFullYear() + 1, 0, 1).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })`));
+  await js(`$(${rowOf('apple')}).find('.deadline').val('${dayIso(1).slice(0, 10)}').trigger('change'); $(${rowOf('Banana')}).find('.deadline').val('${dayIso(-2).slice(0, 10)}').trigger('change'); true`);
+  check('sorted by date, a task’s deadline still shows under it', await js(`$(${rowOf('apple')}).find('.until').is(':visible')`), true);
+  await sortBy('deadline');
+  check('sorting by deadline: gone by first, then by day, none last, with a heading over each', [await order(), await groups(), await ticked()],
+    ['Banana apple Cherry -Zebra sub date 10 date 9', ['Past: Banana', 'Tomorrow: apple', 'No deadline: Cherry'], 'Deadline']);
+  check('...and only a deadline that’s gone by shown under its task, with the date', await js(`cardFor('${list}').find('.claire .until:visible').map(function() { return $(this).closest('li').children('.todo').val(); }).get()`), ['Banana']);
   await sortBy('title');
   check('sorting by title: A to Z, whatever the case, numbers by value, no headings', [await order(), await groups(), await ticked()],
     ['apple Banana Cherry -Zebra sub date 9 date 10', [], 'Title']);

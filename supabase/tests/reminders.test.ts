@@ -24,17 +24,24 @@ async function account() {
   await add(mine.id, 'Done already', { due: DAY + 'T00:00:00.000Z', status: 'completed' });
   await add(mine.id, '  ', { due: DAY + 'T00:00:00.000Z' });
   const milk = await add(shop.id, 'Milk', { due: DAY + 'T00:00:00.000Z' });
+  const on = (day: number) => ({ deadline: { date: { year: 2026, month: 12, day } } });
+  const report = await add(shop.id, 'Report', { due: '2026-12-10T00:00:00.000Z', ...on(15) });
+  await add(shop.id, 'Later', on(16));
+  await add(shop.id, 'Done by its deadline', { ...on(15), status: 'completed' });
+  await fake.as(token, 'PATCH', 'lists/' + mine.id + '/tasks/' + dentist.id, on(15)); // due and its deadline the same day: once
   const ask = (method: string, path: string, body?: unknown) => fake.google(method, path, token, body);
-  return { fake, token, mine, shop, dentist, milk, ask };
+  return { fake, token, mine, shop, dentist, milk, report, ask };
 }
 
 Deno.test('the open tasks due that day, from every list', async () => {
-  const { ask, mine, shop, dentist, milk } = await account();
+  const { ask, mine, shop, dentist, milk, report } = await account();
   const due = await dueTasks(ask, DAY);
   assertEquals(due, [
     { list: mine.id, listTitle: 'My Tasks', task: dentist.id, title: 'Dentist' },
     { list: shop.id, listTitle: 'Shopping', task: milk.id, title: 'Milk' },
+    { list: shop.id, listTitle: 'Shopping', task: report.id, title: 'Report', deadline: true }, // its deadline is that day
   ]);
+  assertEquals(messagesFor([due![2]], DAY)[0].body, 'Deadline today · Shopping');
   assertEquals((await allLists(ask) as { lists: unknown[] }).lists.length, 2);
 });
 
@@ -75,9 +82,9 @@ Deno.test('every device whose time has come gets them, and Google is asked once 
   const { fake } = await account();
   const { d, sent } = server(fake, [[device('phone', 'g-alex'), device('laptop', 'g-alex', 'laptop', 'web')]]);
   const before = fake.calls;
-  assertEquals(await sendDue(d), { sent: 4, devices: 2 });
-  assertEquals(sent, ['phone: Dentist', 'phone: Milk', 'laptop: Dentist', 'laptop: Milk']);
-  assertEquals(fake.calls - before, 3); // the lists, and each list's tasks
+  assertEquals(await sendDue(d), { sent: 6, devices: 2 });
+  assertEquals(sent, ['phone: Dentist', 'phone: Milk', 'phone: Report', 'laptop: Dentist', 'laptop: Milk', 'laptop: Report']);
+  assertEquals(fake.calls - before, 6); // the lists; each list's tasks due, and its deadlines; and the one task whose deadline it is
 });
 
 Deno.test('a device that no longer takes them is forgotten; one that couldn’t be reached is tried again', async () => {

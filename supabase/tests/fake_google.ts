@@ -9,7 +9,7 @@
 import type { Answer, Google } from '../functions/_shared/copies.ts';
 
 type Task = {
-  id: string; title: string; notes?: string; due?: string; status: string; completed?: string;
+  id: string; title: string; notes?: string; due?: string; status: string; completed?: string; deadline?: unknown;
   parent?: string; updated: string; deleted?: boolean; hidden?: boolean;
 };
 type List = { id: string; title: string; updated: string; tasks: Map<string, Task>; order: Map<string, string[]> };
@@ -211,7 +211,7 @@ export class FakeGoogle {
   }
 
   private fields(t: Task, body: any) {
-    for (const key of ['title', 'notes', 'due', 'status', 'completed'] as const) {
+    for (const key of ['title', 'notes', 'due', 'status', 'completed', 'deadline'] as const) {
       if (!(key in body)) continue;
       const value = body[key];
       if (value === null || value === '') delete (t as any)[key];
