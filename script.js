@@ -730,7 +730,7 @@ function dragMove(event) {
 		return $('#drop-line').hide();
 	}
 	var left = place.left + (place.parent ? 34 : 0);
-	$('#drop-line').css({ top: place.top - 1, left: left, width: place.right - left }).show();
+	$('#drop-line').css({ top: place.top - 1, left: left, width: place.right - left, height: '' }).show();
 }
 
 function dragEnd(event) {
@@ -813,10 +813,95 @@ document.addEventListener('pointerdown', function(event) {
 });
 document.addEventListener('pointermove', dragMove);
 document.addEventListener('pointerup', dragEnd);
+
+// ---- Dragging a whole list to another place, on this device (see moveList): by its
+// heading with a mouse, or on a phone by holding its tab and then moving, as in Google
+// Tasks' app. A line shows where it'll go. In the sidebar it's dragged by its name: below.
+
+var listDrag = null; // { el: the card or tab, tab: whether it's a tab, x, y, moved, place }
+
+// Lists as they're dragged among: the cards side by side, or the phone's tabs
+function dragAmong(d) {
+	return d.tab ? $('#list-tabs .tab[data-list]') : $('#cards .card:visible');
+}
+
+function dragId(el) { return el.list || $(el).attr('data-list'); }
+
+// Where the list would go: beside which other, or null where it is already
+function listPlace(d) {
+	var all = dragAmong(d), from = all.index(d.el), best = null, near = Infinity;
+	all.each(function(i) { // the one under the pointer, or the nearest
+		var r = this.getBoundingClientRect();
+		var away = Math.max(r.left - d.x, d.x - r.right, 0) + (d.tab ? 0 : Math.max(r.top - d.y, d.y - r.bottom, 0));
+		if (away < near) { near = away; best = { el: this, at: i, box: r }; }
+	});
+	if (!best || best.at === from) return null;
+	// One above another, in a narrow window: above or below it. Otherwise left or right.
+	var first = all[0].getBoundingClientRect();
+	best.stacked = !d.tab && all.toArray().every(function(el) { return Math.abs(el.getBoundingClientRect().left - first.left) < 2; });
+	best.after = best.stacked ? d.y > best.box.top + Math.min(best.box.height / 2, 200) : d.x > best.box.left + best.box.width / 2;
+	if (best.at + (best.after ? 1 : -1) === from) return null; // beside it there already
+	return best;
+}
+
+function showListPlace() {
+	var d = listDrag, p = d.place = listPlace(d), line = $('#drop-line');
+	if (!p) return line.hide();
+	var r = p.box;
+	if (p.stacked) line.css({ top: (p.after ? r.bottom + 3 : r.top - 5), left: r.left, width: r.width, height: '' });
+	else line.css({ top: r.top, left: p.after ? r.right + (d.tab ? 1 : 3) : r.left - (d.tab ? 3 : 6), width: 3, height: Math.min(r.height, window.innerHeight - r.top) });
+	line.show();
+}
+
+// The finger or pointer by an edge: more lists come into view, for as long as it's there
+function scrollLists() {
+	var d = listDrag, strip = $('#list-tabs')[0], box = d.tab ? strip.getBoundingClientRect() : { left: $('#cards')[0].getBoundingClientRect().left + window.scrollX, right: window.innerWidth };
+	var by = d.x < box.left + 40 ? -8 : d.x > box.right - 40 ? 8 : 0;
+	if (!by) return;
+	if (d.tab) strip.scrollLeft += by;
+	else window.scrollBy(by, 0);
+	showListPlace();
+}
+
+function listDragMove(x, y) {
+	var d = listDrag;
+	d.x = x;
+	d.y = y;
+	if (!d.moved) {
+		d.moved = true;
+		if ($.contains(document.getElementById('cards'), document.activeElement)) document.activeElement.blur(); // saves what's being typed
+		closeMenu();
+		$(d.el).addClass('list-dragged');
+		$('body').addClass('dragging-list');
+		d.timer = setInterval(scrollLists, 16);
+	}
+	showListPlace();
+}
+
+// Puts it there, or leaves it if drop is false (Escape, or the phone took the touch)
+function listDragEnd(drop) {
+	var d = listDrag;
+	if (!d) return;
+	listDrag = null;
+	clearInterval(d.timer);
+	$('#drop-line').hide().css('height', '');
+	$(d.el).removeClass('list-dragged list-held');
+	$('body').removeClass('dragging-list');
+	var id = dragId(d.el), p = d.place;
+	if (drop && d.moved && p && findList(id) && findList(dragId(p.el))) {
+		var left = !p.after;
+		moveBeside(id, dragId(p.el), p.after);
+		announce(left ? 'Moved left' : 'Moved right');
+	} else if (d.tab) showTabs(); // anything that changed while it was held: see showTabs
+	if (!d.tab) return;
+	var tab = $('#list-tabs .tab[data-list]').filter(function() { return dragId(this) === id; })[0];
+	if (tab && d.moved) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
 document.addEventListener('pointercancel', dragEnd);
 document.addEventListener('keydown', function(event) {
 	if (event.key !== 'Escape') return;
 	dragEnd();
+	listDragEnd(false);
 	closeMenu();
 	if (picked && $(document.activeElement).closest('li.picked').length) refocusPicked(); // from its menu
 	var details = $(document.activeElement).closest('ul.list li .details');
@@ -999,6 +1084,86 @@ $(document).ready(function() {
 		draggedList = null;
 		dropLines();
 	});
+	// ...or by its heading, with a mouse. Its name is also where it's renamed: a click there
+	// still puts the cursor in it, and while it's being renamed the mouse picks its words.
+	var pressed = null;
+	$('#cards').on('mousedown', '.card-head', function(event) {
+		var target = $(event.target);
+		if (event.button || drag || target.closest('button, .menu').length || target.is(document.activeElement)) return;
+		if (Date.now() - touchedAt < 1000) return; // a tap's
+		event.preventDefault(); // so moving doesn't pick its words; a click focuses it below
+		pressed = { card: $(this).closest('.card')[0], title: target.is('.list-title') ? event.target : null, x: event.clientX, y: event.clientY };
+		if (!pressed.title && $.contains(this, document.activeElement)) document.activeElement.blur();
+	});
+	var touchedAt = 0;
+	document.addEventListener('touchend', function() { touchedAt = Date.now(); }, { capture: true, passive: true });
+	document.addEventListener('mousemove', function(event) {
+		if (!event.buttons) { // let go outside the window
+			pressed = null;
+			if (listDrag && !listDrag.tab) listDragEnd(false);
+			return;
+		}
+		if (pressed && (Math.abs(event.clientX - pressed.x) >= 5 || Math.abs(event.clientY - pressed.y) >= 5)) {
+			if ($('#cards .card:visible').length > 1 && $.contains(document, pressed.card)) listDrag = { el: pressed.card, tab: false };
+			pressed = null;
+		}
+		if (listDrag && !listDrag.tab) listDragMove(event.clientX, event.clientY);
+	});
+	document.addEventListener('mouseup', function(event) {
+		var p = pressed;
+		pressed = null;
+		if (listDrag && !listDrag.tab) return listDragEnd(true);
+		if (!p || !p.title) return;
+		p.title.focus();
+		// Where it was clicked, if the browser says; or the end
+		var caret = document.caretPositionFromPoint && document.caretPositionFromPoint(event.clientX, event.clientY);
+		var at = caret && caret.offsetNode === p.title ? caret.offset : p.title.value.length;
+		p.title.setSelectionRange(at, at);
+	});
+
+	// On a phone, by holding its tab: it lifts, and then goes where the finger does
+	var tabHold = null, tabHeldUntil = 0;
+	document.getElementById('list-tabs').addEventListener('pointerdown', function(event) {
+		var tab = $(event.target).closest('.tab[data-list]')[0];
+		if (event.pointerType !== 'touch' || !event.isPrimary || !tab || listDrag) return;
+		tabHold = { x: event.clientX, y: event.clientY, timer: setTimeout(function() {
+			var x = tabHold.x, y = tabHold.y;
+			tabHold = null;
+			if (!$.contains(document, tab)) return; // the lists were shown again meanwhile
+			listDrag = { el: tab, tab: true, x: x, y: y, fromX: x };
+			tabHeldUntil = Date.now() + 60000;
+			$(tab).addClass('list-held');
+			if (navigator.vibrate) navigator.vibrate(10);
+		}, 450) };
+	});
+	function dropHold() {
+		if (tabHold) clearTimeout(tabHold.timer);
+		tabHold = null;
+	}
+	document.addEventListener('pointermove', function(event) {
+		if (event.pointerType !== 'touch' || !event.isPrimary) return;
+		if (tabHold && (Math.abs(event.clientX - tabHold.x) >= 8 || Math.abs(event.clientY - tabHold.y) >= 8)) dropHold(); // scrolling the tabs
+		var d = listDrag;
+		if (d && d.tab && (d.moved || Math.abs(event.clientX - d.fromX) >= 8)) listDragMove(event.clientX, event.clientY);
+	});
+	function tabLetGo(event) {
+		if (event.pointerType !== 'touch' || !event.isPrimary) return;
+		dropHold();
+		var d = listDrag;
+		if (!d || !d.tab) return;
+		tabHeldUntil = Date.now() + 400; // the click that follows
+		listDragEnd(event.type === 'pointerup');
+		if (event.type === 'pointerup' && !d.moved) chooseTab(dragId(d.el)); // only a slow tap
+	}
+	document.addEventListener('pointerup', tabLetGo);
+	document.addEventListener('pointercancel', tabLetGo);
+	$('#list-tabs').on('scroll', dropHold).on('contextmenu', function(event) {
+		if (tabHold || Date.now() < tabHeldUntil) event.preventDefault(); // the phone's own menu
+	});
+	// While it's held, the finger moves the tab, not the row of them (so not passive)
+	document.getElementById('list-tabs').addEventListener('touchmove', function(event) {
+		if (listDrag && event.cancelable) event.preventDefault();
+	}, { passive: false });
 	// The chevron by Lists folds them away, and they stay that way next time
 	function foldLists(folded) {
 		$('body').toggleClass('lists-folded', folded);
@@ -1029,7 +1194,7 @@ $(document).ready(function() {
 		newTask(currentCard());
 	});
 	$('#new-list').click(askNewList);
-	$('#list-tabs').on('click', '.tab[data-list]', function() { chooseTab($(this).attr('data-list')); })
+	$('#list-tabs').on('click', '.tab[data-list]', function() { if (Date.now() >= tabHeldUntil) chooseTab($(this).attr('data-list')); })
 		.on('click', '.new-list-tab', askNewList)
 		.on('click', '.hidden-tab', function() { // on a phone: the lists' panel, to show a hidden one
 			$('body').toggleClass('side-open');

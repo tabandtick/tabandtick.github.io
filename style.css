@@ -1675,6 +1675,23 @@ li.dragging {
   pointer-events: none;
 }
 
+/* A list dragged by its heading, or on a phone by its tab */
+.card.list-dragged {
+  opacity: 0.5;
+}
+
+body.dragging-list,
+body.dragging-list * {
+  cursor: grabbing !important;
+}
+
+@media (hover: hover) {
+  .card:not(:only-child) .card-head,
+  .card:not(:only-child) .list-title:not(:focus) {
+    cursor: grab;
+  }
+}
+
 /* ---- Empty and completed */
 
 .empty,
@@ -2181,6 +2198,24 @@ dialog input:focus {
     font-size: 16px;
     font-weight: 500;
     white-space: nowrap;
+  }
+
+  /* Held, it can be moved: the phone's own selection and menu stay away */
+  #list-tabs .tab[data-list] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: transform 0.15s ease;
+  }
+
+  #list-tabs .tab.list-held {
+    border-radius: 12px;
+    background: var(--raised);
+    transform: scale(1.06);
+  }
+
+  #list-tabs .tab.list-dragged {
+    opacity: 0.5;
   }
 
   #list-tabs .tab.on {
