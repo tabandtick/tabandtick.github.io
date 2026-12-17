@@ -1655,8 +1655,21 @@ li:not(.subtask) [data-move='outdent'],
 
 /* ---- Dragging */
 
-li.dragging {
-  opacity: 0.4;
+ul.list li.dragging {
+  z-index: 2; /* under the line that shows where it'll go */
+  background: var(--card);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+  pointer-events: none;
+}
+
+ul.list li.dragging:not(.dragging + .dragging) {
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+}
+
+ul.list li.dragging:not(:has(+ .dragging)) {
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
 }
 
 /* A completed task dragged onto another list goes to its Completed */

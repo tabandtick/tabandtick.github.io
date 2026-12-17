@@ -660,8 +660,9 @@ function askNewList() {
 	ask({ title: 'New list', field: '', placeholder: 'List name', button: 'Create' }, createList);
 }
 
-// ---- Dragging. A line shows where the row will land; moving right or left makes
-// it a subtask or not. Nothing moves until it is dropped.
+// ---- Dragging. The row goes where the pointer does, and a line shows where it will
+// land; moving right or left makes it a subtask or not. Its place among the others
+// doesn't change until it is dropped.
 //
 // A completed task dropped among its list's open tasks is reopened there. Dropped
 // on another list it goes to that list's Completed, still done, and the list is
@@ -718,11 +719,17 @@ function dropPlace(x, y, dx) {
 function dragMove(event) {
 	if (!drag) return;
 	if (!drag.moved && Math.abs(event.clientY - drag.y) < 5 && Math.abs(event.clientX - drag.x) < 5) return;
+	if (!drag.moved) {
+		drag.scrolledX = window.scrollX;
+		drag.scrolledY = window.scrollY;
+		drag.lowest = document.documentElement.scrollHeight - window.innerHeight; // before the row's moved, which can lengthen the page
+	}
 	drag.moved = true;
 	event.preventDefault();
 	drag.rows.addClass('dragging');
 	if (event.clientY < 60) window.scrollBy(0, -12);
-	if (event.clientY > window.innerHeight - 60) window.scrollBy(0, 12);
+	if (event.clientY > window.innerHeight - 60) window.scrollTo(window.scrollX, Math.min(window.scrollY + 12, Math.max(drag.lowest, window.scrollY)));
+	drag.rows.css('transform', 'translate(' + (event.clientX - drag.x + window.scrollX - drag.scrolledX) + 'px, ' + (event.clientY - drag.y + window.scrollY - drag.scrolledY) + 'px)');
 	var place = drag.place = dropPlace(event.clientX, event.clientY, event.clientX - drag.x);
 	$('#cards .card.drop-into').not(place && place.into ? place.card : null).removeClass('drop-into');
 	if (!place || place.into) {
@@ -739,7 +746,7 @@ function dragEnd(event) {
 	drag = null;
 	$('#drop-line').hide();
 	$('#cards .card.drop-into').removeClass('drop-into');
-	d.rows.removeClass('dragging');
+	d.rows.removeClass('dragging').css('transform', '');
 	if (event && event.type === 'pointerup' && d.moved && !d.place && !d.done) sortedHere(d.todo); // dropped in its own sorted list
 	if (!event || event.type !== 'pointerup' || !d.place || !$.contains(document, d.todo[0])) return;
 	if (d.done) {
