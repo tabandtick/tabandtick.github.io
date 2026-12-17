@@ -870,10 +870,12 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   let [tx, ty] = await title('L2'), over = await box(`cardFor('L3')[0]`);
   await mouse('mousePressed', tx, ty);
   await slide(tx, ty, over[0] + 60, ty + 5);
+  const went = await js(`(function() { var r = cardFor('L2').find('.list-title')[0].getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
+  check('a list dragged by its heading goes where the pointer does', [Math.abs(went[0] - (over[0] + 60)) <= 2, Math.abs(went[1] - (ty + 5)) <= 2], [true, true]);
   check('dragging a list by its heading shows an upright line beside the one it’s over, and picks no words', [await line(), await js(`cardFor('L2').hasClass('list-dragged')`), await js(`String(getSelection())`), await js(`$(document.activeElement).is('.list-title')`)], ['upright', true, '', false]);
   await mouse('mouseReleased', over[0] + 60, ty + 5);
   await wait(100);
-  check('...and dropping it puts it there, kept on this device', [await order(), await js('listOrder()'), await line(), await js(`$('.list-dragged, .dragging-list').length`)], [['L3 L2 L1', 'L3 L2 L1', 'L3 L2 L1'], ['L3', 'L2', 'L1'], 'none', 0]);
+  check('...and dropping it puts it there, kept on this device', [await order(), await js('listOrder()'), await line(), await js(`$('.list-dragged, .dragging-list').length`), await js(`cardFor('L2')[0].style.transform`)], [['L3 L2 L1', 'L3 L2 L1', 'L3 L2 L1'], ['L3', 'L2', 'L1'], 'none', 0, '']);
   [tx, ty] = await title('L2'); over = await box(`cardFor('L3')[0]`);
   await mouse('mousePressed', tx, ty);
   await slide(tx, ty, over[0] - 60, ty);
@@ -916,6 +918,8 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await wait(550);
   check('holding a list’s tab lifts it', await js(`$('#list-tabs .list-held').attr('data-list')`), 'L2');
   for (const x of [fx + 15, (fx + far) / 2, far + 10]) await finger('touchMove', x, fy);
+  const tabWent = await js(`(function() { var r = $('#list-tabs .list-dragged')[0].getBoundingClientRect(); return Math.round(r.left + r.width / 2); })()`);
+  check('...and its tab goes along the row with the finger', Math.abs(tabWent - (far + 10)) <= 3, true);
   await js(`showLists(); true`); // as when Google's answer comes meanwhile
   check('...and moving then shows where it’ll go, though the lists are shown again meanwhile', [await line(), await js(`$('#list-tabs .list-dragged').attr('data-list')`)], ['upright', 'L2']);
   await finger('touchEnd');
