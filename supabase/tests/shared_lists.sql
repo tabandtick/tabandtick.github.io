@@ -191,8 +191,8 @@ reset role;
 select pg_temp.be('sam');
 select pg_temp.check(public.set_list_order(array['gl-b', 'gl-a']) is not null, 'Sam keeps the order of his lists');
 select pg_temp.check((select list_ids from public.list_orders) = array['gl-b', 'gl-a'], 'and sees it');
-select pg_temp.check(public.set_list_order(array['gl-a', 'gl-b']) > (select min(updated_at) from public.list_orders) - interval '1 second'
-  and (select count(*) from public.list_orders) = 1 and (select list_ids from public.list_orders) = array['gl-a', 'gl-b'], 'a new order replaces it');
+select pg_temp.check(public.set_list_order(array['gl-a', 'gl-b']) > now(), 'a new order is kept at a later time');
+select pg_temp.check((select count(*) from public.list_orders) = 1 and (select list_ids from public.list_orders) = array['gl-a', 'gl-b'], 'and replaces the last');
 select pg_temp.refused($$insert into public.list_orders (user_id, list_ids) values ('a0000000-0000-0000-0000-000000000003', array['x'])$$, 'nobody writes one any other way');
 select pg_temp.refused($$update public.list_orders set list_ids = array['x'] where true$$, 'nor changes one');
 select pg_temp.refused($$select public.set_list_order(array_fill('x'::text, array[2001]))$$, 'an order of too many lists is refused');
