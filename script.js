@@ -68,7 +68,7 @@ function dropIfBlank(el) {
 	if (!$.contains(document, el) || el.deleted || el.id || el.saving || !document.hasFocus()) return;
 	if (row.has(document.activeElement).length || (picked && picked.list === row.parent()[0])) return;
 	var values = current(todo);
-	if (values.title || values.notes || values.due || subtaskRows(todo).length) return;
+	if (values.title || values.notes || values.due || values.deadline || subtaskRows(todo).length) return;
 	if (selected[0] === el) selected = $();
 	row.remove();
 	refreshRows();
@@ -959,7 +959,7 @@ $(document).ready(function() {
 			if (selected.val()) selected[0].lastTitle = selected.val(); // for undo, if it's then cleared
 		})
 		.on('focusin', '.todo', function() { this.titleWas = this.value; }) // for takeDate
-		.on('focusout', '.todo, .notes, .due', function() {
+		.on('focusout', '.todo, .notes, .due, .deadline', function() {
 			var todo = $(this).closest('li').children('.todo');
 			if ($(this).is('.todo')) takeDate(todo); // "Pay rent fri"
 			saveTask(todo);
@@ -987,8 +987,8 @@ $(document).ready(function() {
 			event.preventDefault(); // a task is one line
 			pasteLines($(this), pasted);
 		})
-		.on('input', '.todo, .notes, .due', function() { typed = true; })
-		.on('input change', '.todo, .notes, .due', function() {
+		.on('input', '.todo, .notes, .due, .deadline', function() { typed = true; })
+		.on('input change', '.todo, .notes, .due, .deadline', function() {
 			var row = $(this).closest('li');
 			renderMeta(row);
 			saveSoon(row.children('.todo'));
@@ -1028,6 +1028,15 @@ $(document).ready(function() {
 		.on('click', '.pick-date', function() {
 			var due = $(this).siblings('.due')[0];
 			try { due.showPicker(); } catch (e) { due.focus(); }
+		})
+		.on('click', '.pick-deadline', function() {
+			var deadline = $(this).siblings('.deadline')[0];
+			try { deadline.showPicker(); } catch (e) { deadline.focus(); }
+		})
+		.on('click', '.clear-deadline', function() {
+			var row = $(this).closest('li'), todo = row.children('.todo');
+			row.find('.deadline').val('').trigger('change');
+			todo.setCursorPosition(todo.val().length);
 		})
 		.on('click', '.clear-due', function() {
 			var row = $(this).closest('li'), todo = row.children('.todo');

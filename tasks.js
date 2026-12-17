@@ -439,7 +439,7 @@ var kept = (function() {
   }
   function slim(task) {
     var a = task.assignmentInfo;
-    return { id: task.id, title: task.title, notes: task.notes, due: task.due, parent: task.parent, position: task.position, links: task.links,
+    return { id: task.id, title: task.title, notes: task.notes, due: task.due, deadline: task.deadline, parent: task.parent, position: task.position, links: task.links,
       assignmentInfo: a ? { surfaceType: a.surfaceType, linkToTask: a.linkToTask } : undefined };
   }
   function without(tasks, id, subtasks) {
@@ -661,6 +661,7 @@ var waiting = (function() {
         } else {
           $.extend(task, c.change);
           if (task.due === null) delete task.due;
+          if (task.deadline === null) delete task.deadline;
           if (c.change.status === 'completed' && !task.completed) task.completed = new Date(c.at).toISOString();
         }
       });
@@ -738,7 +739,7 @@ var waiting = (function() {
       var el = todo[0], list = el.card[0].list, k = rowFor(todo), w = read();
       if (shared.isCloud(list)) return;
       var above = siblingAbove(todo, function(other) { return other.id && !$(other).hasClass('checked') && other.googleParent === el.parentTask; });
-      var entry = { list: list, key: k, title: values.title, notes: values.notes, due: values.due,
+      var entry = { list: list, key: k, title: values.title, notes: values.notes, due: values.due, deadline: values.deadline,
         parent: isLocal(el.parentTask) ? '' : el.parentTask || '', after: above ? above.id : '', at: el.madeAt || (el.madeAt = Date.now()), page: thisPage };
       var at = $.inArray(k, $.map(w.made, function(n) { return n.key; }));
       if (at >= 0) w.made[at] = entry; // in its place, as they're made in order
@@ -786,7 +787,7 @@ var waiting = (function() {
               if (after && $.contains(card[0], after) && after.parentTask === parent) family($(after).parent()).last().after(row);
               else if (parent) $(document.getElementById(parent)).parent().after(row);
               else card.find('.claire').prepend(row);
-              setValues(todo, { title: n.title, notes: n.notes, due: n.due });
+              setValues(todo, { title: n.title, notes: n.notes, due: n.due, deadline: n.deadline });
               saveTask(todo);
             });
             refreshRows();
@@ -2355,7 +2356,7 @@ function sortDone(card) {
 // What a completed task's row shows, to make it again in the other list
 function doneValues(todo) {
   var now = current(todo);
-  return { title: now.title, notes: now.notes, due: now.due, status: 'completed', completed: todo[0].completedAt };
+  return { title: now.title, notes: now.notes, due: now.due, deadline: now.deadline, status: 'completed', completed: todo[0].completedAt };
 }
 
 // Counted in or out of a list's Completed at once, until Google's count, asked
@@ -2845,13 +2846,14 @@ function taskRow(task, card) {
     .val(text(task.title));
   var notes = $('<textarea class="notes" rows="1" placeholder="Details" aria-label="Details"></textarea>').val(text(task.notes));
   var due = $('<input type="date" class="due" aria-label="Due date" min="2000-01-01" max="2999-12-31"/>').val((task.due || '').slice(0, 10));
+  var deadline = $('<input type="date" class="deadline" aria-label="Deadline" min="2000-01-01" max="2999-12-31"/>').val(deadlineDay(task.deadline));
   var row = $('<li></li>').toggleClass('subtask', !!task.parent).toggleClass('assigned', !!assignedFrom(task))
     .toggleClass('no-notes', !!task.assignmentInfo && task.assignmentInfo.surfaceType === 'DOCUMENT').append(
     $('<span class="handle" title="Drag to move" aria-hidden="true">&#8942;&#8942;</span>'),
     $('<input type="checkbox" aria-label="Completed"/>').prop('checked', done),
     todo,
     $('<button type="button" class="more" aria-label="Task options" aria-haspopup="true" aria-expanded="false">&#8942;</button>'),
-    $('<div class="meta"><span class="when"></span><span class="preview"></span></div>'),
+    $('<div class="meta"><span class="when"></span><span class="until"></span><span class="preview"></span></div>'),
     // Shown while the task is being edited, as in Google Tasks
     $('<div class="details"></div>').append(
       $('<label class="notes-line"><svg class="icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></label>').append(notes),
@@ -2859,7 +2861,11 @@ function taskRow(task, card) {
         '<button type="button" class="chip" data-due="0">Today</button>',
         '<button type="button" class="chip" data-due="1">Tomorrow</button>',
         $('<span class="pick"></span>').append('<button type="button" class="chip pick-date" aria-label="Pick a date"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2.5 7h11M5.5 2v3M10.5 2v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="pick-label"></span></button>', due),
-        '<button type="button" class="chip clear-due" aria-label="Clear date">&times;</button>')),
+        '<button type="button" class="chip clear-due" aria-label="Clear date">&times;</button>'),
+      // A second date, as in Google Tasks: when it must be done by, while the date above is when you'll do it
+      $('<div class="dates deadlines"></div>').append(
+        $('<span class="pick"></span>').append('<button type="button" class="chip pick-deadline"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 14V2.5M4 3h7.5l-1.8 2.75L11.5 8.5H4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="deadline-label"></span></button>', deadline),
+        '<button type="button" class="chip clear-deadline" aria-label="Clear deadline">&times;</button>')),
     sourceLinks(task.links, task.assignmentInfo),
     $('<div class="menu" role="menu"></div>').append($.map([
       ['select', 'Select'], ['details', 'Notes and due date'], ['subtask', 'Add a subtask'], ['indent', 'Make subtask'], ['outdent', 'Move out'],
@@ -2877,7 +2883,7 @@ function taskRow(task, card) {
   todo[0].changedBy = task.changedBy;
   todo[0].changedAt = task.updated;
   todo[0].assigned = assignedFrom(task);
-  todo[0].saved = { title: todo.val(), notes: notes.val(), due: due.val() };
+  todo[0].saved = { title: todo.val(), notes: notes.val(), due: due.val(), deadline: deadline.val() };
   todo[0].lastTitle = todo.val();
   renderMeta(row);
   showChanger(row);
@@ -3005,7 +3011,7 @@ function heardTask(listId, ref, change) {
   todo.val(text(change.title));
   row.find('.notes').val(text(change.notes));
   row.find('.due').val(due);
-  el.saved = { title: todo.val(), notes: row.find('.notes').val(), due: due };
+  el.saved = { title: todo.val(), notes: row.find('.notes').val(), due: due, deadline: el.saved ? el.saved.deadline : '' };
   el.lastTitle = todo.val();
   el.changedBy = change.by;
   el.changedAt = change.at;
@@ -3218,9 +3224,17 @@ function renderMeta(row) {
   var when = completedAt ? 'Completed: ' + dayName(isoDay(new Date(completedAt))) + (by ? ', by ' + firstName(by) : '')
     : values.due ? (overdue ? 'Overdue: ' : '') + dayName(values.due) : '';
   row.find('.when').text(when).toggleClass('overdue', !!overdue);
+  // Its deadline, if it has one: red once that day has gone
+  var late = values.deadline && values.deadline < isoDay(new Date()) && !completedAt;
+  var until = !completedAt && values.deadline ? 'Deadline: ' + dayName(values.deadline) : '';
+  row.find('.until').text(until).toggleClass('overdue', !!late);
   row.find('.preview').text(values.notes.split('\n')[0]);
   // Set outright: jQuery 3's toggle() can't show what the stylesheet hides in a row not yet on the page
-  row.children('.meta').css('display', when || values.notes ? 'block' : 'none');
+  row.children('.meta').css('display', when || until || values.notes ? 'block' : 'none');
+  row.find('.pick-deadline').toggleClass('on', !!values.deadline).toggleClass('overdue', !!late)
+    .attr('aria-label', values.deadline ? 'Deadline ' + dayName(values.deadline) + ', pick another' : 'Add a deadline')
+    .find('.deadline-label').text(values.deadline ? 'Deadline: ' + dayName(values.deadline) : 'Add deadline');
+  row.find('.clear-deadline').toggle(!!values.deadline);
   var other = values.due && values.due !== dayFrom(0) && values.due !== dayFrom(1);
   row.find('[data-due]').each(function() { $(this).toggleClass('on', values.due === dayFrom(+$(this).attr('data-due'))); });
   row.find('.pick-date').toggleClass('on', !!other).toggleClass('overdue', !!(other && overdue)).find('.pick-label').text(other ? dayName(values.due) : '');
@@ -3258,12 +3272,25 @@ function hasOpenSubtasks(todo, doing, quiet) {
 
 function current(todo) {
   var row = todo.parent();
-  var due = row.find('.due')[0];
+  var due = row.find('.due')[0], deadline = row.find('.deadline')[0];
   return {
     title: todo.val(),
     notes: row.find('.notes').val(),
-    due: due.validity.valid ? due.value : todo[0].saved.due // ignore half-typed dates
+    due: due.validity.valid ? due.value : todo[0].saved.due, // ignore half-typed dates
+    deadline: deadline.validity.valid ? deadline.value : todo[0].saved.deadline
   };
+}
+
+// A deadline as Google has it, { date: { year, month, day } }, as a day (2026-12-24, or ''); and back
+function deadlineDay(deadline) {
+  var d = deadline && deadline.date;
+  if (!d || !d.year || !d.month || !d.day) return '';
+  return ('000' + d.year).slice(-4) + '-' + ('0' + d.month).slice(-2) + '-' + ('0' + d.day).slice(-2);
+}
+
+function deadlineOf(day) {
+  var d = String(day || '').split('-');
+  return d.length === 3 ? { date: { year: +d[0], month: +d[1], day: +d[2] } } : null;
 }
 
 function changes(todo) {
@@ -3271,6 +3298,7 @@ function changes(todo) {
   if (now.title !== saved.title) body.title = now.title;
   if (now.notes !== saved.notes) body.notes = now.notes;
   if (now.due !== saved.due) body.due = now.due ? now.due + 'T00:00:00.000Z' : null;
+  if (now.deadline !== (saved.deadline || '')) body.deadline = deadlineOf(now.deadline); // null clears it
   return body;
 }
 
@@ -3348,6 +3376,14 @@ function saveTask(todo) {
     saveTask(todo); // it may have changed while saving
   }, function(status) {
     el.saving = false;
+    // Google takes no deadline for a repeating task, and the API can't say which those are.
+    // So it's taken off again, and the rest is saved.
+    if (status === 400 && body.deadline && current(todo).deadline === sent.deadline) {
+      todo.parent().find('.deadline').val(el.saved.deadline || '');
+      renderMeta(todo.parent());
+      showMessage('Google Tasks wouldn\u2019t take that deadline. A repeating task can\u2019t have one.', null, null, 8000);
+      return saveTask(todo);
+    }
     el.failed = true;
     if (!status && !id && !shared.isCloud(el.card[0].list)) return retrySoon(); // made once there's a connection
     if (!id && status !== 401) waiting.saved(todo); // (logged in again, it's made)
@@ -3663,7 +3699,8 @@ function mergeRows(target, source) {
   setValues(target, {
     title: before.title + from.title,
     notes: before.notes + (before.notes && from.notes ? '\n' : '') + from.notes,
-    due: before.due || from.due
+    due: before.due || from.due,
+    deadline: before.deadline || from.deadline
   });
   source[0].deleted = true; // moving focus mustn't save it first
   target.setCursorPosition(before.title.length);
@@ -3681,7 +3718,7 @@ function removeBlank(todo, next, caret, onUndo) {
   var el = todo[0];
   if (hasOpenSubtasks(todo)) return;
   var values = current(todo);
-  if (!todo.attr('id') && !el.saving && !values.notes && !values.due) { // nothing to undo
+  if (!todo.attr('id') && !el.saving && !values.notes && !values.due && !values.deadline) { // nothing to undo
     todo.parent().remove();
     refreshRows();
   } else {
@@ -3699,6 +3736,7 @@ function setValues(todo, values) {
   todo.val(values.title);
   row.find('.notes').val(values.notes);
   row.find('.due').val(values.due);
+  row.find('.deadline').val(values.deadline || '');
   renderMeta(row);
   autosize(todo);
 }
@@ -3901,7 +3939,7 @@ function moveToList(todos, id, previous) {
     if (!el) return null;
     var values = current($(el)), done = $(el).hasClass('checked');
     return { title: values.title, notes: values.notes || undefined, due: values.due ? values.due + 'T00:00:00.000Z' : undefined,
-      status: done ? 'completed' : 'needsAction', completed: done ? new Date(el.completedAt || Date.now()).toISOString() : undefined };
+      deadline: deadlineOf(values.deadline) || undefined, status: done ? 'completed' : 'needsAction', completed: done ? new Date(el.completedAt || Date.now()).toISOString() : undefined };
   }
   function call(source, what, kids, target, after, done, failed) {
     var copying = shared.isCloud(source) || shared.isCloud(target) || (ticked && (shared.isShared(source) || shared.isShared(target)));
@@ -3954,6 +3992,7 @@ function moveToList(todos, id, previous) {
       });
       send('GET', base + encodeURIComponent(kids[i]), null, function(task) {
         var body = { title: task.title || '', notes: task.notes || null, due: task.due || null, status: task.status };
+        if (task.deadline && !shared.isCloud(target)) body.deadline = task.deadline;
         if (task.status === 'completed' && task.completed) body.completed = task.completed;
         bodies.push(body);
         read(i + 1);

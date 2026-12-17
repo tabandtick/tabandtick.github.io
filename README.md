@@ -12,7 +12,8 @@ server or build step. Not made or endorsed by Google.
 - **The circle** completes a task, or reopens it. A completed subtask stays under its
   task until that is completed too, and reopening it reopens that.
 - **Editing a task** shows its details under it: notes, and **Today**, **Tomorrow** or
-  any date as its due date. Elsewhere a line shows the date and the start of the notes.
+  any date as its due date, and **Add deadline** sets a second date, the day it must be done by, as in
+  Google Tasks (not in shared lists, nor for a repeating task). Elsewhere a line shows the date, the deadline and the start of the notes.
   A task made from an email in Gmail shows the email under it, to open it, as do ones
   from a Keep note or a Chat message.
 - **The dots on the right** of a row open its menu: notes and due date, subtasks,
