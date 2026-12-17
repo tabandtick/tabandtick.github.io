@@ -11,7 +11,7 @@ create table public.task_reminders (
   task       text not null check (length(task) between 1 and 200),
   at_minute  smallint not null check (at_minute between 0 and 1439), -- after midnight
   updated_at timestamptz not null default now(),
-  unique (user_id, task)
+  constraint task_reminders_user_id_task_key unique (user_id, task)
 );
 
 -- Which devices have had which, and on what day there: once a day each
@@ -47,7 +47,7 @@ begin
   if (select count(*) from public.task_reminders r where r.user_id = me) >= 2000 then raise exception 'too_many'; end if;
   insert into public.task_reminders (user_id, tasklist, task, at_minute)
   values (me, tasklist, task, at_minute)
-  on conflict (user_id, task) do update set tasklist = excluded.tasklist, at_minute = excluded.at_minute, updated_at = now()
+  on conflict on constraint task_reminders_user_id_task_key do update set tasklist = excluded.tasklist, at_minute = excluded.at_minute, updated_at = now()
   returning id into kept;
   delete from public.task_reminders_sent s where s.reminder_id = kept; -- a new time today is for today too
 end;
