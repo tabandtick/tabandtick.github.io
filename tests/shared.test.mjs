@@ -528,8 +528,8 @@ await alex.js(`moveList(lists[1].id, lists[0].id); true`);
 const put = await alex.js(`listOrder().join(' ')`);
 await eventually('moving a list keeps the new order on the server', async () => [sql(`select array_to_string(list_ids, ' ') from public.list_orders where user_id = '${ids.alex}'`), await alex.js(`!!orderKept().at && !orderKept().waiting`), await sidebar(alex)],
   [put, true, 'Garden, My Tasks']);
-await alex.js(`listOrder([]); orderKept({}); showLists(); true`); // as on a device that never had it
-check('(a device without it shows Google’s order)', await sidebar(alex), 'My Tasks, Garden');
+await alex.js(`listOrder($.map(lists, function(list) { return list.id; }).reverse()); orderKept({}); showLists(); true`); // as on a device with an order of its own, never matched
+check('(a device with another order shows that)', await sidebar(alex), 'My Tasks, Garden');
 await alex.js(`syncListOrder(); true`);
 await eventually('...and takes the order from the server', async () => [await sidebar(alex), await alex.js(`listOrder().join(' ')`)], ['Garden, My Tasks', put]);
 check('nobody else’s order is there', [await sam.js(`new Promise(function(r) { shared.listOrder(r, r); })`), sql(`select count(*) from public.list_orders`)], [null, '1']);
