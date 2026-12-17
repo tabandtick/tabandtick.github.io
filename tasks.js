@@ -1032,6 +1032,8 @@ function moveList(id, before) {
   var ids = $.map(lists, function(list) { return list.id === id ? null : list.id; }), at = before ? $.inArray(before, ids) : -1;
   ids.splice(at < 0 ? ids.length : at, 0, id);
   listOrder(ids);
+  var open = $('#cards .card.current')[0];
+  if (open) chosenTab(open.list); // on a phone, the list that's open stays open, though it's no longer first
   showLists();
 }
 

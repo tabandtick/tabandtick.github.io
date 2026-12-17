@@ -836,11 +836,13 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   const moves = () => js(`$('#cards .card').map(function() { return $(this).find('[data-list-do=left], [data-list-do=right]').filter(function() { return !this.hidden; }).map(function() { return $(this).text(); }).get().join('+') || '-'; }).get()`);
   check('(two lists, in Google’s order)', await order(), ['L1 L2', 'L1 L2', 'L1 L2']);
   check('the first list can move right, the last left', await moves(), ['Move right', 'Move left']);
+  await js(`localStorage.removeItem('tabandtick-tab'); showTabs(); true`); // never chosen: the first
   await click(...(await box(`cardFor('L1').find('.card-head .more')[0]`)).slice(0, 2));
   await click(...(await box(`cardFor('L1').find('[data-list-do=right]')[0]`)).slice(0, 2));
   await wait(150);
   check('Move right puts it after the next: its card, the sidebar and the phone’s tabs, its tasks with it', [await order(), await js(`cardFor('L1').find('.claire li').length === tasksWere`)],
     [['L2 L1', 'L2 L1', 'L2 L1'], true]);
+  check('...and on a phone the list that was open still is, though it’s no longer first', await js(`cardFor('L1').hasClass('current')`), true);
   check('...kept on this device, with focus on its menu button, and said', [await js('listOrder()'), await js(`document.activeElement === cardFor('L1').find('.card-head .more')[0]`), await js(`$('#announce').text()`), await moves()],
     [['L2', 'L1'], true, 'Moved right', ['Move right', 'Move left']]);
   await js(`lists = [{ id: 'L1', title: 'Test' }, { id: 'L2', title: 'Other' }, { id: 'L3', title: 'New' }]; showLists(); true`); // as Google gives them again
