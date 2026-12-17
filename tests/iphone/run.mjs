@@ -111,7 +111,9 @@ function xcodebuild(how, destination, env = {}) {
 const list = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '-j'], { encoding: 'utf8' }))[what];
 if (!await xcodebuild('build-for-testing', 'generic/platform=iOS Simulator')) process.exit(1);
 const runtime = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).pop();
-const phone = runtime.supportedDeviceTypes.filter(d => /^iPhone \d+$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop();
+const phones = runtime.supportedDeviceTypes.filter(d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name));
+const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones[0];
+if (!phone) { console.log('No iPhone for iOS ' + runtime.version + ': ' + runtime.supportedDeviceTypes.map(d => d.name).join(', ')); process.exit(1); }
 console.log(phone.name + ', iOS ' + runtime.version);
 device = execFileSync('xcrun', ['simctl', 'create', 'Tab & Tick test', phone.identifier, runtime.identifier], { encoding: 'utf8' }).trim();
 execFileSync('xcrun', ['simctl', 'bootstatus', device, '-b'], { stdio: 'ignore' });
