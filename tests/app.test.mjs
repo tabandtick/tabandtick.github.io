@@ -836,11 +836,13 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   const moves = () => js(`$('#cards .card').map(function() { return $(this).find('[data-list-do=left], [data-list-do=right]').filter(function() { return !this.hidden; }).map(function() { return $(this).text(); }).get().join('+') || '-'; }).get()`);
   check('(two lists, in Google’s order)', await order(), ['L1 L2', 'L1 L2', 'L1 L2']);
   check('the first list can move right, the last left', await moves(), ['Move right', 'Move left']);
+  await js(`localStorage.removeItem('tabandtick-tab'); showTabs(); true`); // never chosen: the first
   await click(...(await box(`cardFor('L1').find('.card-head .more')[0]`)).slice(0, 2));
   await click(...(await box(`cardFor('L1').find('[data-list-do=right]')[0]`)).slice(0, 2));
   await wait(150);
   check('Move right puts it after the next: its card, the sidebar and the phone’s tabs, its tasks with it', [await order(), await js(`cardFor('L1').find('.claire li').length === tasksWere`)],
     [['L2 L1', 'L2 L1', 'L2 L1'], true]);
+  check('...and on a phone the list that was open still is, though it’s no longer first', await js(`cardFor('L1').hasClass('current')`), true);
   check('...kept on this device, with focus on its menu button, and said', [await js('listOrder()'), await js(`document.activeElement === cardFor('L1').find('.card-head .more')[0]`), await js(`$('#announce').text()`), await moves()],
     [['L2', 'L1'], true, 'Moved right', ['Move right', 'Move left']]);
   await js(`lists = [{ id: 'L1', title: 'Test' }, { id: 'L2', title: 'Other' }, { id: 'L3', title: 'New' }]; showLists(); true`); // as Google gives them again
@@ -859,6 +861,96 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('dragging a list in the sidebar over the top half of another shows a line above it', await drag(2, 0, false), [true, 'drop-before', 0]);
   check('...and dropping it puts it there', await order(), ['L3 L2 L1', 'L3 L2 L1', 'L3 L2 L1']);
   check('dragging over the bottom half shows a line below, and drops it there', [await drag(0, 1, true), await order()], [[true, 'drop-after', 0], ['L2 L3 L1', 'L2 L3 L1', 'L2 L3 L1']]);
+
+  // By its heading, with a mouse
+  const title = l => box(`cardFor('${l}').find('.list-title')[0]`);
+  const line = () => js(`(function() { var l = $('#drop-line'), r = l[0].getBoundingClientRect(); return l.is(':visible') ? (r.width < r.height ? 'upright' : 'flat') : 'none'; })()`);
+  const slide = async (x, y, x2, y2) => { for (const i of [1, 2, 3, 4]) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (x2 - x) * i / 4, y: y + (y2 - y) * i / 4, button: 'left', buttons: 1 }); await wait(50); };
+  await js(`window.scrollTo(0, 0); true`);
+  let [tx, ty] = await title('L2'), over = await box(`cardFor('L3')[0]`);
+  await mouse('mousePressed', tx, ty);
+  await slide(tx, ty, over[0] + 60, ty + 5);
+  check('dragging a list by its heading shows an upright line beside the one it’s over, and picks no words', [await line(), await js(`cardFor('L2').hasClass('list-dragged')`), await js(`String(getSelection())`), await js(`$(document.activeElement).is('.list-title')`)], ['upright', true, '', false]);
+  await mouse('mouseReleased', over[0] + 60, ty + 5);
+  await wait(100);
+  check('...and dropping it puts it there, kept on this device', [await order(), await js('listOrder()'), await line(), await js(`$('.list-dragged, .dragging-list').length`)], [['L3 L2 L1', 'L3 L2 L1', 'L3 L2 L1'], ['L3', 'L2', 'L1'], 'none', 0]);
+  [tx, ty] = await title('L2'); over = await box(`cardFor('L3')[0]`);
+  await mouse('mousePressed', tx, ty);
+  await slide(tx, ty, over[0] - 60, ty);
+  await key('Escape');
+  await mouse('mouseReleased', over[0] - 60, ty);
+  check('Escape while dragging leaves it where it was', [(await order())[0], await line()], ['L3 L2 L1', 'none']);
+  await mouse('mousePressed', tx, ty);
+  await slide(tx, ty, over[0] + 60, ty);
+  const beside = await line();
+  await mouse('mouseReleased', over[0] + 60, ty);
+  check('...and so does dropping it beside where it is', [beside, (await order())[0]], ['none', 'L3 L2 L1']);
+  await click(tx, ty);
+  check('a click on the heading still puts the cursor in it, to rename it', await js(`document.activeElement === cardFor('L2').find('.list-title')[0]`), true);
+  await mouse('mousePressed', tx, ty);
+  await slide(tx, ty, over[0], ty);
+  await mouse('mouseReleased', over[0], ty);
+  check('...and while it’s being renamed, the mouse picks words and moves nothing', [(await order())[0], await js(`$('.list-dragged').length`)], ['L3 L2 L1', 0]);
+  await js(`document.activeElement.blur(); true`);
+  // One above another in a narrower window
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 640, height: 800, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  [tx, ty] = await title('L2'); over = await box(`cardFor('L3')[0]`);
+  await mouse('mousePressed', tx, ty);
+  await slide(tx, ty, tx, over[2] + 5);
+  const flat = await line();
+  await mouse('mouseReleased', tx, over[2] + 5);
+  await wait(100);
+  check('with lists one above another, the line is above or below, and it goes there', [flat, (await order())[0]], ['flat', 'L2 L3 L1']);
+
+  // On a phone, by holding its tab
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await js(`chooseTab('L3'); window.scrollTo(0, 0); true`);
+  await wait(300);
+  const finger = async (type, x, y) => { await cdp('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }); await wait(30); };
+  const tab = l => box(`$('#list-tabs .tab[data-list=${l}]')[0]`);
+  const on = () => js(`$('#list-tabs .tab.on').attr('data-list')`);
+  let [fx, fy] = await tab('L2'), far = (await tab('L1'))[0];
+  await finger('touchStart', fx, fy);
+  await wait(550);
+  check('holding a list’s tab lifts it', await js(`$('#list-tabs .list-held').attr('data-list')`), 'L2');
+  for (const x of [fx + 15, (fx + far) / 2, far + 10]) await finger('touchMove', x, fy);
+  await js(`showLists(); true`); // as when Google's answer comes meanwhile
+  check('...and moving then shows where it’ll go, though the lists are shown again meanwhile', [await line(), await js(`$('#list-tabs .list-dragged').attr('data-list')`)], ['upright', 'L2']);
+  await finger('touchEnd');
+  await wait(500);
+  check('...and lifting the finger puts it there, with the same list still open', [await order(), await on(), await line()], [['L3 L1 L2', 'L3 L1 L2', 'L3 L1 L2'], 'L3', 'none']);
+  [fx, fy] = await tab('L1');
+  await finger('touchStart', fx, fy);
+  await wait(550);
+  await finger('touchEnd');
+  await wait(500);
+  check('holding a tab without moving just opens its list', [await on(), (await order())[0], await js(`$('.list-held').length`)], ['L1', 'L3 L1 L2', 0]);
+  [fx, fy] = await tab('L3');
+  await finger('touchStart', fx, fy); await finger('touchEnd'); await wait(150);
+  check('a tap still does', await on(), 'L3');
+  far = (await tab('L2'))[0];
+  await finger('touchStart', fx, fy);
+  for (const x of [fx + 20, far]) await finger('touchMove', x, fy);
+  await wait(550);
+  await finger('touchEnd'); await wait(100);
+  check('a quick swipe along the tabs moves none', [(await order())[0], await line()], ['L3 L1 L2', 'none']);
+  await js(`window.listsWere = lists; lists = lists.concat($.map([4, 5, 6, 7, 8], function(n) { return { id: 'L' + n, title: 'Another list ' + n }; })); answerGet = function(path) { return /^lists\\/L\\d\\/tasks/.test(path) ? { items: [] } : null; }; showLists(); $('#list-tabs')[0].scrollLeft = 0; true`);
+  await wait(200);
+  [fx, fy] = await tab('L3');
+  await finger('touchStart', fx, fy);
+  await wait(550);
+  for (const x of [fx + 20, 200, 380]) await finger('touchMove', x, fy);
+  await wait(1500);
+  const along = await js(`$('#list-tabs')[0].scrollLeft > 100`);
+  await finger('touchEnd'); await wait(200);
+  check('held at the edge, the other tabs come into view, as far as the last', [along, (await order())[2]], [true, 'L1 L2 L4 L5 L6 L7 L8 L3']);
+  await js(`lists = listsWere; listOrder(['L2', 'L3', 'L1']); showLists(); true`);
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  check('(back in the order before)', await order(), ['L2 L3 L1', 'L2 L3 L1', 'L2 L3 L1']);
   await js(`hiddenLists(['L3']); showLists(); true`);
   await click(...(await box(`cardFor('L2').find('.card-head .more')[0]`)).slice(0, 2));
   await click(...(await box(`cardFor('L2').find('[data-list-do=right]')[0]`)).slice(0, 2));

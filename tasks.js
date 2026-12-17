@@ -905,6 +905,7 @@ function showTabs() {
   var cards = $('#cards .card'), want = chosenTab();
   if (!cards.filter(function() { return this.list === want; }).length) want = cards.length ? cards[0].list : null;
   cards.each(function() { $(this).toggleClass('current', this.list === want); });
+  if (listDrag && listDrag.tab) return; // the finger's on a tab: made again when it's let go
   $('#list-tabs').empty().append(cards.map(function() {
     var list = findList(this.list) || {}, on = this.list === want;
     return $('<button type="button" role="tab" class="tab"></button>').attr({ 'data-list': this.list, 'aria-selected': String(on) })
@@ -1031,7 +1032,15 @@ function moveList(id, before) {
   var ids = $.map(lists, function(list) { return list.id === id ? null : list.id; }), at = before ? $.inArray(before, ids) : -1;
   ids.splice(at < 0 ? ids.length : at, 0, id);
   listOrder(ids);
+  var open = $('#cards .card.current')[0];
+  if (open) chosenTab(open.list); // on a phone, the list that's open stays open, though it's no longer first
   showLists();
+}
+
+// Puts a list just before another, or just after it.
+function moveBeside(id, other, after) {
+  var next = after ? lists[$.inArray(findList(other), lists) + 1] : findList(other);
+  moveList(id, next ? next.id : null);
 }
 
 // Moves a list's card past the card beside it, -1 to the left and 1 to the right. Hidden
@@ -1039,11 +1048,7 @@ function moveList(id, before) {
 function moveCard(card, by) {
   var cards = $('#cards .card'), other = cards[cards.index(card) + by];
   if (!other) return;
-  if (by < 0) moveList(card[0].list, other.list);
-  else {
-    var next = lists[$.inArray(findList(other.list), lists) + 1];
-    moveList(card[0].list, next ? next.id : null);
-  }
+  moveBeside(card[0].list, other.list, by > 0);
   card.find('.card-head .more').focus();
   announce(by < 0 ? 'Moved left' : 'Moved right');
 }

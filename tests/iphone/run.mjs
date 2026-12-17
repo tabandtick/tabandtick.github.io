@@ -1,0 +1,142 @@
+// Tries the page with real touches in an iPhone simulator, as Chrome's touches aren't quite
+// Safari's. It's for GitHub's Macs (.github/workflows/iphone-test.yml): it's heavy.
+//
+//   node tests/iphone/run.mjs <folder for the screenshots>      (Node 22 or later, and Xcode)
+//
+// It serves the page with made-up lists in an app that's only a web view (Host), and
+// Tests/Tests.swift touches it. The page says what its tabs are whenever they change.
+import { createServer } from 'node:http';
+import { spawn, spawnSync, execFileSync } from 'node:child_process';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url)), repo = dirname(dirname(here));
+const out = resolve(process.argv[2] || 'iphone-test');
+mkdirSync(out, { recursive: true });
+
+// ---- The page, as in the phone app, with made-up lists in place of Google's
+
+const before = `<script>
+localStorage.clear();
+localStorage.setItem('tabandtick-logged-out', '1');
+window.tabandtickApp = { platform: 'ios', version: '1.1.5', post: function() {} };
+function tell(what, x) { navigator.sendBeacon('/test/' + what, x); }
+addEventListener('error', function(e) { tell('error', e.message); });
+document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
+</script>`;
+const after = `<script>addEventListener('load', function() { setTimeout(function() {
+  var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
+  var LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
+  window.send = function(method, path, body, done) {
+    var m = path.match(/lists\\/([^/?]+)\\/tasks/), answer = body || {};
+    if (path.indexOf('users/@me/lists?') === 0) answer = { items: LISTS };
+    else if (path === 'users/@me/lists/@default') answer = LISTS[0];
+    else if (m && method === 'GET') answer = { items: /showCompleted=true/.test(path) ? [] : ['One', 'Two', 'Three'].map(function(n, i) {
+      return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: '000' + i, updated: new Date().toISOString() };
+    }) };
+    setTimeout(function() { if (done) done(answer); }, 5);
+  };
+  auth.token = function() { return null; };
+  cloud.reminders = function(email, body, done) { if (done) done({ on: true, at: 540, allowed: true }); };
+  window.currentAccount = function() { return 'alex@example.com'; };
+  shared.start = function(done) { if (done) done(); };
+  loggedOut(false);
+  showHome(false);
+  start();
+  var said = '';
+  setInterval(function() {
+    var now = JSON.stringify({
+      tabs: $('#list-tabs .tab[data-list]').map(function() {
+        var r = this.getBoundingClientRect();
+        return { list: $(this).attr('data-list'), on: $(this).hasClass('on'), held: $(this).hasClass('list-held'), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      }).get(),
+      line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
+    });
+    if (now !== said) tell('page', said = now);
+  }, 100);
+}, 500); });</script>`;
+
+let page = null, lineSeen = false, heldSeen = false;
+const steps = {}, errors = [];
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const server = createServer((req, res) => {
+  const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname), asked = url.search.slice(1);
+  if (path.startsWith('/test/')) {
+    let body = '';
+    req.on('data', d => body += d).on('end', () => {
+      let answer = '';
+      if (path === '/test/page') { page = JSON.parse(body); lineSeen ||= page.line; heldSeen ||= page.tabs.some(t => t.held); }
+      else if (path === '/test/error') errors.push(body);
+      else if (path === '/test/log') console.log('  (' + body + ')');
+      else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }
+      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], tabs: undefined })); }
+      res.end(answer);
+    });
+    return;
+  }
+  const file = join(repo, path === '/' ? 'index.html' : path);
+  if (!file.startsWith(repo) || !existsSync(file) || !extname(file)) { res.writeHead(404); return res.end(); }
+  let body = readFileSync(file);
+  if (path === '/') body = String(body).replace('<head>', '<head>' + before).replace('</body>', after + '</body>');
+  res.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Content-Security-Policy': "default-src 'self' 'unsafe-inline' data:" }); // nothing goes to Google
+  res.end(body);
+});
+const order = step => (steps[step]?.tabs || []).map(t => t.list + (t.on ? '*' : '')).join(' ') + ' ';
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+
+// ---- The build first, and then the simulator: never both at once
+
+let device = null, running = null;
+process.on('exit', () => {
+  if (running) running.kill('SIGKILL');
+  if (device) { spawnSync('xcrun', ['simctl', 'shutdown', device]); spawnSync('xcrun', ['simctl', 'delete', device]); }
+});
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
+
+function xcodebuild(how, destination, env = {}) {
+  return new Promise(done => {
+    let log = '';
+    running = spawn('xcodebuild', [how, '-project', 'T.xcodeproj', '-scheme', 'Tests', '-destination', destination, '-derivedDataPath', join(out, '..', 'iphone-test-build')],
+      { cwd: here, env: { ...process.env, ...env } });
+    for (const s of [running.stdout, running.stderr]) s.on('data', d => { log += d; });
+    running.on('exit', code => {
+      running = null;
+      if (code) console.log(log.split('\n').filter(l => /error:|FAILED|failed/.test(l)).join('\n') || log.slice(-3000));
+      done(code === 0);
+    });
+  });
+}
+
+const list = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '-j'], { encoding: 'utf8' }))[what];
+if (!await xcodebuild('build-for-testing', 'generic/platform=iOS Simulator')) process.exit(1);
+const runtime = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).pop();
+const phones = runtime.supportedDeviceTypes.filter(d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name));
+const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones[0];
+if (!phone) { console.log('No iPhone for iOS ' + runtime.version + ': ' + runtime.supportedDeviceTypes.map(d => d.name).join(', ')); process.exit(1); }
+console.log(phone.name + ', iOS ' + runtime.version);
+device = execFileSync('xcrun', ['simctl', 'create', 'Tab & Tick test', phone.identifier, runtime.identifier], { encoding: 'utf8' }).trim();
+execFileSync('xcrun', ['simctl', 'bootstatus', device, '-b'], { stdio: 'ignore' });
+const ran = await xcodebuild('test-without-building', 'id=' + device, { TEST_RUNNER_PORT: String(server.address().port), TEST_RUNNER_OUT: out });
+
+// ---- What came of it
+
+let failed = 0;
+function check(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) failed++;
+  console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '\n  got  ' + JSON.stringify(got) + '\n  want ' + JSON.stringify(want)));
+}
+const at = step => [order(step).trim(), steps[step]?.heldSeen, steps[step]?.lineSeen];
+check('the touches were all made', ran, true);
+check('(the lists, in Google’s order)', order('start').trim(), 'L1* L2 L3 L4 L5');
+check('holding a tab and moving it right puts it there, showing a line on the way', at('dragged-to-the-end'), ['L2 L3 L1* L4 L5', true, true]);
+check('...and left, without opening it', at('dragged-to-the-start'), ['L3 L2 L1* L4 L5', true, true]);
+check('holding a tab without moving only opens it', at('held-only'), ['L3 L2* L1 L4 L5', true, false]);
+check('a quick swipe along the tabs scrolls them, and moves none', [at('swiped-along'), steps['swiped-along']?.scrolled > 20], [['L3 L2* L1 L4 L5', false, false], true]);
+check('a tap opens a list', at('tapped'), ['L3* L2 L1 L4 L5', false, false]);
+check('held at the edge, the rest come into view, as far as the last', at('held-at-the-edge'), ['L2 L1 L4 L5 L3*', true, true]);
+check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
+check('no page errors', errors, []);
+console.log(failed ? failed + ' failed' : 'all passed');
+process.exit(failed ? 1 : 0);
