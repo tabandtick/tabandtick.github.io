@@ -816,9 +816,10 @@ document.addEventListener('pointerup', dragEnd);
 
 // ---- Dragging a whole list to another place, on this device (see moveList): by its
 // heading with a mouse, or on a phone by holding its tab and then moving, as in Google
-// Tasks' app. A line shows where it'll go. In the sidebar it's dragged by its name: below.
+// Tasks' app. It goes where the pointer does, and a line shows where it'll be put. In the
+// sidebar it's dragged by its name: below.
 
-var listDrag = null; // { el: the card or tab, tab: whether it's a tab, x, y, moved, place }
+var listDrag = null; // { el: the card or tab, tab: whether it's a tab, x, y, fromX, fromY, moved, place }
 
 // Lists as they're dragged among: the cards side by side, or the phone's tabs
 function dragAmong(d) {
@@ -827,18 +828,39 @@ function dragAmong(d) {
 
 function dragId(el) { return el.list || $(el).attr('data-list'); }
 
+// Where a list is, or for the one being dragged, the place it left
+function dragBox(d, el) {
+	var r = el.getBoundingClientRect();
+	if (el !== d.el || !d.dx && !d.dy) return r;
+	return { left: r.left - d.dx, right: r.right - d.dx, top: r.top - d.dy, bottom: r.bottom - d.dy, width: r.width, height: r.height };
+}
+
+// The dragged list follows the pointer: a card anywhere, a tab along its row
+function followPointer() {
+	var d = listDrag;
+	if (d.tab) {
+		d.dx = d.x - d.fromX + $('#list-tabs')[0].scrollLeft - d.scrolledX;
+		d.dy = 0;
+		d.el.style.transform = 'translateX(' + d.dx + 'px) scale(1.06)';
+	} else {
+		d.dx = d.x - d.fromX + window.scrollX - d.scrolledX;
+		d.dy = d.y - d.fromY + window.scrollY - d.scrolledY;
+		d.el.style.transform = 'translate(' + d.dx + 'px, ' + d.dy + 'px)';
+	}
+}
+
 // Where the list would go: beside which other, or null where it is already
 function listPlace(d) {
 	var all = dragAmong(d), from = all.index(d.el), best = null, near = Infinity;
 	all.each(function(i) { // the one under the pointer, or the nearest
-		var r = this.getBoundingClientRect();
+		var r = dragBox(d, this);
 		var away = Math.max(r.left - d.x, d.x - r.right, 0) + (d.tab ? 0 : Math.max(r.top - d.y, d.y - r.bottom, 0));
 		if (away < near) { near = away; best = { el: this, at: i, box: r }; }
 	});
 	if (!best || best.at === from) return null;
 	// One above another, in a narrow window: above or below it. Otherwise left or right.
-	var first = all[0].getBoundingClientRect();
-	best.stacked = !d.tab && all.toArray().every(function(el) { return Math.abs(el.getBoundingClientRect().left - first.left) < 2; });
+	var first = dragBox(d, all[0]);
+	best.stacked = !d.tab && all.toArray().every(function(el) { return Math.abs(dragBox(d, el).left - first.left) < 2; });
 	best.after = best.stacked ? d.y > best.box.top + Math.min(best.box.height / 2, 200) : d.x > best.box.left + best.box.width / 2;
 	if (best.at + (best.after ? 1 : -1) === from) return null; // beside it there already
 	return best;
@@ -859,7 +881,8 @@ function scrollLists() {
 	var by = d.x < box.left + 40 ? -8 : d.x > box.right - 40 ? 8 : 0;
 	if (!by) return;
 	if (d.tab) strip.scrollLeft += by;
-	else window.scrollBy(by, 0);
+	else window.scrollTo(Math.min(window.scrollX + by, Math.max(d.furthest, window.scrollX)), window.scrollY); // no further than the lists go
+	followPointer();
 	showListPlace();
 }
 
@@ -871,10 +894,14 @@ function listDragMove(x, y) {
 		d.moved = true;
 		if ($.contains(document.getElementById('cards'), document.activeElement)) document.activeElement.blur(); // saves what's being typed
 		closeMenu();
+		d.scrolledX = d.tab ? $('#list-tabs')[0].scrollLeft : window.scrollX;
+		d.scrolledY = window.scrollY;
+		d.furthest = document.documentElement.scrollWidth - window.innerWidth; // before the card's moved, which can widen the page
 		$(d.el).addClass('list-dragged');
 		$('body').addClass('dragging-list');
 		d.timer = setInterval(scrollLists, 16);
 	}
+	followPointer();
 	showListPlace();
 }
 
@@ -885,7 +912,7 @@ function listDragEnd(drop) {
 	listDrag = null;
 	clearInterval(d.timer);
 	$('#drop-line').hide().css('height', '');
-	$(d.el).removeClass('list-dragged list-held');
+	$(d.el).removeClass('list-dragged list-held').css('transform', '');
 	$('body').removeClass('dragging-list');
 	var id = dragId(d.el), p = d.place;
 	if (drop && d.moved && p && findList(id) && findList(dragId(p.el))) {
@@ -1104,7 +1131,7 @@ $(document).ready(function() {
 			return;
 		}
 		if (pressed && (Math.abs(event.clientX - pressed.x) >= 5 || Math.abs(event.clientY - pressed.y) >= 5)) {
-			if ($('#cards .card:visible').length > 1 && $.contains(document, pressed.card)) listDrag = { el: pressed.card, tab: false };
+			if ($('#cards .card:visible').length > 1 && $.contains(document, pressed.card)) listDrag = { el: pressed.card, tab: false, fromX: pressed.x, fromY: pressed.y };
 			pressed = null;
 		}
 		if (listDrag && !listDrag.tab) listDragMove(event.clientX, event.clientY);
@@ -1130,7 +1157,7 @@ $(document).ready(function() {
 			var x = tabHold.x, y = tabHold.y;
 			tabHold = null;
 			if (!$.contains(document, tab)) return; // the lists were shown again meanwhile
-			listDrag = { el: tab, tab: true, x: x, y: y, fromX: x };
+			listDrag = { el: tab, tab: true, x: x, y: y, fromX: x, fromY: y };
 			tabHeldUntil = Date.now() + 60000;
 			$(tab).addClass('list-held');
 			if (navigator.vibrate) navigator.vibrate(10);

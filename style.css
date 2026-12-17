@@ -1677,7 +1677,10 @@ li.dragging {
 
 /* A list dragged by its heading, or on a phone by its tab */
 .card.list-dragged {
-  opacity: 0.5;
+  position: relative;
+  z-index: 2; /* under the line that shows where it'll go */
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
 }
 
 body.dragging-list,
@@ -2215,7 +2218,10 @@ dialog input:focus {
   }
 
   #list-tabs .tab.list-dragged {
-    opacity: 0.5;
+    position: relative;
+    z-index: 1;
+    opacity: 0.85;
+    transition: none; /* it keeps up with the finger */
   }
 
   #list-tabs .tab.on {
