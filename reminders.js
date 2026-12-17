@@ -244,6 +244,8 @@ var reminders = (function() {
       $.each(copy.tasks[list.id] || [], function(j, t) {
         var day = (t.due || '').slice(0, 10), title = $.trim(t.title || '');
         if (day && title && day <= soon) due.push({ list: list.id, listTitle: list.title || '', task: t.id, title: title.slice(0, 200), day: day });
+        var by = deadlineDay(t.deadline); // on its deadline's day too, unless that's the same day
+        if (by && by !== day && title && by <= soon) due.push({ list: list.id, listTitle: list.title || '', task: t.id, title: title.slice(0, 200), day: by, deadline: true });
       });
     });
     savedFor = { email: copy.email, due: due };

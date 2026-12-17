@@ -1645,11 +1645,13 @@ li.menu-open .menu {
 }
 
 /* ...so a task's date is only shown if it's overdue */
-.card[data-sorted='date'] .claire .when:not(.overdue) {
+.card[data-sorted='date'] .claire .when:not(.overdue),
+.card[data-sorted='deadline'] .claire .until:not(.overdue) {
   display: none;
 }
 
-.card[data-sorted='date'] .claire .meta:not(:has(.overdue, .preview:not(:empty))) {
+.card[data-sorted='date'] .claire .meta:not(:has(.overdue, .preview:not(:empty), .until:not(:empty))),
+.card[data-sorted='deadline'] .claire .meta:not(:has(.overdue, .preview:not(:empty), .when:not(:empty))) {
   display: none !important; /* over renderMeta's */
 }
 

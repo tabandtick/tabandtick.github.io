@@ -42,7 +42,7 @@ function remind() {
     if (due.length <= ALONE) {
       due.forEach(function(t) {
         chrome.notifications.create('task ' + JSON.stringify([t.email, t.list, t.task]), {
-          type: 'basic', iconUrl: 'icons/icon-128.png', title: t.title, message: 'Due today' + (t.listTitle ? ' · ' + t.listTitle : ''), priority: 1
+          type: 'basic', iconUrl: 'icons/icon-128.png', title: t.title, message: (t.deadline ? 'Deadline today' : 'Due today') + (t.listTitle ? ' · ' + t.listTitle : ''), priority: 1
         });
       });
     } else {

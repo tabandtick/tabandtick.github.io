@@ -2118,13 +2118,13 @@ function sortRows(card, now, mine) {
     var last = families[families.length - 1];
     if ($(this).hasClass('subtask') && last) return last.rows.push(this);
     var todo = $(this).children('.todo');
-    var family = { rows: [this], at: families.length, title: todo.val(), due: current(todo).due || '', position: todo[0].position || '' };
+    var family = { rows: [this], at: families.length, title: todo.val(), due: (how === 'deadline' ? current(todo).deadline : current(todo).due) || '', position: todo[0].position || '' };
     family.made = !!todo.attr('id') && (how !== 'mine' || !!family.position);
     dated = dated || !!family.due;
     families.push(family);
   });
   var sorted = $.grep(families, function(f) { return f.made; }).sort(function(a, b) {
-    if (how === 'date' && a.due !== b.due) return !a.due ? 1 : !b.due ? -1 : a.due < b.due ? -1 : 1;
+    if ((how === 'date' || how === 'deadline') && a.due !== b.due) return !a.due ? 1 : !b.due ? -1 : a.due < b.due ? -1 : 1;
     if (how === 'title' && !a.title !== !b.title) return a.title ? -1 : 1; // no title last
     if (how === 'mine' && a.position !== b.position) return a.position < b.position ? -1 : 1;
     return (how === 'title' && byTitle.compare(a.title, b.title)) || a.at - b.at;
@@ -2139,11 +2139,11 @@ function sortRows(card, now, mine) {
       if (caret && caret[0] != null) active.setSelectionRange(caret[0], caret[1]);
     }
   }
-  if (how !== 'date' || !dated) return;
-  var group = null;
+  if ((how !== 'date' && how !== 'deadline') || !dated) return;
+  var group = null, none = how === 'date' ? 'No date' : 'No deadline';
   $.each(sorted, function(i, f) { // a heading over each day, as in Google Tasks: overdue ones under Past
     if (!f.made) return;
-    var name = !f.due ? 'No date' : f.due < today ? 'Past' : groupName(f.due);
+    var name = !f.due ? none : f.due < today ? 'Past' : groupName(f.due);
     if (name !== group) $(f.rows[0]).attr('data-group', group = name);
   });
 }

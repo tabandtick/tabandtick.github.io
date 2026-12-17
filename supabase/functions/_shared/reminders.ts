@@ -11,7 +11,7 @@ import { allLists, type Ask } from './keys.ts';
 import type { Device, Message, Outcome } from './push.ts';
 
 export type Claimed = Device & { id: string; google_sub: string | null; day: string };
-export type DueTask = { list: string; listTitle: string; task: string; title: string };
+export type DueTask = { list: string; listTitle: string; task: string; title: string; deadline?: true };
 
 export type Deps = {
   claim: (howMany: number) => Promise<Claimed[]>;
@@ -33,8 +33,17 @@ function nextDay(day: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+// A deadline as Google has it, { date: { year, month, day } }, as a day (YYYY-MM-DD)
+function deadlineDay(deadline: any): string {
+  const d = deadline?.date;
+  if (!d?.year || !d?.month || !d?.day) return '';
+  return String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
+}
+
 // The open tasks due that day (YYYY-MM-DD), in every list, or null if Google couldn't
-// be asked. Google keeps a task's date as midnight UTC.
+// be asked. Google keeps a task's date as midnight UTC. Then those whose deadline is that
+// day: Google can't be asked for those alone, so each list's open tasks are asked for by
+// id and deadline only, and just the ones it's the day for are read, for their titles.
 export async function dueTasks(ask: Ask, day: string): Promise<DueTask[] | null> {
   const all = await allLists(ask);
   if (!('lists' in all)) return null;
@@ -52,6 +61,22 @@ export async function dueTasks(ask: Ask, day: string): Promise<DueTask[] | null>
       }
       page = answer.body?.nextPageToken || '';
     } while (page);
+    const have = new Set(due.map((t) => t.task));
+    do {
+      const answer = await ask('GET', 'lists/' + enc(list.id) + '/tasks?maxResults=100&showCompleted=false&showHidden=false&showAssigned=true' +
+        '&fields=' + enc('items(id,deadline),nextPageToken') + (page ? '&pageToken=' + enc(page) : ''));
+      if (answer.status === 404) break;
+      if (answer.status !== 200) return null;
+      for (const t of answer.body?.items || []) {
+        if (deadlineDay(t.deadline) !== day || have.has(t.id)) continue;
+        const one = await ask('GET', 'lists/' + enc(list.id) + '/tasks/' + enc(t.id) + '?fields=' + enc('id,title,status'));
+        if (one.status === 404) continue;
+        if (one.status !== 200) return null;
+        const title = (one.body?.title || '').trim();
+        if (title && one.body?.status !== 'completed') due.push({ list: list.id, listTitle: list.title, task: t.id, title, deadline: true });
+      }
+      page = answer.body?.nextPageToken || '';
+    } while (page);
   }
   return due;
 }
@@ -60,7 +85,7 @@ export async function dueTasks(ask: Ask, day: string): Promise<DueTask[] | null>
 export function messagesFor(due: DueTask[], day: string): Message[] {
   const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   if (due.length <= ALONE) {
-    return due.map((t) => ({ title: cut(t.title, 200), body: 'Due today' + (t.listTitle ? ' · ' + cut(t.listTitle, 100) : ''), tag: 'task-' + t.task, list: t.list, task: t.task }));
+    return due.map((t) => ({ title: cut(t.title, 200), body: (t.deadline ? 'Deadline today' : 'Due today') + (t.listTitle ? ' · ' + cut(t.listTitle, 100) : ''), tag: 'task-' + t.task, list: t.list, task: t.task }));
   }
   const named = due.slice(0, 3).map((t) => cut(t.title, 60)).join(', ');
   const lists = new Set(due.map((t) => t.list));
