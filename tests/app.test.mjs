@@ -101,7 +101,7 @@ await js(`
     };
     var got = method === 'GET' && window.answerGet && answerGet(path); // a test's own answer
     if (got) return setTimeout(function() { if (done) done(got); }, 10);
-    if (method === 'PATCH') return setTimeout(function() { if (window.refuse) { if (failed) failed(500); } else if (done) done(body); }, window.patchDelay || 10); // saving a change
+    if (method === 'PATCH') return setTimeout(function() { if (window.noDeadline && body && body.deadline) { if (failed) failed(400); } else if (window.refuse) { if (failed) failed(500); } else if (done) done(body); }, window.patchDelay || 10); // saving a change
     if (method === 'DELETE') return setTimeout(function() {
       var gone = path.split('/').pop();
       server = server.filter(function(t) { return t.id !== gone; });
@@ -603,6 +603,32 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   check('the calendar chip’s button takes the tap, to open the picker, but on an iPhone or iPad (where it can’t) the date field does', [here, await tapped()], ['button', 'date field']);
   await js(`document.documentElement.classList.remove('ios'); true`);
 }
+// A deadline: Google's second date, the day a task must be done by
+{
+  const dl = () => js(`(function() { var r = $(${bravo}); return [r.find('.deadline-label').text(), r.find('.until').text(), r.find('.clear-deadline').is(':visible')]; })()`);
+  const set = day => js(`$(${bravo}).find('.deadline').val('${day}').trigger('change'); saveTask($(${bravo}).children('.todo')); true`);
+  check('a task without a deadline offers to add one', await dl(), ['Add deadline', '', false]);
+  await js(`window.deadlinesSent = []; window.sendWas = send; send = function(method, path, body) { if (body && 'deadline' in body) deadlinesSent.push(method + ' ' + JSON.stringify(body.deadline)); return sendWas.apply(this, arguments); }; true`);
+  await set('2027-03-05');
+  await wait(500);
+  const name = 'Deadline: ' + await js(`dayName('2027-03-05')`);
+  check('choosing a day shows it on its chip and under the task, and sends it as Google has it', [await dl(), await js('deadlinesSent'), await js(`$(${bravo}).find('.due').val()`)],
+    [[name, name, true], ['PATCH {"date":{"year":2027,"month":3,"day":5}}'], '2027-03-02']);
+  await set('2020-01-01');
+  await wait(300);
+  check('one that’s gone by is red', await js(`[$(${bravo}).find('.until').hasClass('overdue'), $(${bravo}).find('.pick-deadline').hasClass('overdue')]`), [true, true]);
+  await click(...(await box(`$(${bravo}).find('.clear-deadline')[0]`)).slice(0, 2));
+  await js(`saveTask($(${bravo}).children('.todo')); true`);
+  await wait(500);
+  check('the cross clears it, at Google too, and the details stay', [await dl(), (await js('deadlinesSent')).pop(), await shown(`$(${bravo}).children('.details')`), (await s()).focus], [['Add deadline', '', false], 'PATCH null', true, 'TEXTAREA:Bravo']);
+  await js(`window.noDeadline = true; true`);
+  await set('2027-04-01');
+  await wait(300);
+  check('a deadline Google won’t take, as for a repeating task, comes off again, saying so', [await dl(), await js(`$('#message span').text()`), await js(`isUnsaved($(${bravo}).children('.todo'))`)],
+    [['Add deadline', '', false], 'Google Tasks wouldn’t take that deadline. A repeating task can’t have one.', false]);
+  check('a deadline is read from Google’s task', await js(`(function() { var r = taskRow({ id: 'dl1', title: 'Report', deadline: { date: { year: 2027, month: 1, day: 9 } } }, cardFor(lists[0].id)); return [r.find('.deadline').val(), current(r.children('.todo')).deadline, r.find('.until').text() === 'Deadline: ' + dayName('2027-01-09')]; })()`), ['2027-01-09', '2027-01-09', true]);
+  await js(`window.noDeadline = false; send = sendWas; hideMessage(); true`);
+}
 const [nx, ny] = await box(`$(${bravo}).find('.notes')[0]`);
 await click(nx, ny);
 await cdp('Input.insertText', { text: 'Some notes' });
@@ -618,10 +644,10 @@ await js(`setValues($(${bravo}).children('.todo'), { title: 'Bravo', notes: '', 
 await js(`var t = $(${rowOf('Bravo')}).children('.todo'); t[0].lastTitle = 'Bravo'; setValues(t, { title: '', notes: 'Some notes', due: dayFrom(0) }); t.setCursorPosition(0); true`);
 await key('Backspace');
 check('Backspace deletes it rather than joining it', [(await s()).order, (await s()).focus], ['Alpha Charlie -Sub Delta', 'TEXTAREA:Alpha']);
-check('...leaving the task above as it was', await js(`current($(${rowOf('Alpha')}).children('.todo'))`), { title: 'Alpha', notes: '', due: '' });
+check('...leaving the task above as it was', await js(`current($(${rowOf('Alpha')}).children('.todo'))`), { title: 'Alpha', notes: '', due: '', deadline: '' });
 await key('z', ['meta']);
 check('Cmd+Z brings it back, title and all', [(await s()).order, await js(`current($(${rowOf('Bravo')}).children('.todo'))`)],
-  ['Alpha Bravo Charlie -Sub Delta', { title: 'Bravo', notes: 'Some notes', due: today }]);
+  ['Alpha Bravo Charlie -Sub Delta', { title: 'Bravo', notes: 'Some notes', due: today, deadline: '' }]);
 await js(`var t = $(${rowOf('Bravo')}).children('.todo'); setValues(t, { title: 'Bravo', notes: '', due: '' }); t[0].saved = current(t); $('#message').hide(); true`);
 await js(`focusRow('Alpha')`);
 await key('Enter');
@@ -3095,7 +3121,7 @@ await js(`localStorage.clear(); true`);
   await wait(800);
   check('without a connection, a task moved to another list goes there, with its subtasks', await keptLists(), ['Shopping: Milk', 'Work: Bread -Brown Call Sam']);
   check('...with its notes and date, saying so, with no “Could not”', [await js(`current(${row('Bread')})`), await js(`$('#message span').text()`)],
-    [{ title: 'Bread', notes: 'Rye', due: '2027-01-05' }, 'Moved to Work.']);
+    [{ title: 'Bread', notes: 'Rye', due: '2027-01-05', deadline: '' }, 'Moved to Work.']);
   check('...and waits to be moved at Google, kept in the browser', (await waits()).changes.map(c => [c.list, c.id, c.move]),
     [['K1', 'kb', '?destinationTasklist=K2'], ['K1', 'kc', '?destinationTasklist=K2&parent=kb']]);
   await cdp('Page.reload');

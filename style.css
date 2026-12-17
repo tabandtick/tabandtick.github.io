@@ -1390,13 +1390,19 @@ li.no-notes .notes-line {
   margin-right: 10px;
 }
 
-.when:empty {
+.when:empty,
+.until:empty {
   display: none;
 }
 
-.when.overdue {
+.when.overdue,
+.until.overdue {
   color: var(--red);
   font-weight: 600;
+}
+
+.until {
+  margin-right: 10px;
 }
 
 /* While a task is being edited, its details show under it instead of the summary */
@@ -1488,15 +1494,26 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
   color: var(--red);
 }
 
-.pick-date {
+.pick-date,
+.pick-deadline {
   padding: 0 9px;
+}
+
+.dates.deadlines {
+  padding-top: 0;
+}
+
+/* A shared list's tasks are matched by Tab & Tick's server, which keeps no deadlines */
+.card.shared .deadlines {
+  display: none;
 }
 
 .pick-label:empty {
   display: none;
 }
 
-.clear-due {
+.clear-due,
+.clear-deadline {
   padding: 0 10px;
   color: var(--muted);
   font-size: 16px;
@@ -1507,7 +1524,8 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
   position: relative;
 }
 
-.due {
+.due,
+.deadline {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1516,7 +1534,8 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
   pointer-events: none;
 }
 
-.ios .due {
+.ios .due,
+.ios .deadline {
   pointer-events: auto;
 }
 
@@ -2020,6 +2039,7 @@ dialog input:focus {
   ul.list .todo,
   ul.list .notes,
   ul.list .due,
+  ul.list .deadline,
   dialog input {
     font-size: 16px;
   }
