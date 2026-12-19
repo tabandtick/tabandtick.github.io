@@ -13,7 +13,14 @@ import type { Device, Message, Outcome } from './push.ts';
 export type Claimed = Device & { id: string; google_sub: string | null; day: string };
 export type DueTask = { list: string; listTitle: string; task: string; title: string; deadline?: true };
 
+// A task with a time of its own, due on a device now: see task_reminders
+export type ClaimedTask = Device & { id: string; reminder: string; google_sub: string | null; tasklist: string; task: string; at_minute: number; day: string };
+
 export type Deps = {
+  claimTimed?: (howMany: number) => Promise<ClaimedTask[]>;
+  againTimed?: (pairs: { reminder: string; id: string }[]) => PromiseLike<unknown>; // not sent: try again in a minute
+  dropTimed?: (reminders: string[]) => PromiseLike<unknown>; // the task is gone, or done
+  timed?: (sub: string) => Promise<string[]>; // the account's tasks that have a time of their own
   claim: (howMany: number) => Promise<Claimed[]>;
   again: (ids: string[]) => PromiseLike<unknown>;  // not sent: try again in a minute
   forget: (ids: string[]) => PromiseLike<unknown>; // the device no longer takes them
@@ -117,7 +124,9 @@ export async function sendDue(d: Deps): Promise<{ sent: number; devices: number 
       const due = await read(d, sub, day).catch((error) => { console.error('reminders read', error); return undefined; });
       if (due === undefined) { await d.again(group.map((c) => c.id)); continue; } // Google busy
       if (due === null) continue; // no permission: logging in again gives it back
-      const messages = messagesFor(due, day);
+      // A task with a time of its own is reminded of then, not now (its deadline still is)
+      const own = new Set(d.timed ? await d.timed(sub).catch(() => [] as string[]) : []);
+      const messages = messagesFor(due.filter((t) => t.deadline || !own.has(t.task)), day);
       const gone: string[] = [], retry: string[] = [];
       for (const device of group) {
         let fails = 0;
@@ -136,21 +145,79 @@ export async function sendDue(d: Deps): Promise<{ sent: number; devices: number 
   return { sent, devices };
 }
 
-// That account's tasks due that day: null if the server hasn't its permission, and an
-// error if Google couldn't be asked
-async function read(d: Deps, sub: string, day: string): Promise<DueTask[] | null> {
+// Sends the reminders of tasks with a time of their own, whose time has come. Each task
+// is read from Google Tasks first: only one still open and due that day is reminded of.
+// One that's gone or done loses its time.
+export async function sendTimed(d: Deps): Promise<{ sent: number; devices: number }> {
+  let sent = 0, devices = 0;
+  if (!d.claimTimed) return { sent, devices };
+  const time = (minute: number) => String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0');
+  for (;;) {
+    if (d.until && Date.now() > d.until) break;
+    const claimed = await d.claimTimed(50);
+    if (!claimed.length) break;
+    devices += claimed.length;
+    const groups = new Map<string, ClaimedTask[]>();
+    for (const c of claimed) {
+      const key = c.reminder + ' ' + c.day;
+      groups.set(key, [...(groups.get(key) || []), c]);
+    }
+    const asks = new Map<string, Ask | null>();
+    for (const group of groups.values()) {
+      const { google_sub: sub, day, tasklist, task, reminder, at_minute } = group[0];
+      const pairs = group.map((c) => ({ reminder, id: c.id }));
+      if (!sub) continue;
+      if (!asks.has(sub)) asks.set(sub, await asker(d, sub));
+      const ask = asks.get(sub);
+      if (!ask) continue; // no permission: logging in again gives it back
+      const answer = await ask('GET', 'lists/' + enc(tasklist) + '/tasks/' + enc(task) + '?fields=' + enc('id,title,status,due,deleted,hidden'))
+        .catch((error) => { console.error('reminders read', error); return null; });
+      if (!answer || (answer.status !== 200 && answer.status !== 404)) {
+        if (answer && (answer.status === 401 || answer.status === 403)) continue;
+        await d.againTimed?.(pairs); // Google busy
+        continue;
+      }
+      const t = answer.status === 200 ? answer.body : null;
+      if (!t || t.deleted || t.hidden || t.status === 'completed') { await d.dropTimed?.([reminder]); continue; }
+      const title = (t.title || '').trim();
+      if (!title || (t.due || '').slice(0, 10) !== day) continue; // due another day: not today
+      const message: Message = { title: title.length > 200 ? title.slice(0, 199) + '…' : title, body: 'Due today at ' + time(at_minute), tag: 'task-' + task, list: tasklist, task };
+      const gone: string[] = [], retry: { reminder: string; id: string }[] = [];
+      for (const device of group) {
+        const outcome = await d.send(device, message).catch((error) => { console.error('reminders send', error); return 'failed' as const; });
+        if (outcome === 'gone') gone.push(device.id);
+        if (outcome === 'failed') retry.push({ reminder, id: device.id });
+        if (outcome === 'sent') sent++;
+      }
+      if (gone.length) await d.forget(gone);
+      if (retry.length) await d.againTimed?.(retry);
+    }
+  }
+  return { sent, devices };
+}
+
+// Asks Google as that account, with a new token once if the kept one was revoked and
+// allowed again: null if the server hasn't its permission
+async function asker(d: Deps, sub: string): Promise<Ask | null> {
   let token = await d.token(sub), renewed = false;
   if (!token) return null;
-  const ask: Ask = async (method, path, body) => {
+  return async (method, path, body) => {
     const answer = await d.google(method, path, token!, body);
     if (answer.status !== 401 || renewed) return answer;
-    renewed = true; // revoked and allowed again: a new token, once
+    renewed = true;
     await d.forgetToken(sub);
     const another = await d.token(sub);
     if (!another) return answer;
     token = another;
     return await d.google(method, path, token, body);
   };
+}
+
+// That account's tasks due that day: null if the server hasn't its permission, and an
+// error if Google couldn't be asked
+async function read(d: Deps, sub: string, day: string): Promise<DueTask[] | null> {
+  const ask = await asker(d, sub);
+  if (!ask) return null;
   const due = await dueTasks(ask, day);
   if (due === null) {
     const check = await ask('GET', 'users/@me/lists?maxResults=1');

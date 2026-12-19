@@ -5,7 +5,7 @@
 
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { type Claimed, type Deps, dueTasks, messagesFor, reminderRequest, sendDue } from '../functions/_shared/reminders.ts';
+import { type Claimed, type ClaimedTask, type Deps, dueTasks, messagesFor, reminderRequest, sendDue, sendTimed } from '../functions/_shared/reminders.ts';
 import { b64url, type Device, encrypt, forgetPushTokens, fromB64url, type Message, sendAndroid, sendApple, sendWeb } from '../functions/_shared/push.ts';
 import { allLists } from '../functions/_shared/keys.ts';
 import { signOut } from '../functions/_shared/sign_out.ts';
@@ -85,6 +85,32 @@ Deno.test('every device whose time has come gets them, and Google is asked once 
   assertEquals(await sendDue(d), { sent: 6, devices: 2 });
   assertEquals(sent, ['phone: Dentist', 'phone: Milk', 'phone: Report', 'laptop: Dentist', 'laptop: Milk', 'laptop: Report']);
   assertEquals(fake.calls - before, 6); // the lists; each list's tasks due, and its deadlines; and the one task whose deadline it is
+});
+
+Deno.test('a task with a time of its own is reminded of then, on each device, and not with the rest', async () => {
+  const { fake, token, mine, shop, dentist, milk } = await account();
+  const done = await fake.as(token, 'POST', 'lists/' + mine.id + '/tasks', { title: 'Done since', due: DAY + 'T00:00:00.000Z', status: 'completed' });
+  const later = await fake.as(token, 'POST', 'lists/' + mine.id + '/tasks', { title: 'Another day', due: '2026-12-20T00:00:00.000Z' });
+  const at = (reminder: string, list: string, task: string, id: string, address = id): ClaimedTask =>
+    ({ reminder, id, google_sub: 'g-alex', tasklist: list, task, at_minute: 15 * 60 + 5, kind: 'ios', address, keys: null, day: DAY });
+  const { d, sent, forgotten } = server(fake, [[device('phone', 'g-alex')]], { old: 'gone', away: 'failed' });
+  const again: string[] = [], dropped: string[] = [], bodies: string[] = [];
+  const claims = [[at('r1', shop.id, milk.id, 'phone'), at('r1', shop.id, milk.id, 'laptop'), at('r1', shop.id, milk.id, 'old'), at('r1', shop.id, milk.id, 'away'),
+    at('r2', mine.id, done.id, 'phone'), at('r3', mine.id, 'gone-task', 'phone'), at('r4', mine.id, later.id, 'phone')]];
+  d.claimTimed = () => Promise.resolve(claims.shift() || []);
+  d.againTimed = (pairs) => { again.push(...pairs.map((p) => p.reminder + ' ' + p.id)); return Promise.resolve(); };
+  d.dropTimed = (ids) => { dropped.push(...ids); return Promise.resolve(); };
+  d.timed = () => Promise.resolve([milk.id]);
+  const send = d.send;
+  d.send = (dev, message) => { bodies.push(message.body); return send(dev, message); };
+  assertEquals(await sendTimed(d), { sent: 2, devices: 7 });
+  assertEquals(sent, ['phone: Milk', 'laptop: Milk', 'old: Milk', 'away: Milk']); // not the one done, gone, or due another day
+  assertEquals(bodies[0], 'Due today at 15:05');
+  assertEquals([forgotten, again, dropped.sort()], [['old'], ['r1 away'], ['r2', 'r3']]);
+  sent.length = 0;
+  await sendDue(d);
+  assertEquals(sent, ['phone: Dentist', 'phone: Report']); // Milk has its own time; Report's deadline is still said
+  void dentist;
 });
 
 Deno.test('a device that no longer takes them is forgotten; one that couldn’t be reached is tried again', async () => {

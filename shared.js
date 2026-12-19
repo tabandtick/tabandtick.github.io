@@ -64,6 +64,8 @@ var shared = (function() {
     removeVoiceKey: removeVoiceKey,
     listOrder: listOrder,
     setListOrder: setListOrder,
+    taskTimes: taskTimes,
+    setTaskTime: setTaskTime,
     uninvite: uninvite,
     reset: reset,
     between: between
@@ -1196,6 +1198,24 @@ var shared = (function() {
   function setListOrder(ids, done, failed) {
     if (!client()) return later(failed, 401);
     answer(db.rpc('set_list_order', { ids: ids }), done, failed);
+  }
+
+  // ---- A task's own reminder time (see …_task_reminders.sql)
+
+  // done({ <task id>: minutes after midnight })
+  function taskTimes(done, failed) {
+    if (!client()) return later(failed, 401);
+    answerAll('task', function() { return db.from('task_reminders').select('task,at_minute', { count: 'exact' }); }, function(rows) {
+      var times = {};
+      $.each(rows, function(i, row) { times[row.task] = row.at_minute; });
+      done(times);
+    }, failed);
+  }
+
+  // minute: after midnight, or null to take the time off
+  function setTaskTime(tasklist, task, minute, done, failed) {
+    if (!client()) return later(failed, 401);
+    answer(db.rpc('set_task_reminder', { tasklist: tasklist, task: task, at_minute: minute }), done, failed);
   }
 
   // Adds their email. They see the list when they next open Tab & Tick with it.
