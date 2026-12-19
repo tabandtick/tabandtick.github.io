@@ -122,9 +122,9 @@ const list = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '
 if (!await xcodebuild('build-for-testing', 'generic/platform=iOS Simulator')) process.exit(1);
 const runtime = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).pop();
 const phones = runtime.supportedDeviceTypes.filter(d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name));
-const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones[0];
+const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones.filter(d => /^iPhone \d/.test(d.name))[0] || phones[0];
 if (!phone) { console.log('No iPhone for iOS ' + runtime.version + ': ' + runtime.supportedDeviceTypes.map(d => d.name).join(', ')); process.exit(1); }
-console.log(phone.name + ', iOS ' + runtime.version);
+console.log(phone.name + ', iOS ' + runtime.version + ' (of ' + phones.map(d => d.name).join(', ') + ')');
 device = execFileSync('xcrun', ['simctl', 'create', 'Tab & Tick test', phone.identifier, runtime.identifier], { encoding: 'utf8' }).trim();
 execFileSync('xcrun', ['simctl', 'bootstatus', device, '-b'], { stdio: 'ignore' });
 const ran = await xcodebuild('test-without-building', 'id=' + device, { TEST_RUNNER_PORT: String(server.address().port), TEST_RUNNER_OUT: out });
@@ -148,11 +148,11 @@ check('a tap opens a list', at('tapped'), ['L3* L2 L1 L4 L5', false, false]);
 check('held at the edge, the rest come into view, as far as the last', at('held-at-the-edge'), ['L2 L1 L4 L5 L3*', true, true]);
 const task = step => [steps[step]?.task, steps[step]?.typing];
 check('tapping a task opens its page, without the keyboard', task('task-opened'), ['Two in L3', false]);
-check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
-check('Tomorrow there sets its date', [task('task-date')[0], !!steps['task-date']?.due], ['Two in L3!', true]);
+check('Tomorrow there sets its date, without the keyboard', [task('task-date'), !!steps['task-date']?.due], [['Two in L3', false], true]);
 check('Add subtasks adds them, however fast they’re typed', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
 check('...and the field for another isn’t behind the bar', [steps['task-subtasks']?.typing, steps['task-subtasks']?.covered], [true, false]);
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
+check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
 check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);

@@ -40,7 +40,11 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image='system-images;android-35;google_apis;x86_64'
+          # A recent Android, for a recent WebView, which real phones have from Google Play: from
+          # 139 it tells the page how much of it the keyboard covers
+          image='system-images;android-37.2;google_apis_ps16k;x86_64'
+          yes 2> /dev/null | "$tools/sdkmanager" --install 'cmdline-tools;20.0' > /dev/null
+          tools="$ANDROID_HOME/cmdline-tools/20.0/bin"
           yes 2> /dev/null | "$tools/sdkmanager" --install "$image" emulator platform-tools > /dev/null
           echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
           log="$RUNNER_TEMP/emulator.log"
@@ -52,6 +56,7 @@ jobs:
             [ "$i" = 300 ] && { echo 'The emulator took too long:'; tail -50 "$log"; exit 1; }
             sleep 1
           done
+          adb shell dumpsys webviewupdate | grep 'Current WebView'
           adb shell settings put global window_animation_scale 0
           adb shell settings put secure show_ime_with_hard_keyboard 1
 
