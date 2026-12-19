@@ -30,6 +30,31 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # First, so that it's known at once if it can't
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image='system-images;android-35;google_apis;x86_64'
+          yes 2> /dev/null | "$tools/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          log="$RUNNER_TEMP/emulator.log"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$log" 2>&1 &
+          emulator=$!
+          for i in $(seq 300); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break
+            kill -0 $emulator 2> /dev/null || { echo 'The emulator stopped:'; cat "$log"; exit 1; }
+            [ "$i" = 300 ] && { echo 'The emulator took too long:'; tail -50 "$log"; exit 1; }
+            sleep 1
+          done
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+
       # The app, showing the page that the test serves, over plain http on the machine itself
       - name: Build the app
         working-directory: mobile
@@ -43,23 +68,6 @@ jobs:
           cd android
           ./gradlew --no-daemon -q :app:assembleRelease -PreactNativeArchitectures=x86_64
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/app.apk"
-
-      - name: Start the emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
-          image='system-images;android-35;google_apis;x86_64'
-          yes | "$tools/sdkmanager" --install "$image" emulator platform-tools > /dev/null
-          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          timeout 300 adb wait-for-device
-          timeout 300 sh -c 'until [ "$(adb shell getprop sys.boot_completed | tr -d "\r")" = 1 ]; do sleep 2; done'
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put secure show_ime_with_hard_keyboard 1
 
       - run: node tests/android/run.mjs "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/android-test"
 
