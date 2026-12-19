@@ -2382,9 +2382,19 @@ dialog input:focus {
     cursor: pointer;
   }
 
-  ul.list li:not(.on-page) > .meta {
+  /* Holding a task picks it. The iPhone would also select the text around it. */
+  .signed-in #list-tabs,
+  .signed-in #cards {
+    -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
+  }
+
+  .signed-in #cards input,
+  .signed-in #cards textarea {
+    -webkit-touch-callout: default;
+    -webkit-user-select: text; /* or Safari wouldn't let you type in them */
+    user-select: text;
   }
 
   ul.list li:hover:not(.selected, .picked, .on-page, :active) {
@@ -2415,6 +2425,7 @@ ul.list li.on-page {
   border: none;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding: calc(72px + var(--top)) 0 calc(88px + env(safe-area-inset-bottom, 0px)); /* what's typed in stays clear of both bars */
   background: var(--card);
   opacity: 1;
   touch-action: pan-y pinch-zoom;

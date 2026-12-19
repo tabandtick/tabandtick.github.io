@@ -27,7 +27,7 @@ document.addEventListener('pointercancel', function() { tell('log', 'the phone t
 </script>`;
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
   var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
-  var LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
+  var made = 0, LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
   window.send = function(method, path, body, done) {
     var m = path.match(/lists\\/([^/?]+)\\/tasks/), answer = body || {};
     if (path.indexOf('users/@me/lists?') === 0) answer = { items: LISTS };
@@ -35,6 +35,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
     else if (m && method === 'GET') answer = { items: /showCompleted=true/.test(path) ? [] : ['One', 'Two', 'Three'].map(function(n, i) {
       return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: '000' + i, updated: new Date().toISOString() };
     }) };
+    if (method === 'POST') answer = $.extend({ id: 'new' + made++ }, body);
     setTimeout(function() { if (done) done(answer); }, 5);
   };
   auth.token = function() { return null; };
@@ -56,8 +57,8 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         return { list: $(this).attr('data-list'), on: $(this).hasClass('on'), held: $(this).hasClass('list-held'), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
-      due: $('li.on-page .due').val() || '',
-      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
+      due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
+      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
     if (now !== said) tell('page', said = now);
@@ -146,10 +147,11 @@ check('a tap opens a list', at('tapped'), ['L3* L2 L1 L4 L5', false, false]);
 check('held at the edge, the rest come into view, as far as the last', at('held-at-the-edge'), ['L2 L1 L4 L5 L3*', true, true]);
 const task = step => [steps[step]?.task, steps[step]?.typing];
 check('tapping a task opens its page, without the keyboard', task('task-opened'), ['Two in L3', false]);
-check('tapping its title there edits it', task('task-title'), ['Two in L3', true]);
-check('Tomorrow there sets its date', [task('task-date')[0], !!steps['task-date']?.due], ['Two in L3', true]);
+check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
+check('Tomorrow there sets its date', [task('task-date')[0], !!steps['task-date']?.due], ['Two in L3!', true]);
+check('Add subtasks adds them', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
-check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3']);
+check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');

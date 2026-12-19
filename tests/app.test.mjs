@@ -2228,6 +2228,7 @@ check('swiping between lists: no page errors', pageErrors, []);
     await js(`$('.page-where select').val()`), await js(`$('.on-page .notes').val()`), await js(`$('.page-tick').text()`), await js(`$('#fab')[0] !== document.elementFromPoint(350, 800)`)], [true, 'L1', 'Some notes', 'Mark completed', true]);
   await goBack();
   check('the phone’s Back button closes it, to the list', await pageNow(), ['', 'BODY', 0]);
+  check('holding a task can’t select text around it, but a title’s can be', await js(`[getComputedStyle($('#g1').parent()[0]).userSelect, getComputedStyle($('#g1')[0]).userSelect]`), ['none', 'text']);
   check('...with its row as it was', await js(`(function() { var li = $('#g1').parent(); return [li.attr('role') || null, li.find('.page-top, .page-bar').length, li.css('position'), $('body').hasClass('task-open'), $('li.selected').length]; })()`), [null, 0, 'relative', false, 0]);
   await tap(...await at('Alpha'));
   await press('.page-back');
