@@ -1,0 +1,84 @@
+# Tries the Android app in an emulator (tests/android), with the phone's real Back button:
+# the app as built from mobile/, showing the page as it is here, with made-up lists.
+#
+# Only run when asked for: Actions > Android test > Run workflow, or by giving a pull
+# request the label "android-test". Its screenshots are kept with the run for a week.
+name: Android test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'android-test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.17.0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # First, so that it's known at once if it can't
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/platform-tools:$PATH" ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # A recent Android, for a recent WebView, which real phones have from Google Play: from
+          # 139 it tells the page how much of it the keyboard covers
+          image='system-images;android-37.2;google_apis_ps16k;x86_64'
+          yes 2> /dev/null | "$tools/sdkmanager" --install 'cmdline-tools;20.0' > /dev/null
+          tools="$ANDROID_HOME/cmdline-tools/20.0/bin"
+          yes 2> /dev/null | "$tools/sdkmanager" --install "$image" emulator platform-tools > /dev/null
+          echo no | "$tools/avdmanager" create avd -n phone -k "$image" -d pixel_6
+          log="$RUNNER_TEMP/emulator.log"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$log" 2>&1 &
+          emulator=$!
+          for i in $(seq 300); do
+            [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break
+            kill -0 $emulator 2> /dev/null || { echo 'The emulator stopped:'; cat "$log"; exit 1; }
+            [ "$i" = 300 ] && { echo 'The emulator took too long:'; tail -50 "$log"; exit 1; }
+            sleep 1
+          done
+          adb shell dumpsys webviewupdate | grep 'Current WebView'
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put secure show_ime_with_hard_keyboard 1
+
+      # The app, showing the page that the test serves, over plain http on the machine itself
+      - name: Build the app
+        working-directory: mobile
+        env:
+          EXPO_PUBLIC_SITE: http://127.0.0.1:8123/
+        run: |
+          npm ci
+          npx expo prebuild --platform android --no-install
+          sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
+          grep -c usesCleartextTraffic android/app/src/main/AndroidManifest.xml
+          cd android
+          ./gradlew --no-daemon -q :app:assembleRelease -PreactNativeArchitectures=x86_64
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/app.apk"
+
+      - run: node tests/android/run.mjs "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/android-test"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/android-test
+          retention-days: 7

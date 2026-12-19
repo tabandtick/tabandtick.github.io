@@ -27,7 +27,7 @@ document.addEventListener('pointercancel', function() { tell('log', 'the phone t
 </script>`;
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
   var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
-  var LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
+  var made = 0, LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
   window.send = function(method, path, body, done) {
     var m = path.match(/lists\\/([^/?]+)\\/tasks/), answer = body || {};
     if (path.indexOf('users/@me/lists?') === 0) answer = { items: LISTS };
@@ -35,6 +35,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
     else if (m && method === 'GET') answer = { items: /showCompleted=true/.test(path) ? [] : ['One', 'Two', 'Three'].map(function(n, i) {
       return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: '000' + i, updated: new Date().toISOString() };
     }) };
+    if (method === 'POST') answer = $.extend({ id: 'new' + made++ }, body);
     setTimeout(function() { if (done) done(answer); }, 5);
   };
   auth.token = function() { return null; };
@@ -45,12 +46,20 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   showHome(false);
   start();
   var said = '';
+  function spot(what) { // the middle of something on the page, if it's there
+    var el = $(what).filter(':visible')[0], r = el && el.getBoundingClientRect();
+    return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) : '';
+  }
   setInterval(function() {
     var now = JSON.stringify({
       tabs: $('#list-tabs .tab[data-list]').map(function() {
         var r = this.getBoundingClientRect();
         return { list: $(this).attr('data-list'), on: $(this).hasClass('on'), held: $(this).hasClass('list-held'), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
       }).get(),
+      task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
+      due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
+      covered: $('.on-page .page-add:visible').length > 0 && $('.page-add')[0].getBoundingClientRect().bottom > $('.page-bar')[0].getBoundingClientRect().top,
+      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
     if (now !== said) tell('page', said = now);
@@ -70,7 +79,8 @@ const server = createServer((req, res) => {
       else if (path === '/test/error') errors.push(body);
       else if (path === '/test/log') console.log('  (' + body + ')');
       else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }
-      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], tabs: undefined })); }
+      else if (path === '/test/spot') answer = page?.spots[asked] || '';
+      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], tabs: undefined, spots: undefined })); }
       res.end(answer);
     });
     return;
@@ -112,9 +122,9 @@ const list = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '
 if (!await xcodebuild('build-for-testing', 'generic/platform=iOS Simulator')) process.exit(1);
 const runtime = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).pop();
 const phones = runtime.supportedDeviceTypes.filter(d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name));
-const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones[0];
+const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones.filter(d => /^iPhone \d/.test(d.name))[0] || phones[0];
 if (!phone) { console.log('No iPhone for iOS ' + runtime.version + ': ' + runtime.supportedDeviceTypes.map(d => d.name).join(', ')); process.exit(1); }
-console.log(phone.name + ', iOS ' + runtime.version);
+console.log(phone.name + ', iOS ' + runtime.version + ' (of ' + phones.map(d => d.name).join(', ') + ')');
 device = execFileSync('xcrun', ['simctl', 'create', 'Tab & Tick test', phone.identifier, runtime.identifier], { encoding: 'utf8' }).trim();
 execFileSync('xcrun', ['simctl', 'bootstatus', device, '-b'], { stdio: 'ignore' });
 const ran = await xcodebuild('test-without-building', 'id=' + device, { TEST_RUNNER_PORT: String(server.address().port), TEST_RUNNER_OUT: out });
@@ -136,6 +146,14 @@ check('holding a tab without moving only opens it', at('held-only'), ['L3 L2* L1
 check('a quick swipe along the tabs scrolls them, and moves none', [at('swiped-along'), steps['swiped-along']?.scrolled > 20], [['L3 L2* L1 L4 L5', false, false], true]);
 check('a tap opens a list', at('tapped'), ['L3* L2 L1 L4 L5', false, false]);
 check('held at the edge, the rest come into view, as far as the last', at('held-at-the-edge'), ['L2 L1 L4 L5 L3*', true, true]);
+const task = step => [steps[step]?.task, steps[step]?.typing];
+check('tapping a task opens its page, without the keyboard', task('task-opened'), ['Two in L3', false]);
+check('Tomorrow there sets its date, without the keyboard', [task('task-date'), !!steps['task-date']?.due], [['Two in L3', false], true]);
+check('Add subtasks adds them, however fast they’re typed', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
+check('...and the field for another isn’t behind the bar', [steps['task-subtasks']?.typing, steps['task-subtasks']?.covered], [true, false]);
+check('the arrow goes back to the list', task('task-closed'), ['', false]);
+check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
+check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');

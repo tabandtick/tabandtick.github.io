@@ -66,7 +66,7 @@ function deleteAndMoveOn(todos) {
 function dropIfBlank(el) {
 	var todo = $(el), row = todo.parent();
 	if (!$.contains(document, el) || el.deleted || el.id || el.saving || !document.hasFocus()) return;
-	if (row.has(document.activeElement).length || (picked && picked.list === row.parent()[0])) return;
+	if (row.has(document.activeElement).length || (picked && picked.list === row.parent()[0]) || taskPage.has(el)) return;
 	var values = current(todo);
 	if (values.title || values.notes || values.due || values.deadline || subtaskRows(todo).length) return;
 	if (selected[0] === el) selected = $();
@@ -483,7 +483,7 @@ function applySearch(say) {
 		card.find('ul.list > li').each(function() {
 			var el = $(this).children('.todo')[0];
 			var text = (el.value + ' ' + $(this).find('.notes').val()).toLowerCase();
-			var keep = !words.length || !el.id || el === document.activeElement || words.every(function(w) { return text.indexOf(w) >= 0; });
+			var keep = !words.length || !el.id || el === document.activeElement || taskPage.has(el) || words.every(function(w) { return text.indexOf(w) >= 0; });
 			$(this).toggleClass('no-match', !keep);
 		});
 		card.find('ul.list > li.subtask:not(.no-match)').each(function() {
@@ -512,6 +512,12 @@ function announceMove(todo, how, wasSub, wasAt) {
 	} else if (row.index() !== wasAt) announce(how === 'down' ? 'Moved down' : 'Moved up');
 }
 
+// To its title, so that the task being edited stays open. One on a page of its own does
+// anyway, and there it would only bring up the keyboard.
+function backToTitle(todo) {
+	if (!taskPage.on(todo.parent())) todo.setCursorPosition(todo.val().length);
+}
+
 // The details show while a task is being edited, so going to its notes shows them.
 function openDetails(row) {
 	var notes = row.find('.notes');
@@ -519,16 +525,20 @@ function openDetails(row) {
 	autosize(notes);
 }
 
+// Whether a task can go to another list. Open tasks, and completed ones, which go to the
+// other list's Completed. Not a ticked subtask under an open task, which stays with its
+// family, nor a completed task with open subtasks, which Google would take too.
+function movable(row) {
+	var todo = row.children('.todo');
+	return row.parent().is('.done-list') ? !hasOpenSubtasks(todo, 'moved', true) : row.parent().is('.claire') && !todo.hasClass('checked');
+}
+
 function openMenu(row) {
 	row.addClass('menu-open').children('.more').attr('aria-expanded', 'true');
 	var menu = row.children('.menu').removeClass('up');
 	menu.children('[data-to]').remove();
 	var todo = row.children('.todo');
-	// Open tasks, and completed ones, which go to the other list's Completed. Not a
-	// ticked subtask under an open task, which stays with its family, nor a completed
-	// task with open subtasks, which Google would take too.
-	var movable = row.parent().is('.done-list') ? !hasOpenSubtasks(todo, 'moved', true) : row.parent().is('.claire') && !todo.hasClass('checked');
-	if (todo[0] && movable) {
+	if (todo[0] && movable(row)) {
 		menu.children('[data-move=delete]').before($.map(lists, function(list) {
 			if (list.id === todo[0].card[0].list) return null;
 			return $('<button type="button" role="menuitem"></button>').attr('data-to', list.id).text('Move to ' + list.title);
@@ -1021,7 +1031,7 @@ $(document).ready(function() {
 			closeMenu();
 			if (!open) openMenu(row);
 		})
-		.on('click', '.meta', function() { openDetails($(this).parent()); })
+		.on('click', '.meta', function() { if (!taskPage.phone()) openDetails($(this).parent()); }) // a phone opens its page
 		.on('focusin', 'ul.list li', function() { autosize($(this).find('.notes')); }) // shown now
 		.on('input', '.notes', function() { autosize($(this)); })
 		.on('click', '[data-due]', function() { // Today or Tomorrow, or off again
@@ -1043,7 +1053,7 @@ $(document).ready(function() {
 		.on('click', '.clear-time', function() {
 			var todo = $(this).closest('li').children('.todo');
 			setTaskTime(todo, null);
-			todo.setCursorPosition(todo.val().length);
+			backToTitle(todo);
 		})
 		.on('click', '.pick-deadline', function() {
 			var deadline = $(this).siblings('.deadline')[0];
@@ -1052,18 +1062,19 @@ $(document).ready(function() {
 		.on('click', '.clear-deadline', function() {
 			var row = $(this).closest('li'), todo = row.children('.todo');
 			row.find('.deadline').val('').trigger('change');
-			todo.setCursorPosition(todo.val().length);
+			backToTitle(todo);
 		})
 		.on('click', '.clear-due', function() {
 			var row = $(this).closest('li'), todo = row.children('.todo');
 			row.find('.due').val('').trigger('change');
-			todo.setCursorPosition(todo.val().length); // the cross goes, and focus with it
+			backToTitle(todo); // the cross goes, and focus with it
 		});
 
 	$('#cards').on('click', 'ul.list [data-move]', function() {
 		var row = $(this).closest('li'), todo = row.children('.todo'), how = $(this).attr('data-move');
 		closeMenu();
-		if (isPicked(row) && how === 'delete') deletePicked();
+		if (taskPage.on(row) && how === 'delete') taskPage.remove();
+		else if (isPicked(row) && how === 'delete') deletePicked();
 		else if (isPicked(row) && /^(up|down|top)$/.test(how)) movePicked(how);
 		else if (isPicked(row) && /^(indent|outdent)$/.test(how)) indentPicked(how);
 		else if (how === 'select') touchPick(row);
@@ -1348,7 +1359,7 @@ $(document).ready(function() {
 	document.addEventListener('pointerdown', function(event) {
 		if (event.pointerType !== 'touch' || picked) return;
 		var target = $(event.target), row = target.closest('.claire > li, .done-list > li');
-		if (!row.length || target.closest('input[type=checkbox], .handle, .more, .menu, .details').length) return;
+		if (!row.length || taskPage.shown() || target.closest('input[type=checkbox], .handle, .more, .menu, .details').length) return;
 		var start = hold = { x: event.clientX, y: event.clientY, timer: setTimeout(function() {
 			hold = null;
 			held = true; // the finger is still down: its lifting is ignored
@@ -1386,7 +1397,7 @@ $(document).ready(function() {
 	var phone = window.matchMedia('(max-width: 600px)'), swipe = null;
 	document.getElementById('cards').addEventListener('touchstart', function(event) {
 		var t = event.touches[0], typing = $(event.target).closest('input, textarea').is(document.activeElement);
-		swipe = event.touches.length === 1 && phone.matches && !typing ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+		swipe = event.touches.length === 1 && phone.matches && !typing && !taskPage.shown() ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
 	}, { passive: true });
 	document.getElementById('cards').addEventListener('touchend', function(event) {
 		var s = swipe, t = event.changedTouches[0];
@@ -1423,6 +1434,7 @@ $(document).ready(function() {
 		var t = tapping;
 		tapping = null;
 		if (!t || event.pointerType !== 'touch' || Date.now() < heldUntil) return;
+		taskPage.pickTapped();
 		var still = Math.abs(event.clientX - t.x) < 8 && Math.abs(event.clientY - t.y) < 8 && Date.now() - t.at < 500;
 		var row = tappable(document.elementFromPoint(event.clientX, event.clientY));
 		if (still && row && row[0] === t.row) togglePick(row);

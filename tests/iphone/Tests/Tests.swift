@@ -17,10 +17,28 @@ final class Taps: XCTestCase {
     return answer
   }
 
-  // The middle of a list's tab
-  func tab(_ list: String) -> CGPoint {
-    let xy = ask("tab?\(list)").split(separator: " ").compactMap { Double($0) }
+  func point(_ answer: String) -> CGPoint {
+    let xy = answer.split(separator: " ").compactMap { Double($0) }
     return xy.count == 2 ? CGPoint(x: xy[0], y: xy[1]) : .zero
+  }
+
+  // The middle of a list's tab, or of something else on the page (spots, in run.mjs)
+  func tab(_ list: String) -> CGPoint { point(ask("tab?\(list)")) }
+  func spot(_ name: String) -> XCUICoordinate {
+    let p = point(ask("spot?\(name)"))
+    return at(p.x, p.y)
+  }
+
+  // The same once the tabs have stopped moving
+  func still(_ list: String) -> CGPoint {
+    var was = tab(list)
+    for _ in 0..<20 {
+      usleep(300_000)
+      let now = tab(list)
+      if now == was { break }
+      was = now
+    }
+    return was
   }
 
   func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
@@ -55,12 +73,34 @@ final class Taps: XCTestCase {
     at(from.x, from.y).press(forDuration: 0.02, thenDragTo: at(60, from.y), withVelocity: .fast, thenHoldForDuration: 0)
     step("swiped-along")
 
-    for _ in 0..<2 { at(60, from.y).press(forDuration: 0.02, thenDragTo: at(360, from.y), withVelocity: .fast, thenHoldForDuration: 0); sleep(1) }
-    from = tab("L3")
+    for _ in 0..<3 where still("L3").x < 30 { at(60, from.y).press(forDuration: 0.02, thenDragTo: at(360, from.y), withVelocity: .fast, thenHoldForDuration: 0) }
+    from = still("L3")
     at(from.x, from.y).tap()
     step("tapped")
 
     at(from.x, from.y).press(forDuration: 0.9, thenDragTo: at(app.webViews.firstMatch.frame.width - 8, from.y), withVelocity: .slow, thenHoldForDuration: 4)
     step("held-at-the-edge")
+
+    // A task, on a page of its own
+    spot("task").tap()
+    step("task-opened")
+    spot("tomorrow").tap()
+    step("task-date")
+    spot("add").tap()
+    sleep(1)
+    app.typeText("Milk\nEggs\n")
+    step("task-subtasks")
+    spot("arrow").tap()
+    step("task-closed")
+    spot("task").tap()
+    sleep(1)
+    spot("title").tap()
+    sleep(1)
+    app.typeText("!")
+    step("task-title")
+    spot("arrow").tap()
+    sleep(1)
+    spot("task").press(forDuration: 0.9)
+    step("task-held")
   }
 }

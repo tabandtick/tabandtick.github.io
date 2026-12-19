@@ -1,0 +1,298 @@
+// ---- On a phone, a tapped task opens on a page of its own, as in Google Tasks' app: Back
+// and its menu at the top, its list, a large title, details, dates and subtasks, and Mark
+// completed at the bottom. A computer or tablet edits tasks in the list instead.
+//
+// The page is the task's own row (its li), shown over everything by .on-page, so all that's
+// done to a row works there too: typing, saving, dates, undo, and other people's changes.
+// Only what a row doesn't have is added to it: see parts().
+//
+// Each page is an entry in the browser's history, so that the phone's Back button closes it
+// rather than leaving Tab & Tick: a task is one entry, and a subtask opened from its page
+// another. What's open is put right at once, and the history follows: see step().
+var taskPage = (function() {
+  var phone = window.matchMedia('(max-width: 600px) and (pointer: coarse)');
+  var trail = [];         // the tasks open, { el, at }: el its .todo, at how far it's scrolled. The last is on show
+  var listAt = 0;         // how far the list under them is scrolled
+  var going = null;       // until the history has gone back: a timer, in case it never says so
+  var next = null;        // a task to open then
+  var tapAt = 0;          // when a tap last picked a task: its click isn't for opening it
+  var made = null;        // see parts()
+
+  function top() { return trail.length ? trail[trail.length - 1].el : null; }
+  function row() { return $(top()).parent(); }
+  function shown() { return trail.length > 0; }
+  function has(el) { return trail.some(function(t) { return t.el === el; }); }
+  function push() {
+    history.pushState({ taskPage: trail.length }, '');
+    if (window.inApp && inApp.moved) inApp.moved();
+  }
+
+  // Go back so many pages in the history, what's shown having gone back already
+  function step(n) {
+    clearTimeout(going);
+    going = setTimeout(arrived, 1000);
+    history.go(-n);
+  }
+
+  function arrived() {
+    var el = next;
+    clearTimeout(going);
+    going = next = null;
+    if (el) open(live($(el)).parent());
+  }
+
+  window.addEventListener('popstate', function(event) {
+    var depth = (event.state && event.state.taskPage) || 0;
+    if (window.inApp && inApp.moved) inApp.moved();
+    if (depth > trail.length) return history.go(trail.length - depth); // not there yet; or Forward, to a task that's closed
+    var more = depth < trail.length ? leave(trail.length - depth) : 0; // the phone's Back button
+    if (more) step(more);
+    else if (going) arrived();
+  });
+
+  // A reload leaves the history on a task's page, which isn't open any more
+  if (history.state && history.state.taskPage) step(history.state.taskPage);
+
+  // Opens a task, over the list or over the task it's a subtask of
+  function open(li) {
+    var el = li.children('.todo')[0], active = document.activeElement;
+    if (!el || el.arriving || has(el)) return;
+    if (going) { next = el; return; }
+    if (active && active !== document.body) active.blur(); // saves what was being typed; and no keyboard
+    if (!$.contains(document, el)) return; // it was blank, so it went
+    if (!shown()) listAt = window.scrollY;
+    trail.push({ el: el, at: 0 });
+    push();
+    show(true);
+  }
+
+  // Focus has gone to another row, as Enter and Backspace do: its page now. A subtask of
+  // the one shown opens over it.
+  function follow(li) {
+    var el = li.children('.todo')[0], at = trail.map(function(t) { return t.el; }).indexOf(el), was = top();
+    if (li.parent()[0] !== row().parent()[0]) return close(true);
+    if (at >= 0) {
+      var n = trail.length - 1 - at;
+      trail.length = at + 1;
+      step(n);
+    } else if (el.parentTask && el.parentTask === taskKey(was) && !going) {
+      trail.push({ el: el, at: 0 });
+      push();
+    } else trail[trail.length - 1] = { el: el, at: 0 };
+    show();
+  }
+
+  // Closes the last n pages. Gives how many more went with them, as their tasks have gone.
+  function leave(n, focused) {
+    var active = document.activeElement, li = row(), el = top(), more = 0;
+    if (!focused && active && li.length && $.contains(li[0], active)) active.blur(); // saves
+    trail.length = Math.max(0, trail.length - n);
+    while (shown() && !find(trail[trail.length - 1])) {
+      trail.pop();
+      more++;
+    }
+    if (shown()) show();
+    else hide(focused);
+    if (el) setTimeout(function() { dropIfBlank(el); });
+    return more;
+  }
+
+  function back() {
+    if (shown()) step(1 + leave(1));
+  }
+
+  function close(focused) {
+    var n = trail.length;
+    if (!n) return;
+    leave(n, focused);
+    step(n);
+  }
+
+  // A task's row as it is now: the list makes new ones when it's loaded again
+  function find(t) {
+    var now = live($(t.el));
+    if (!now.length || !now.closest('ul.list').length) return false;
+    t.el = now[0];
+    return true;
+  }
+
+  // What the page has that a row in the list doesn't. Made once, and moved from row to row.
+  function parts() {
+    function svg(d) { return '<svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>'; }
+    if (!made) made = {
+      top: $('<div class="page-top"><button type="button" class="page-back" aria-label="Back">' + svg('M20 12H5M11.5 5.5L5 12l6.5 6.5') + '</button></div>'),
+      where: $('<div class="page-where"><label><select aria-label="List"></select>' + svg('M7 10l5 5 5-5') + '</label><span></span></div>'),
+      subs: $('<div class="page-subs">' + svg('M5 5v8a3 3 0 0 0 3 3h11M15.5 12.5L19 16l-3.5 3.5') + '<div class="page-sub-list"></div><input type="text" class="page-add" placeholder="Add subtasks" aria-label="Add subtasks" autocomplete="off" enterkeyhint="done" maxlength="1024"/></div>'),
+      bar: $('<div class="page-bar"><button type="button" class="page-tick"></button></div>')
+    };
+    return made;
+  }
+
+  function show(opened) {
+    var li = row(), p = parts(), t = trail[trail.length - 1];
+    $('ul.list > li.on-page').not(li).each(function() { plain($(this)); });
+    if (!li.hasClass('on-page') || !$.contains(li[0], p.top[0])) {
+      li.addClass('on-page').attr({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Task' });
+      li.prepend(p.top, p.where).append(p.subs, p.bar);
+      p.subs.find('.page-add').val('');
+    }
+    if (opened) {
+      $('li.selected').removeClass('selected');
+      selected = $();
+      li.addClass('page-in').one('animationend', function() { li.removeClass('page-in'); });
+    }
+    $('body').addClass('task-open');
+    closeMenu();
+    refresh();
+    autosize(li.children('.todo'));
+    autosize(li.find('.notes'));
+    li[0].scrollTop = t.at;
+  }
+
+  // Back to a row in the list
+  function plain(li) {
+    li.removeClass('on-page page-in').removeAttr('role aria-modal aria-label');
+  }
+
+  function hide(focused) {
+    $.each(parts(), function(name, part) { part.detach(); });
+    $('ul.list > li.on-page').each(function() { plain($(this)); });
+    $('body').removeClass('task-open');
+    closeMenu();
+    if (!focused) {
+      $('li.selected').removeClass('selected');
+      selected = $();
+    }
+    refreshRows(); // their sizes, and its place in a sorted list
+    window.scrollTo(0, listAt);
+  }
+
+  // What's in those parts: only changed if it's different, or a tap under way would be lost
+  function refresh() {
+    if (!shown()) return;
+    var el = top(), todo = $(el), li = row(), p = parts(), ticked = todo.hasClass('checked');
+    var parent = li.hasClass('subtask') ? byKey(el.parentTask) : $();
+    function differs(part, now) {
+      now = JSON.stringify(now);
+      if (part[0].drawn === now) return false;
+      part[0].drawn = now;
+      return true;
+    }
+    var names = $.map(lists, function(list) { return { id: list.id, title: list.title }; }), listId = el.card[0].list, can = movable(li);
+    if (differs(p.where, [names, listId, can, parent.val()])) {
+      p.where.find('select').empty().append($.map(names, function(list) { return $('<option></option>').val(list.id).text(list.title); })).val(listId).prop('disabled', !can);
+      p.where.find('label').toggle(!parent.length);
+      p.where.find('span').text(parent.length ? 'Subtask of ' + ($.trim(parent.val()) || 'new task') : '');
+    }
+    var subs = subtaskRows(todo).get();
+    var drawn = $.map(subs, function(sub) {
+      var t = $(sub).children('.todo');
+      return { key: taskKey(t[0]), title: $.trim(t.val()), done: t.hasClass('checked'), when: t.hasClass('checked') ? '' : $(sub).find('.when').text(), late: $(sub).find('.when').hasClass('overdue') };
+    });
+    if (differs(p.subs, drawn)) {
+      p.subs.children('.page-sub-list').empty().append($.map(drawn, function(sub) {
+        return $('<div class="page-sub"></div>').toggleClass('done', sub.done).attr('data-key', sub.key).append(
+          $('<button type="button" class="page-sub-tick" role="checkbox"></button>').attr({ 'aria-checked': String(sub.done), 'aria-label': (sub.done ? 'Reopen ' : 'Complete ') + (sub.title || 'new task') }),
+          $('<button type="button" class="page-sub-open"></button>').append($('<span class="title"></span>').text(sub.title || 'No title'), sub.when ? $('<span class="sub-when"></span>').toggleClass('overdue', sub.late).text(sub.when) : null));
+      }));
+    }
+    var adds = !li.hasClass('subtask') && !ticked && !el.assigned;
+    p.subs.toggleClass('adds', adds).toggle(adds || subs.length > 0);
+    p.bar.children('.page-tick').text(ticked ? 'Mark uncompleted' : 'Mark completed');
+  }
+
+  // The rows were made again, or some went (see refreshRows): the task's new row, or back
+  // from it if it's not there any more
+  function sync() {
+    if (!shown()) return;
+    if (!find(trail[trail.length - 1])) {
+      var n = leave(1, true);
+      return step(1 + n);
+    }
+    if (row().hasClass('on-page') && $.contains(row()[0], parts().top[0])) return refresh();
+    show();
+  }
+
+  function tick() {
+    var box = row().children('input[type=checkbox]');
+    back();
+    box.prop('checked', !box.prop('checked')).trigger('change');
+    refresh(); // back on the page of the task it's under
+  }
+
+  function remove() {
+    var todo = $(top());
+    if (hasOpenSubtasks(todo)) return;
+    back();
+    removeRow(todo);
+  }
+
+  // The subtask typed at the end of the page, when Enter's pressed or it's left
+  function add(another) {
+    var input = parts().subs.find('.page-add'), title = $.trim(input.val());
+    if (!title || !shown()) return;
+    if (another) { // deleted as if by hand: just set to nothing, an iPhone loses what's typed fast after it
+      input[0].select();
+      document.execCommand('delete');
+    }
+    if (input.val()) input.val('');
+    addSubtaskCalled($(top()), title);
+    if (another) input[0].scrollIntoView({ block: 'nearest' }); // the new one has moved it down
+  }
+
+  document.addEventListener('scroll', function(event) {
+    if (shown() && event.target === row()[0]) trail[trail.length - 1].at = event.target.scrollTop;
+  }, true);
+
+  $(document).ready(function() {
+    // What in a row isn't for opening its task
+    var OTHER = 'input, button, a, select, .menu, .handle, .details';
+    $('#cards')
+      // Pressing a task doesn't take the focus from one being written: if it did, that would
+      // close up, and the tasks move before the tap lands
+      .on('mousedown', 'ul.list > li', function(event) {
+        if (phone.matches && !shown() && !$(event.target).closest(OTHER + ', textarea').length) event.preventDefault();
+      })
+      .on('click', 'ul.list > li', function(event) {
+        if (!phone.matches || shown() || picked || Date.now() < heldUntil || Date.now() - tapAt < 400) return;
+        if ($(event.target).closest(OTHER).length || $(this).has('.todo:focus, .details :focus').length) return; // or it's being written here
+        open($(this));
+      })
+      .on('focusin', 'ul.list > li', function() {
+        if (shown() && this !== row()[0]) follow($(this));
+      })
+      // Nor do the page's buttons take it, or the keyboard would come and go
+      .on('mousedown', '.page-top button, .page-sub button, .page-bar button', function(event) { event.preventDefault(); })
+      .on('click', '.page-back', back)
+      .on('click', '.page-tick', tick)
+      .on('change', '.page-where select', function() {
+        var todo = $(top()), id = this.value;
+        close();
+        made.where[0].drawn = null; // it says the other list, which it may not go to
+        moveToList(todo, id);
+      })
+      .on('click', '.page-sub-tick', function() {
+        var box = byKey($(this).parent().attr('data-key')).siblings('input[type=checkbox]');
+        box.prop('checked', !box.prop('checked')).trigger('change');
+        refresh();
+      })
+      .on('click', '.page-sub-open', function() { open(byKey($(this).parent().attr('data-key')).parent()); })
+      .on('keydown', '.page-add', function(event) {
+        if (event.key !== 'Enter' || (event.originalEvent && event.originalEvent.isComposing)) return;
+        event.preventDefault();
+        add(true);
+      })
+      .on('focusout', '.page-add', function() { add(); });
+  });
+
+  return {
+    phone: function() { return phone.matches; },
+    shown: shown, has: has, open: open, back: back, close: function() { close(); }, sync: sync, refresh: refresh, remove: remove,
+    // Whether the page is of this row, or of one in this list
+    on: function(li) { return shown() && li[0] === row()[0]; },
+    within: function(list) { return shown() && $.contains(list, top()); },
+    // A subtask's being typed: the list isn't loaded again meanwhile (see busy)
+    typing: function() { return shown() && !!parts().subs.find('.page-add').val(); },
+    pickTapped: function() { tapAt = Date.now(); }
+  };
+})();

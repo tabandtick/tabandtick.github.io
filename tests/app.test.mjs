@@ -2206,6 +2206,183 @@ await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 await cdp('Emulation.clearDeviceMetricsOverride');
 check('swiping between lists: no page errors', pageErrors, []);
 
+// ---- On a phone, a tapped task opens on a page of its own, as in Google Tasks' app, and the
+// phone's Back button closes it (see taskpage.js). Touch events, as a finger's.
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const family = [{ id: 'g1', title: 'Alpha', position: '1', notes: 'Some notes' }, { id: 'g2', title: 'Bravo', position: '2' },
+    { id: 'g3', title: 'Sub one', parent: 'g2', position: '1' }, { id: 'g4', title: 'Sub two', parent: 'g2', position: '2' }, { id: 'g5', title: 'Charlie', position: '3' }];
+  const until = async expr => { for (let i = 0; i < 80; i++) { if (await js(`!!(${expr})`)) return true; await wait(50); } return false; };
+  // The task whose page is open, what's focused, and how many pages the history holds
+  const pageNow = async () => { await until(`((history.state || {}).taskPage || 0) === $('li.on-page').length + ($('li.on-page.subtask').length && history.state && history.state.taskPage > 1 ? 1 : 0)`);
+    return js(`[$('li.on-page > .todo').map(function() { return this.value; }).get().join('+'), document.activeElement.tagName, (history.state || {}).taskPage || 0]`); };
+  const press = async sel => tap(...(await box(`$(${JSON.stringify(sel)}).filter(':visible')[0]`)).slice(0, 2));
+  const goBack = async () => { await js(`history.back(); true`); await wait(150); };
+  const begin = async (tasks = family) => { await js(`taskPage.close(); finishRemovals(); hideMessage(); chooseTab('L1'); cardFor('L2').find('.claire').empty(); window.scrollTo(0, 0); true`); await until('!busy() && !(history.state || {}).taskPage'); await reset(tasks); await js(`serverErrors = []; window.log = []; true`); };
+  await begin();
+
+  await tap(...await at('Alpha'));
+  check('on a phone, tapping a task opens its page, without the keyboard', await pageNow(), ['Alpha', 'BODY', 1]);
+  check('...over everything, with its list, details and Mark completed', [await js(`[[20, 20], [200, 130], [200, 400], [370, 600], [30, 830]].every(function(p) { return $(document.elementFromPoint(p[0], p[1])).closest('li.on-page').length; })`),
+    await js(`$('.page-where select').val()`), await js(`$('.on-page .notes').val()`), await js(`$('.page-tick').text()`), await js(`$('#fab')[0] !== document.elementFromPoint(350, 800)`)], [true, 'L1', 'Some notes', 'Mark completed', true]);
+  await goBack();
+  check('the phone’s Back button closes it, to the list', await pageNow(), ['', 'BODY', 0]);
+  check('holding a task can’t select text around it, but a title’s can be', await js(`[getComputedStyle($('#g1').parent()[0]).userSelect, getComputedStyle($('#g1')[0]).userSelect]`), ['none', 'text']);
+  check('...with its row as it was', await js(`(function() { var li = $('#g1').parent(); return [li.attr('role') || null, li.find('.page-top, .page-bar').length, li.css('position'), $('body').hasClass('task-open'), $('li.selected').length]; })()`), [null, 0, 'relative', false, 0]);
+  await tap(...await at('Alpha'));
+  await press('.page-back');
+  check('so does the arrow, and the history goes back with it', await pageNow(), ['', 'BODY', 0]);
+
+  await tap(...await at('Alpha'));
+  await press('.on-page > .todo');
+  check('tapping the title there edits it', (await pageNow()).slice(0, 2), ['Alpha', 'TEXTAREA']);
+  await js(`document.activeElement.setSelectionRange(5, 5); window.patched = []; window.sendWas = send; send = function(method, path, body) { if (method === 'PATCH') patched.push(path.split('/').pop() + ' ' + JSON.stringify(body)); return sendWas.apply(this, arguments); }; true`);
+  await cdp('Input.insertText', { text: ' two' });
+  await goBack();
+  check('...and going back saves it', [await until(`patched.length`), await js('patched'), (await s()).order.split(' -')[0]], [true, ['g1 {"title":"Alpha two"}'], 'Alpha two Bravo']);
+  await js(`patched = []; true`);
+  await tap(...await at('Alpha two'));
+  await press('.on-page [data-due="1"]');
+  check('Tomorrow there sets the date, without the keyboard', [await js(`$('#g1').parent().find('.due').val() === dayFrom(1)`), await pageNow()], [true, ['Alpha two', 'BODY', 1]]);
+  await press('.on-page .clear-due');
+  check('...and the cross clears it, without it too', [await js(`$('#g1').parent().find('.due').val()`), await pageNow()], ['', ['Alpha two', 'BODY', 1]]);
+  await js(`send = sendWas; true`);
+
+  // Subtasks
+  await begin();
+  const subs = () => js(`$('.on-page .page-sub').map(function() { return ($(this).hasClass('done') ? 'x ' : '') + $(this).find('.title').text(); }).get()`);
+  await tap(...await at('Bravo'));
+  check('a task’s page has its subtasks', await subs(), ['Sub one', 'Sub two']);
+  await press('.page-sub-open');
+  check('tapping one opens its own page, over it', [await pageNow(), await js(`$('.page-where span').text()`), await js(`$('.page-add').is(':visible')`)], [['Sub one', 'BODY', 2], 'Subtask of Bravo', false]);
+  await goBack();
+  check('Back goes to the task, not the list', await pageNow(), ['Bravo', 'BODY', 1]);
+  await press('.page-sub-tick');
+  check('its circle ticks it there', [await subs(), await js(`$('#g3').hasClass('checked')`)], [['x Sub one', 'Sub two'], true]);
+  await press('.page-add');
+  await cdp('Input.insertText', { text: 'Sub three' });
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Sub four' });
+  check('a list isn’t loaded again while a subtask’s being typed', await js(`reload(cardFor('L1'))`), false);
+  await goBack();
+  check('Add subtasks adds one with Enter, and another as it’s left', [await pageNow(), (await s()).order], [['', 'BODY', 0], 'Alpha Bravo -Sub one -Sub two -Sub three -Sub four Charlie']);
+  await until('!busy()');
+  check('...which Google has, under their task', [await js('serverErrors'), await js(`server.filter(function(t) { return t.parent === 'g2'; }).length`)], [[], 4]);
+
+  await begin();
+  await tap(...await at('Bravo'));
+  await press('.page-add');
+  for (let n = 1; n <= 9; n++) {
+    await cdp('Input.insertText', { text: 'More ' + n });
+    await key('Enter');
+  }
+  check('after a page full of them, the field for another is still in view', [(await subs()).length, await js(`[document.activeElement.className, document.activeElement.value, $('.page-add')[0].getBoundingClientRect().bottom <= $('.page-bar')[0].getBoundingClientRect().top, $('li.on-page')[0].scrollTop > 0]`)], [11, ['page-add', '', true, true]]);
+  await goBack();
+  await until('!busy()');
+
+  // Enter still cuts a task in two, and Backspace joins two: the page goes along
+  await begin();
+  await tap(...await at('Alpha'));
+  await press('.on-page > .todo');
+  await js(`document.activeElement.setSelectionRange(2, 2); true`);
+  await key('Enter');
+  check('Enter cuts the title in two, and opens the new task', [await pageNow(), (await s()).order.split(' Bravo')[0]], [['pha', 'TEXTAREA', 1], 'Al pha']);
+  await key('Backspace');
+  check('Backspace joins them, and opens the one they’re in', [await pageNow(), (await s()).order.split(' Bravo')[0]], [['Alpha', 'TEXTAREA', 1], 'Alpha']);
+  await js(`document.activeElement.setSelectionRange(5, 5); true`);
+  await key('Enter');
+  await goBack();
+  await wait(100);
+  check('a new one left blank goes', [await pageNow(), (await s()).order], [['', 'BODY', 0], 'Alpha Bravo -Sub one -Sub two Charlie']);
+  await tap(...await at('Bravo'));
+  await press('.on-page > .todo');
+  await js(`document.activeElement.setSelectionRange(5, 5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'First' });
+  check('on a task with subtasks it starts the first of them, over its page', [await pageNow(), (await s()).order], [['First', 'TEXTAREA', 2], 'Alpha Bravo -First -Sub one -Sub two Charlie']);
+  await goBack();
+  check('...and Back is its task', [await pageNow(), await subs()], [['Bravo', 'BODY', 1], ['First', 'Sub one', 'Sub two']]);
+
+  // Mark completed, its list, and Delete
+  await begin();
+  await tap(...await at('Alpha'));
+  await press('.page-tick');
+  check('Mark completed goes back to the list, with it ticked', [await pageNow(), await until(`$('.done-list #g1').length`), await js(`$('#message').text()`)], [['', 'BODY', 0], true, 'Task completed. Undo']);
+  await js(`hideMessage(); if (!cardFor('L1').find('.done').hasClass('open')) cardFor('L1').find('.done').addClass('open'); true`);
+  await press('#g1 ~ .meta');
+  check('a completed one opens too, with Mark uncompleted', [await pageNow(), await js(`$('.page-tick').text()`), await js(`$('.on-page .when').is(':visible')`)], [['Alpha', 'BODY', 1], 'Mark uncompleted', true]);
+  await press('.page-tick');
+  check('...which brings it back', [await until(`$('.claire #g1').length`), (await pageNow())[0]], [true, '']);
+  await js(`cardFor('L1').find('.done').removeClass('open'); hideMessage(); sent = []; true`);
+  await tap(...await at('Charlie'));
+  await js(`$('.page-where select').val('L2').trigger('change'); true`);
+  check('choosing another list moves it there, and goes back', [(await pageNow())[0], await until(`sent.length`), await js(`/g5\\/move\\?destinationTasklist=L2/.test(sent[0])`)], ['', true, true]);
+  await until(`!$('.claire #g5').length`);
+  await begin();
+  await tap(...await at('Bravo'));
+  await press('.on-page > .more');
+  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Make subtask', 'Delete']);
+  await press('.on-page [data-move=delete]');
+  check('Delete goes back to the list, with no keyboard', [await pageNow(), (await s()).order, await js(`$('#message').text()`)], [['', 'BODY', 0], 'Alpha Charlie', 'Task and 2 subtasks deleted. Undo']);
+  await js(`undoRemoval(); true`);
+  check('...and Undo brings it back there', [(await pageNow())[0], (await s()).order], ['', 'Alpha Bravo -Sub one -Sub two Charlie']);
+
+  // The list loaded again, or changed by someone else, with a page open
+  await begin();
+  await tap(...await at('Bravo'));
+  await js(`window.getWas = window.answerGet; window.now = ${JSON.stringify(family)}; now[1].title = 'Bravo 2'; now[3].title = 'Sub 2'; answerGet = function(path) { return /^lists\\/L1\\/tasks/.test(path) ? { items: now } : null; }; window.oldRow = $('#g2')[0]; reload(cardFor('L1')); true`);
+  check('when its list is loaded again, the page stays open, up to date, with no keyboard', [await until(`$('#g2')[0] !== oldRow`), await pageNow(), await subs()], [true, ['Bravo 2', 'BODY', 1], ['Sub one', 'Sub 2']]);
+  await js(`now = now.filter(function(t) { return t.id === 'g1' || t.id === 'g5'; }); reload(cardFor('L1')); true`);
+  await until(`!$('#g2').length`);
+  check('...and if the task’s gone, it goes back to the list', [await pageNow(), (await s()).order], [['', 'BODY', 0], 'Alpha Charlie']);
+  await js(`answerGet = getWas; true`);
+
+  // What else a finger does
+  await begin();
+  await hold(...await at('Bravo'));
+  check('holding a task still picks it', [(await s()).picked, (await pageNow())[0]], ['Bravo', '']);
+  await tap(...await at('Charlie'));
+  await tap(...await at('Charlie'));
+  await tap(...await at('Bravo'));
+  await wait(100);
+  check('...and taps then pick and unpick, opening nothing, even the last', [(await s()).picked, await bar(), (await pageNow())[0]], ['', 'hidden', '']);
+  await wait(450);
+  await tap(...await box(`$('#g1').siblings('input')[0]`).then(b => b.slice(0, 2)));
+  check('tapping the circle ticks it, and opens nothing', [await js(`$('#g1').hasClass('checked')`), (await pageNow())[0]], [true, '']);
+  await js(`hideMessage(); true`);
+  await tap(...await at('Bravo'));
+  await hold(200, 500);
+  for (const [type, x] of [['touchStart', 300], ['touchMove', 200], ['touchMove', 80], ['touchEnd']]) await touch(type, x, 500);
+  check('on its page, holding picks nothing and a swipe stays there', [await js('!!picked'), await onTab(), (await pageNow())[0]], [false, ['L1', 'L1'], 'Bravo']);
+  await goBack();
+  await js(`$('#fab').click(); true`);
+  await cdp('Input.insertText', { text: 'Milk' });
+  check('a new task is still written in the list', [await pageNow(), (await s()).order.split(' Bravo')[0]], [['', 'TEXTAREA', 0], 'Milk']);
+  await tap(...await at('Milk'));
+  check('...where tapping its title doesn’t open it', await pageNow(), ['', 'TEXTAREA', 0]);
+  await tap(...await at('Charlie'));
+  check('...and tapping another opens that one, and only that one', await pageNow(), ['Charlie', 'BODY', 1]);
+  await until('!busy()');
+  await js(`openFromWidget({ list: 'L1', task: 'g4' }); true`);
+  await wait(200);
+  check('a reminder’s tap opens its task’s page, in place of the one open', await pageNow(), ['Sub two', 'BODY', 1]);
+  await goBack();
+  check('...and Back is the list', await pageNow(), ['', 'BODY', 0]);
+  await js(`history.forward(); true`);
+  await wait(200);
+  check('Forward does nothing', await pageNow(), ['', 'BODY', 0]);
+
+  await begin();
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  await click(...await at('Bravo'));
+  check('on a computer, a click still edits the task in the list', [await pageNow(), await js(`$('#g2').siblings('.details').is(':visible')`)], [['', 'TEXTAREA', 0], true]);
+  await js(`document.activeElement.blur(); hideMessage(); true`);
+  check('a task’s page: no page errors', pageErrors, []);
+}
+
 // ---- Clearing a repeating task's date: Google says yes but keeps it (a repeat needs a
 // date), so the date is put back, and why is said.
 {
@@ -2920,6 +3097,18 @@ await js(`appPosts = []; auth.login(function(ok, reason) { window.loginResult = 
 await wait(100);
 await js(`tabandtickApp.answer(appPosts[0].id, null); true`);
 check('closing Google’s page logs nothing in', await js('loginResult'), [false, 'closed']);
+// Android's app takes a step in the page's history (see taskpage.js) for the page loading
+// again, and tells it nothing more until it says it's ready
+await js(`appPosts = []; inApp.ready(); inApp.moved(); true`);
+await wait(600);
+const readies = () => js(`appPosts.filter(function(m) { return m.type === 'ready'; }).length`);
+check('a task’s page opened: the iPhone’s app needn’t hear', await readies(), 1);
+await js(`tabandtickApp.platform = 'android'; inApp.moved(); inApp.moved(); true`);
+await wait(600);
+check('...but Android’s is told the page is still ready', await readies(), 2);
+await wait(1700);
+check('...and again, if it’s slow to hear of it, and then no more', await readies(), 3);
+await js(`tabandtickApp.platform = 'ios'; true`);
 await js(`appPosts = []; window.keyCalls = []; currentAccount('alex@example.com');
   window.keysMade = 0;
   window.keyRows = [];
