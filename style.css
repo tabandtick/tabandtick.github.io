@@ -2370,6 +2370,439 @@ dialog input:focus {
   }
 }
 
+/* A tap on a task opens its page (see taskpage.js), so it mustn't reach the title, which
+   would start editing it there, with the keyboard. One just added is still written in the
+   list. Nothing stays lit after a tap. */
+@media (max-width: 600px) and (pointer: coarse) {
+  ul.list li:not(:focus-within, .on-page) > .todo {
+    pointer-events: none;
+  }
+
+  ul.list li:not(.on-page) {
+    cursor: pointer;
+  }
+
+  ul.list li:not(.on-page) > .meta {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  ul.list li:hover:not(.selected, .picked, .on-page, :active) {
+    background: none;
+  }
+}
+
+/* ---- On a phone, a tapped task on a page of its own, as in Google's Tasks app: its row,
+   over everything (see taskpage.js). By class, not by width, so turning the phone keeps it. */
+.page-top,
+.page-where,
+.page-subs,
+.page-bar {
+  display: none;
+}
+
+.task-open {
+  overflow: hidden;
+}
+
+ul.list li.on-page {
+  position: fixed;
+  z-index: 6;
+  inset: 0;
+  align-content: flex-start;
+  margin: 0;
+  padding: 0 0 calc(96px + env(safe-area-inset-bottom, 0px));
+  border: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--card);
+  opacity: 1;
+  touch-action: pan-y pinch-zoom;
+}
+
+.claire li.on-page[data-group]:before {
+  content: none;
+}
+
+li.on-page.page-in {
+  animation: page-in 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(24px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  li.on-page.page-in {
+    animation: none;
+  }
+}
+
+ul.list li.on-page > .handle,
+ul.list li.on-page > input[type='checkbox'],
+ul.list li.on-page > .meta {
+  display: none !important;
+}
+
+/* A completed one still says when it was */
+ul.list li.on-page:has(> .todo.checked) > .meta:has(.when:not(:empty)) {
+  display: block !important;
+  order: 6;
+  padding: 4px 20px;
+  font-size: 14px;
+}
+
+.on-page > .meta .until,
+.on-page > .meta .preview {
+  display: none;
+}
+
+/* Back and the menu stay at the top as the rest scrolls */
+.on-page > .page-top,
+ul.list li.on-page > .more {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  order: 1;
+  height: calc(64px + var(--top));
+  margin: 0;
+  padding: calc(8px + var(--top)) 0 8px;
+  background: var(--card);
+}
+
+.on-page > .page-top {
+  display: block;
+  flex: 1 0 calc(100% - 64px);
+  padding-left: 8px;
+}
+
+.page-back {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  color: var(--text);
+}
+
+.page-back:active,
+.page-sub-open:active {
+  background: var(--hover);
+}
+
+ul.list li.on-page > .more {
+  flex: none;
+  width: 64px;
+  border-radius: 0;
+  color: var(--text);
+  font-size: 26px;
+  line-height: 48px;
+  visibility: visible;
+  opacity: 1;
+}
+
+ul.list li.on-page > .menu {
+  position: fixed;
+  z-index: 2;
+  top: calc(56px + var(--top));
+  right: 12px;
+  bottom: auto;
+}
+
+/* What can't be seen from here, or is on the page itself */
+.on-page > .menu [data-to],
+.on-page > .menu [data-move='select'],
+.on-page > .menu [data-move='details'],
+.on-page > .menu [data-move='subtask'],
+.on-page > .menu [data-move='top'],
+.on-page > .menu [data-move='up'],
+.on-page > .menu [data-move='down'] {
+  display: none;
+}
+
+/* Its list, which can be changed there */
+.on-page > .page-where {
+  display: block;
+  flex: 0 0 100%;
+  order: 2;
+  padding: 4px 20px 0;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.page-where label {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  max-width: 100%;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.page-where select {
+  min-width: 0;
+  max-width: 100%;
+  height: 40px;
+  margin: 0;
+  padding: 0 28px 0 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  text-overflow: ellipsis;
+  field-sizing: content; /* as wide as its own name, where the browser can */
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.page-where select:disabled {
+  opacity: 1;
+}
+
+.page-where option {
+  background: var(--menu);
+  color: var(--text);
+}
+
+.page-where .icon {
+  position: absolute;
+  right: 0;
+  pointer-events: none;
+}
+
+.page-where label:has(select:disabled) .icon {
+  display: none;
+}
+
+.page-where span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.page-where span:empty {
+  display: none;
+}
+
+ul.list li.on-page > .todo {
+  flex: 1 1 60%;
+  order: 4;
+  min-height: 36px;
+  margin: 8px 0 12px;
+  padding: 0 20px;
+  border-radius: 0;
+  font-size: 28px;
+  line-height: 36px;
+  -webkit-touch-callout: default;
+}
+
+.on-page > .face {
+  order: 5;
+  margin: 16px 20px 0 0;
+}
+
+/* Details, the dates and the deadline: a line each, with its picture on the left */
+ul.list li.on-page > .details {
+  display: block !important;
+  flex: 0 0 100%;
+  order: 7;
+  padding: 0;
+}
+
+.on-page .notes-line {
+  gap: 16px;
+  padding: 12px 20px;
+}
+
+.on-page .notes-line .icon {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+.on-page .notes {
+  padding: 0;
+}
+
+.on-page .dates {
+  position: relative;
+  gap: 8px;
+  padding: 8px 12px 8px 60px;
+}
+
+.on-page .dates .chip {
+  padding: 0 12px; /* all on one line, on most phones */
+}
+
+.on-page .dates::before {
+  position: absolute;
+  top: 14px;
+  left: 20px;
+  width: 24px;
+  height: 24px;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 7.5V12l3 2'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5'/%3E%3Cpath d='M12 7.5V12l3 2'/%3E%3C/svg%3E") center / contain no-repeat;
+  content: '';
+}
+
+.on-page .dates.deadlines::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 21V4M6 4.5h12l-2.8 4.2L18 13H6'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 21V4M6 4.5h12l-2.8 4.2L18 13H6'/%3E%3C/svg%3E");
+}
+
+.on-page .pick-deadline .icon {
+  display: none; /* it's on the left */
+}
+
+ul.list li.on-page > .links {
+  order: 8;
+  padding: 8px 20px 8px 60px;
+}
+
+.on-page > .links .chip {
+  height: 36px;
+}
+
+/* Subtasks */
+.on-page > .page-subs {
+  display: block;
+  position: relative;
+  flex: 0 0 100%;
+  order: 9;
+  padding: 4px 20px 4px 60px;
+}
+
+.page-subs > .icon {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  color: var(--muted);
+}
+
+.page-sub {
+  display: flex;
+  align-items: flex-start;
+}
+
+.page-sub-tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-left: -12px;
+  border-radius: 24px;
+}
+
+.page-sub-tick::before {
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  content: '';
+}
+
+.page-sub-tick[aria-checked='true']::before {
+  border: none;
+  border-radius: 0;
+  background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.6 3.6L15.6 6.4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 10.5l3.6 3.6L15.6 6.4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.page-sub-open {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 4px;
+  border-radius: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  text-align: left;
+}
+
+.page-sub-open .title {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.page-sub.done .title {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.sub-when {
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sub-when.overdue {
+  color: var(--red);
+}
+
+.page-add {
+  display: none;
+  width: 100%;
+  height: 48px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+.page-subs.adds .page-add {
+  display: block;
+}
+
+.page-add:focus {
+  outline: none;
+}
+
+.page-add::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Mark completed, at the bottom whatever's scrolled */
+.on-page > .page-bar {
+  display: flex;
+  position: fixed;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  justify-content: flex-end;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--menu);
+}
+
+.page-tick {
+  height: 48px;
+  padding: 0 24px;
+  border-radius: 24px;
+  background: var(--tint);
+  color: var(--on-tint);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.page-tick:active {
+  box-shadow: 0 1px 4px var(--shadow);
+}
+
+/* Messages go above it */
+.task-open #message {
+  z-index: 7;
+  bottom: 88px;
+}
+
 /* In Tab & Tick's iPhone and Android app (see inApp in auth.js): no Chrome Web Store,
    and no links to the app itself. No Print, which the app can't do, and no theme to
    choose until the app's own bars can follow it. */

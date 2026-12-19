@@ -220,7 +220,8 @@ function extensionAuth() {
 var inApp = (function() {
   var app = window.tabandtickApp;
   if (!app || typeof app.post !== 'function') return null;
-  var asked = {}, last = 0;
+  var asked = {}, last = 0, told = false, again = null;
+  function ready() { told = true; app.post({ type: 'ready' }); }
   app.answer = function(id, value) {
     var done = asked[id];
     delete asked[id];
@@ -248,7 +249,18 @@ var inApp = (function() {
   return {
     platform: app.platform,
     reminds: newer(app.version, '1.1.5'), // gives its address for reminders (reminders.js)
-    ready: function() { app.post({ type: 'ready' }); },
+    ready: ready,
+    // The page's history has gone on or back (see taskpage.js). Android's app takes that for
+    // the page loading again, and then tells it nothing until it's ready: so it says so,
+    // once the app has heard of it, and again in case the phone's slow
+    moved: function() {
+      if (!told || app.platform !== 'android') return;
+      clearTimeout(again);
+      again = setTimeout(function() {
+        ready();
+        again = setTimeout(ready, 1600);
+      }, 400);
+    },
     theme: function(dark) { if (themes) app.post({ type: 'theme', dark: dark }); },
     giveSiriKey: function(key) { app.post({ type: 'siriKey', key: key }); }, // null to forget it
     // Opens a page in the phone's browser, made for signing in, until it goes to

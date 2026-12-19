@@ -1724,6 +1724,7 @@ function appSiriKey() {
 }
 
 var keyWanted = false; // the app asked before it was known whose account this is
+var keyComing = false; // one's being made
 
 function giveAppSiriKey() {
   var email = currentAccount();
@@ -1743,11 +1744,14 @@ function giveAppSiriKey() {
   function make(list) {
     var before = null; // the app's last key, if it lost it (as when an update moved where it's kept)
     try { before = localStorage.getItem(appSiriKey()); } catch (e) { /* storage is blocked */ }
+    if (keyComing) return; // the app asked again meanwhile (see inApp.moved in auth.js)
+    keyComing = true;
     shared.makeVoiceKey(list, inApp.platform === 'ios' ? 'iPhone app' : 'Android app', function(made) {
       try { localStorage.setItem(appSiriKey(), made.id); } catch (e) { /* storage is blocked */ }
+      keyComing = false;
       inApp.giveSiriKey(made.key);
       if (before && before !== made.id) shared.removeVoiceKey(before, $.noop, $.noop);
-    }, function() { /* without one, Siri and the widget say to open Tab & Tick, which asks again */ }, true);
+    }, function() { keyComing = false; /* without one, Siri and the widget say to open Tab & Tick, which asks again */ }, true);
   }
 }
 
@@ -1793,6 +1797,7 @@ function resetSession() {
   defaultList = undefined;
   hideMessage();
   closeMenu();
+  taskPage.close();
   $('#cards, #lists').empty();
   $('#none-shown').hide();
   $('body').removeClass('signed-in side-open');
@@ -2065,6 +2070,7 @@ function refreshRows() {
   updateToDoCount();
   toggleToDoCheckboxes();
   updateDoneCount();
+  taskPage.sync(); // a task open on a page of its own, on a phone
 }
 
 // Measure every row before changing any: mixing the two is slow with many rows.
@@ -2113,7 +2119,7 @@ function sortRows(card, now, mine) {
   var how = sortOf(card) || (mine ? 'mine' : ''), open = card.find('.claire');
   card.toggleClass('sorted', !!sortOf(card)).attr('data-sorted', sortOf(card) || null);
   card.find('[data-sort]').each(function() { $(this).attr('aria-checked', String($(this).attr('data-sort') === sortOf(card))); });
-  if (!now && (typeof drag !== 'undefined' && drag || $.contains(open[0], document.activeElement))) return;
+  if (!now && (typeof drag !== 'undefined' && drag || $.contains(open[0], document.activeElement) || taskPage.within(open[0]))) return;
   open.children('[data-group]').removeAttr('data-group');
   if (!how) return;
   var families = [], dated = false, today = dayFrom(0);
@@ -2167,7 +2173,8 @@ function reload(card) {
     if (busy() || !$.contains(document, card[0])) return;
     var active = $(document.activeElement), open = card.find('.claire');
     var id = active.closest(open.children()).children('.todo').attr('id');
-    var field = active.is('.notes') ? '.notes' : '.todo';
+    var field = active.is('.notes') ? '.notes' : active.is('.page-add') ? '.page-add' : '.todo';
+    if (taskPage.within(open[0]) && !active.is('textarea, .page-add')) id = null; // or the keyboard would come up
     var start = active[0] && active[0].selectionStart, titleWas = active[0] && active[0].titleWas, title = active.val();
     kept.tasks(card[0].list, tasks);
     keptGone();
@@ -2185,7 +2192,7 @@ function reload(card) {
 }
 
 function busy() {
-  return removals.length > 0 || moves.length > 0 || ticking > 0 || $('li.leaving').length > 0 || $('.claire .todo').filter(function() {
+  return taskPage.typing() || removals.length > 0 || moves.length > 0 || ticking > 0 || $('li.leaving').length > 0 || $('.claire .todo').filter(function() {
     return (!this.id && !this.arriving) || this.saving || isUnsaved($(this));
   }).length > 0;
 }
@@ -2596,6 +2603,7 @@ function setCompleted(checkbox, after, quiet, failed) {
     if (row[0].leaving || row.hasClass('leaving')) stopLeaving(row);
     checkbox.prop('checked', !done);
     todo.toggleClass('checked', !done);
+    taskPage.refresh();
     if (!done && wasDone) { // back to Completed
       clearTimeout(row[0].reopenTimer);
       todo[0].completedAt = completedAt;
@@ -3264,6 +3272,7 @@ function renderMeta(row) {
   row.children('.more').attr('aria-label', 'Options for ' + title);
   row.find('[data-due]').each(function() { $(this).attr('aria-pressed', String($(this).hasClass('on'))); });
   row.find('.pick-date').attr('aria-label', other ? 'Due ' + dayName(values.due) + ', pick another date' : 'Pick a date');
+  if (taskPage.shown() && $.contains(document, row[0]) && (taskPage.on(row) || row.hasClass('subtask'))) taskPage.refresh();
 }
 var metas = 0;
 
@@ -3962,6 +3971,18 @@ function addSubtask(todo) {
   row.children('.todo').focus();
 }
 
+// The same from the task's page on a phone (see taskpage.js), with the subtask's title
+function addSubtaskCalled(todo, title) {
+  var id = taskKey(todo[0]);
+  if (todo.parent().hasClass('subtask') || cantNest($(), id)) return;
+  var row = taskRow({ parent: id }, todo[0].card), added = row.children('.todo').val(title);
+  family(todo.parent()).last().after(row);
+  takeDate(added); // "Pay rent fri"
+  renderMeta(row);
+  refreshRows();
+  saveTask(added);
+}
+
 // Move tasks to another list, under the given task there or at the top. Several go
 // one at a time, the last first, so that they keep their order.
 function moveToList(todos, id, previous) {
@@ -4353,6 +4374,7 @@ function addFromShare(shared) {
 function openFromWidget(asked) {
   var id = String(asked.list || '');
   if (!id || !findList(id)) return asked.add ? newTask(currentCard()) : undefined; // another account's, or gone
+  taskPage.close();
   var card = bringUp(id);
   if (card.length && asked.add) newTask(card);
   if (card.length && asked.task) showTask(card, String(asked.task));
@@ -4365,8 +4387,9 @@ function showTask(card, task, tries) {
     if ((tries || 0) < 40 && !card[0].loaded) setTimeout(function() { showTask(card, task, (tries || 0) + 1); }, 250);
     return;
   }
-  todo.setCursorPosition(todo.val().length);
   if (todo[0].scrollIntoView) todo[0].scrollIntoView({ block: 'center' });
+  if (taskPage.phone()) return taskPage.open(todo.parent());
+  todo.setCursorPosition(todo.val().length);
 }
 
 // Opened from a reminder in a browser: ?list=&task= (see sw.js and background.js)
@@ -4393,6 +4416,7 @@ function newTask(card) {
   }
   if (!card || !card.length) card = $('#cards .card').first();
   if (!card.length) return showMessage('Show a list first.', null, null, 4000);
+  taskPage.close();
   var row = taskRow({}, card);
   card.find('.claire').prepend(row);
   refreshRows();

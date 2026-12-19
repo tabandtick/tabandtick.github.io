@@ -3,7 +3,7 @@
 // tasks go to and from Google as before, and aren't kept here. It also shows reminders
 // sent to this browser (see reminders.js), and opens their task when one's clicked.
 var CACHE = 'tabandtick-app';
-var FILES = ['./', 'index.html', 'style.css', 'theme.js', 'jquery.js', 'auth.js', 'script.js', 'tasks.js', 'shared.js', 'reminders.js', 'supabase.js', 'cloud.js',
+var FILES = ['./', 'index.html', 'style.css', 'theme.js', 'jquery.js', 'auth.js', 'script.js', 'taskpage.js', 'tasks.js', 'shared.js', 'reminders.js', 'supabase.js', 'cloud.js',
   'site.css', 'app.webmanifest', 'icons/logo.svg', 'icons/icon-32.png', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 // Kept once they've been shown, rather than fetched for everyone: the home page's still
 // pictures of its demo, which show in place of the video (that isn't kept) without one
