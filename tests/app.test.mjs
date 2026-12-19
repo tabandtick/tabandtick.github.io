@@ -2279,6 +2279,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   }
   check('after a page full of them, the field for another is still in view', [(await subs()).length, await js(`[document.activeElement.className, document.activeElement.value, $('.page-add')[0].getBoundingClientRect().bottom <= $('.page-bar')[0].getBoundingClientRect().top, $('li.on-page')[0].scrollTop > 0]`)], [11, ['page-add', '', true, true]]);
   await goBack();
+  await until('!busy()');
 
   // Enter still cuts a task in two, and Backspace joins two: the page goes along
   await begin();
