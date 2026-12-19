@@ -2270,6 +2270,16 @@ check('swiping between lists: no page errors', pageErrors, []);
   await until('!busy()');
   check('...which Google has, under their task', [await js('serverErrors'), await js(`server.filter(function(t) { return t.parent === 'g2'; }).length`)], [[], 4]);
 
+  await begin();
+  await tap(...await at('Bravo'));
+  await press('.page-add');
+  for (let n = 1; n <= 9; n++) {
+    await cdp('Input.insertText', { text: 'More ' + n });
+    await key('Enter');
+  }
+  check('after a page full of them, the field for another is still in view', [(await subs()).length, await js(`[document.activeElement.className, document.activeElement.value, $('.page-add')[0].getBoundingClientRect().bottom <= $('.page-bar')[0].getBoundingClientRect().top, $('li.on-page')[0].scrollTop > 0]`)], [11, ['page-add', '', true, true]]);
+  await goBack();
+
   // Enter still cuts a task in two, and Backspace joins two: the page goes along
   await begin();
   await tap(...await at('Alpha'));

@@ -228,11 +228,16 @@ var taskPage = (function() {
   }
 
   // The subtask typed at the end of the page, when Enter's pressed or it's left
-  function add() {
+  function add(another) {
     var input = parts().subs.find('.page-add'), title = $.trim(input.val());
     if (!title || !shown()) return;
-    input.val('');
+    if (another) { // deleted as if by hand: just set to nothing, an iPhone loses what's typed fast after it
+      input[0].select();
+      document.execCommand('delete');
+    }
+    if (input.val()) input.val('');
     addSubtaskCalled($(top()), title);
+    if (another) input[0].scrollIntoView({ block: 'nearest' }); // the new one has moved it down
   }
 
   document.addEventListener('scroll', function(event) {
@@ -275,9 +280,9 @@ var taskPage = (function() {
       .on('keydown', '.page-add', function(event) {
         if (event.key !== 'Enter' || (event.originalEvent && event.originalEvent.isComposing)) return;
         event.preventDefault();
-        add();
+        add(true);
       })
-      .on('focusout', '.page-add', add);
+      .on('focusout', '.page-add', function() { add(); });
   });
 
   return {

@@ -53,7 +53,9 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       list: $('#list-tabs .tab.on').attr('data-list'), titles: $('.card.current .claire .todo').map(function() { return this.value; }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), phone: taskPage.phone(),
       spots: { nothing: [innerWidth / 2, innerHeight * 0.7], dentist: spot('li:has(> #a1) > .todo'), weekend: spot('li:has(> #a2) > .todo'), eggs: spot('li:has(> #b2) > .todo'),
-        title: spot('.on-page > .todo'), subtask: spot('.page-sub-open') }
+        title: spot('.on-page > .todo'), subtask: spot('.page-sub-open'), add: spot('.page-add') },
+      subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(), tall: innerHeight,
+      seen: visualViewport.offsetTop + visualViewport.height, field: $('.on-page .page-add').length ? Math.round($('.page-add')[0].getBoundingClientRect().bottom) : 0
     });
     if (now !== said) tell('page', said = now);
   }, 100);
@@ -131,8 +133,25 @@ check('tapping a task opens its page, without the keyboard', [page.task, page.ty
 tap('subtask');
 check('its subtask opens over it', [await until(() => page.task === 'Train tickets')], [true]);
 await wait(700);
+const tall = page.tall;
 back();
 check('Back goes from the subtask to the task', [await until(() => page.task === 'Plan the weekend away'), inFront()], [true, true]);
+await wait(700);
+tap('add');
+await until(() => page.typing && keyboard());
+await wait(700); // it has come up
+const more = ['Milk', 'Eggs', 'Tea', 'Jam', 'Rice', 'Peas', 'Bread', 'Soup'];
+for (const name of more) {
+  adb('shell', 'input', 'text', name);
+  adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER');
+}
+check('Add subtasks adds each with Enter', [await until(() => page.subtasks.length > more.length), page.subtasks], [true, ['Train tickets', ...more]]);
+await wait(700);
+shot('3-subtasks');
+check('...and the field for another is above the keyboard', [page.typing, page.seen < tall - 100, page.field <= page.seen + 1], [true, true, true]);
+console.log('  (the page is ' + tall + ' high, ' + page.seen + ' of it above the keyboard, and the field ends at ' + page.field + ')');
+back();
+await until(() => !keyboard());
 await wait(700);
 back();
 check('...and from the task to the list, not out of the app', [await until(() => !page.task), inFront()], [true, true]);
@@ -149,7 +168,7 @@ tap('title');
 const typing = await until(() => page.typing && keyboard());
 adb('shell', 'input', 'text', 'x');
 await until(() => /x/.test(page.task));
-shot('3-typing');
+shot('4-typing');
 check('tapping the title there edits it, with the keyboard', [typing, /x/.test(page.task)], [true, true]);
 const typed = page.task;
 back();
@@ -158,7 +177,7 @@ await wait(700);
 back();
 check('...and again goes to the list, with the title changed', [await until(() => !page.task), page.titles, inFront()], [true, ['Bread', typed], true]);
 await wait(700);
-shot('4-back');
+shot('5-back');
 back();
 check('Back on the list leaves the app, as before', await until(() => !inFront()), true);
 finish();

@@ -58,6 +58,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
       due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
+      covered: $('.on-page .page-add:visible').length > 0 && $('.page-add')[0].getBoundingClientRect().bottom > $('.page-bar')[0].getBoundingClientRect().top,
       spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
@@ -149,7 +150,8 @@ const task = step => [steps[step]?.task, steps[step]?.typing];
 check('tapping a task opens its page, without the keyboard', task('task-opened'), ['Two in L3', false]);
 check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
 check('Tomorrow there sets its date', [task('task-date')[0], !!steps['task-date']?.due], ['Two in L3!', true]);
-check('Add subtasks adds them', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
+check('Add subtasks adds them, however fast they’re typed', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
+check('...and the field for another isn’t behind the bar', [steps['task-subtasks']?.typing, steps['task-subtasks']?.covered], [true, false]);
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
 check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
