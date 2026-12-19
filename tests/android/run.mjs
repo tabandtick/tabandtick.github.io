@@ -55,7 +55,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       spots: { nothing: [innerWidth / 2, innerHeight * 0.7], dentist: spot('li:has(> #a1) > .todo'), weekend: spot('li:has(> #a2) > .todo'), eggs: spot('li:has(> #b2) > .todo'),
         title: spot('.on-page > .todo'), subtask: spot('.page-sub-open'), add: spot('.page-add') },
       subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(), tall: innerHeight,
-      seen: visualViewport.offsetTop + visualViewport.height, field: $('.on-page .page-add').length ? Math.round($('.page-add')[0].getBoundingClientRect().bottom) : 0
+      seen: [visualViewport.offsetTop, visualViewport.offsetTop + visualViewport.height].map(Math.round), field: $('.on-page .page-add').length ? Math.round($('.page-add')[0].getBoundingClientRect().bottom) : 0
     });
     if (now !== said) tell('page', said = now);
   }, 100);
@@ -148,8 +148,8 @@ for (const name of more) {
 check('Add subtasks adds each with Enter', [await until(() => page.subtasks.length > more.length), page.subtasks], [true, ['Train tickets', ...more]]);
 await wait(700);
 shot('3-subtasks');
-check('...and the field for another is above the keyboard', [page.typing, page.seen < tall - 100, page.field <= page.seen + 1], [true, true, true]);
-console.log('  (the page is ' + tall + ' high, ' + page.seen + ' of it above the keyboard, and the field ends at ' + page.field + ')');
+check('...and the field for another is above the keyboard', [page.typing, page.seen[1] - page.seen[0] < tall - 100, page.field - 24 > page.seen[0], page.field <= page.seen[1] + 1], [true, true, true, true]);
+console.log('  (the page is ' + tall + ' high, ' + page.seen.join(' to ') + ' of it above the keyboard, and the field ends at ' + page.field + ')');
 back();
 await until(() => !keyboard());
 await wait(700);
