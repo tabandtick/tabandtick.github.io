@@ -13,7 +13,7 @@ server or build step. Not made or endorsed by Google.
   task until that is completed too, and reopening it reopens that.
 - **Editing a task** shows its details under it: notes, and **Today**, **Tomorrow** or
   any date as its due date, and **Add deadline** sets a second date, the day it must be done by, as in
-  Google Tasks (not in shared lists, nor for a repeating task). A list can be sorted by deadline, and reminders come on a deadline's day too.
+  Google Tasks (not for a repeating task). A list can be sorted by deadline, and reminders come on a deadline's day too.
   On the website and in the phone apps, **Add time** gives a dated task a reminder time of its own, in place of the time for all tasks: Google's API
   has no time for a task, so Tab & Tick's server keeps it, and Google's own apps don't show it. Elsewhere a line shows the date, the deadline and the start of the notes.
   A task made from an email in Gmail shows the email under it, to open it, as do ones
@@ -130,6 +130,8 @@ to delete anything once that time is up, or when the page closes.
 - Stars, repeats, times of day, attachments and Google's own reminders aren't in
   Google's API. Tab & Tick's reminders (below) are its own.
 - A task that repeats keeps its date, as Google won't clear it; Tab & Tick says so.
+- Google has no deadline for a task that repeats. In a shared list, if someone has made their
+  own copy of a task repeat in Google Tasks, the others have its deadline and they don't.
 - A task with subtasks can't be moved to another list.
 - On the website, Google's sign-in lasts an hour. Tab & Tick's server (below) keeps
   you logged in by getting a fresh one before each hour is up. Without it, your next

@@ -6,7 +6,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { between, Busy, type Deps, spread, staying, syncDue, syncMine } from '../functions/_shared/copies.ts';
+import { between, Busy, deadlineDay, type Deps, spread, staying, syncDue, syncMine } from '../functions/_shared/copies.ts';
 
 const status = JSON.parse(new TextDecoder().decode((await new Deno.Command('supabase', { args: ['status', '-o', 'json'], stderr: 'null' }).output()).stdout));
 const db = createClient(status.API_URL, status.SECRET_KEY || status.SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -589,6 +589,100 @@ Deno.test('shared lists, when people change the same things', async (t) => {
   });
 
   await reset();
+});
+
+Deno.test('deadlines in a shared list', async (t) => {
+  await reset();
+  const fake = new FakeGoogle();
+  const d: Deps = { db, google: fake.google, token: (sub) => Promise.resolve('tok-' + sub) };
+  const on = (day: string) => {
+    const [year, month, date] = day.split('-').map(Number);
+    return { date: { year, month, day: date } };
+  };
+  const trip = await fake.as(A, 'POST', 'users/@me/lists', { title: 'Trip' });
+  const add = (title: string, extra = {}) => fake.as(A, 'POST', `lists/${trip.id}/tasks`, { title, ...extra });
+  await add('Passport', { deadline: on('2027-01-09') });
+  for (const title of ['Tickets', 'Bins', 'Visa']) await add(title);
+  const list = await as(ALEX, `select public.share_list('Trip', '${trip.id}')`);
+  const sync = async (...users: string[]) => {
+    let r;
+    for (const user of users) assertEquals((r = await syncMine(d, list, user))?.state, 'on');
+    return r!;
+  };
+  await sync(ALEX);
+  await join(list, SAM);
+  const samList = (await sync(SAM)).tasklist!;
+  const change = (who: string, title: string, body: unknown) => {
+    const tasklist = who === A ? trip.id : samList;
+    return fake.as(who, 'PATCH', `lists/${tasklist}/tasks/${fake.find(who, tasklist, title).id}`, body);
+  };
+  // A task's deadline on the server, in Alex's Google list, and in Sam's
+  const everywhere = async (title: string) => [
+    await sql(`select deadline from public.tasks where list_id = '${list}' and title = '${title}' and deleted_at is null`),
+    deadlineDay(fake.find(A, trip.id, title).deadline), deadlineDay(fake.find(S, samList, title).deadline),
+  ];
+  const writes = async (user: string) => {
+    const before = fake.writes;
+    await sync(user);
+    return fake.writes - before;
+  };
+
+  await t.step('a deadline comes in with its task, and goes to the others', async () => {
+    assertEquals(await everywhere('Passport'), ['2027-01-09', '2027-01-09', '2027-01-09']);
+    assertEquals(await everywhere('Tickets'), ['', '', '']);
+    assertEquals([await writes(ALEX), await writes(SAM)], [0, 0]);
+  });
+
+  await t.step('set, changed and cleared in someone\'s Google list', async () => {
+    await change(S, 'Tickets', { deadline: on('2027-03-01') });
+    await sync(SAM, ALEX);
+    assertEquals(await everywhere('Tickets'), ['2027-03-01', '2027-03-01', '2027-03-01']);
+    await change(A, 'Passport', { deadline: null });
+    await change(A, 'Tickets', { deadline: on('2027-03-02'), title: 'Train tickets' });
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Passport'), ['', '', '']);
+    assertEquals(await everywhere('Train tickets'), ['2027-03-02', '2027-03-02', '2027-03-02']);
+  });
+
+  await t.step('set in Tab & Tick, while someone changes its title in Google: both are kept', async () => {
+    await as(SAM, `update public.tasks set deadline = '2028-02-29' where list_id = '${list}' and title = 'Passport'`);
+    await change(A, 'Passport', { title: 'Renew passport' });
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Renew passport'), ['2028-02-29', '2028-02-29', '2028-02-29']);
+    assertEquals([await writes(ALEX), await writes(SAM)], [0, 0]);
+  });
+
+  await t.step('Google has none for a repeating task: the rest of the change is made, and the others keep the deadline', async () => {
+    const bins = fake.find(A, trip.id, 'Bins').id; // it repeats in Alex's Google Tasks
+    fake.repeats.add(bins);
+    await as(SAM, `update public.tasks set deadline = '2027-01-05', title = 'Bins out' where list_id = '${list}' and title = 'Bins'`);
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Bins out'), ['2027-01-05', '', '2027-01-05']);
+    assertEquals([await writes(ALEX), await writes(SAM)], [0, 0]); // nor is Google asked again
+    await change(A, 'Bins out', { title: 'Bins and recycling' }); // not read as Alex clearing it
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Bins and recycling'), ['2027-01-05', '', '2027-01-05']);
+    await as(SAM, `update public.tasks set deadline = '2027-01-06' where list_id = '${list}' and title = 'Bins and recycling'`); // and only a deadline
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Bins and recycling'), ['2027-01-06', '', '2027-01-06']);
+    assertEquals(await writes(ALEX), 0);
+    fake.repeats.delete(bins); // it's stopped repeating: it takes the next one
+    await as(SAM, `update public.tasks set deadline = '2027-01-12' where list_id = '${list}' and title = 'Bins and recycling'`);
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Bins and recycling'), ['2027-01-12', '2027-01-12', '2027-01-12']);
+    await change(A, 'Bins and recycling', { deadline: null }); // and now it is Alex clearing it
+    await sync(ALEX, SAM);
+    assertEquals(await everywhere('Bins and recycling'), ['', '', '']);
+  });
+
+  await t.step('one set in Google before shared lists had deadlines comes in, without its task having changed', async () => {
+    await sql(`update public.google_copy_tasks set base = base - 'deadline' where list_id = '${list}'`);
+    fake.find(S, samList, 'Visa').deadline = on('2027-02-03');
+    await sync(SAM, ALEX);
+    assertEquals(await everywhere('Visa'), ['2027-02-03', '2027-02-03', '2027-02-03']);
+    assertEquals(await everywhere('Train tickets'), ['2027-03-02', '2027-03-02', '2027-03-02']); // and the rest are as they were
+    assertEquals([await writes(ALEX), await writes(SAM)], [0, 0]);
+  });
 });
 
 Deno.test('a very long shared list', async (t) => {

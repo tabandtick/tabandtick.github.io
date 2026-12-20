@@ -68,20 +68,21 @@ function ok(answer: Answer, what: string): any {
 // ---- A task's fields, as both sides keep them
 
 type Done = 'needsAction' | 'completed';
-export type Fields = { title: string; notes: string | null; due: string | null; status: Done; completed: string | null };
-export type Base = Fields & { parent: string | null; pos: string };
+export type Fields = { title: string; notes: string | null; due: string | null; deadline: string | null; status: Done; completed: string | null }; // (deadline: a day)
+// noDeadline: Google wouldn't take the deadline, as it has none for a repeating task, so it isn't there
+export type Base = Fields & { parent: string | null; pos: string; noDeadline?: boolean };
 
 type Hub = {
-  id: string; parent: string | null; title: string; notes: string | null; due: string | null;
+  id: string; parent: string | null; title: string; notes: string | null; due: string | null; deadline: string | null;
   status: string; completed: string | null; position: string; updated: string; deleted_at: string | null;
 };
 type GTask = {
-  id: string; title?: string; notes?: string; due?: string; status?: string; completed?: string;
+  id: string; title?: string; notes?: string; due?: string; deadline?: unknown; status?: string; completed?: string;
   parent?: string; position?: string; updated?: string; deleted?: boolean; hidden?: boolean;
 };
 type Link = { task_id: string; google_id: string | null; base: Base };
 
-const KEYS = ['title', 'notes', 'due', 'done'] as const;
+const KEYS = ['title', 'notes', 'due', 'deadline', 'done'] as const;
 type Key = typeof KEYS[number];
 
 function day(due: string | null | undefined): string | null {
@@ -96,6 +97,11 @@ export function deadlineDay(deadline: any): string {
   return String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
 }
 
+function deadlineOf(day: string | null): unknown {
+  const [year, month, date] = (day || '').split('-').map(Number);
+  return day ? { date: { year, month, day: date } } : null; // null clears it
+}
+
 export function cut(text: string | null, max: number): string | null {
   if (text === null || text.length <= max) return text;
   return Array.from(text).slice(0, max).join('').slice(0, max);
@@ -103,21 +109,23 @@ export function cut(text: string | null, max: number): string | null {
 
 function ofHub(h: Hub): Fields {
   const done = h.status === 'completed';
-  return { title: h.title || '', notes: h.notes || null, due: day(h.due), status: done ? 'completed' : 'needsAction', completed: done ? h.completed || null : null };
+  return { title: h.title || '', notes: h.notes || null, due: day(h.due), deadline: h.deadline || null, status: done ? 'completed' : 'needsAction', completed: done ? h.completed || null : null };
 }
 
-// A Google task's fields. A title or notes Google has cut short is read as the whole.
+// A Google task's fields. A title or notes Google has cut short is read as the whole, and
+// a deadline it wouldn't take as being there.
 function ofGoogle(g: GTask, base?: Base): Fields {
   let title = g.title || '';
   let notes = g.notes || null;
   if (base && base.title.length > TITLE_MAX && title === cut(base.title, TITLE_MAX)) title = base.title;
   if (base && base.notes && base.notes.length > NOTES_MAX && notes === cut(base.notes, NOTES_MAX)) notes = base.notes;
+  const deadline = deadlineDay(g.deadline) || (base?.noDeadline ? base.deadline : null);
   const done = g.status === 'completed';
-  return { title, notes, due: day(g.due), status: done ? 'completed' : 'needsAction', completed: done ? g.completed || null : null };
+  return { title, notes, due: day(g.due), deadline, status: done ? 'completed' : 'needsAction', completed: done ? g.completed || null : null };
 }
 
 function get(f: Fields, key: Key): string | null {
-  return key === 'done' ? f.status : f[key];
+  return key === 'done' ? f.status : f[key] ?? null;
 }
 
 function put(to: Fields, from: Fields, key: Key): void {
@@ -155,6 +163,7 @@ function patchOf(f: Fields, g: Fields): Record<string, unknown> {
   if (f.title !== g.title) body.title = cut(f.title, TITLE_MAX);
   if (f.notes !== g.notes) body.notes = cut(f.notes, NOTES_MAX);
   if (f.due !== g.due) body.due = f.due;
+  if (f.deadline !== g.deadline) body.deadline = deadlineOf(f.deadline);
   if (f.status !== g.status) {
     body.status = f.status;
     body.completed = f.status === 'completed' ? f.completed : null;
@@ -166,6 +175,7 @@ function bodyOf(f: Fields): Record<string, unknown> {
   const body: Record<string, unknown> = { title: cut(f.title, TITLE_MAX), status: f.status };
   if (f.notes) body.notes = cut(f.notes, NOTES_MAX);
   if (f.due) body.due = f.due;
+  if (f.deadline) body.deadline = deadlineOf(f.deadline);
   if (f.status === 'completed' && f.completed) body.completed = f.completed;
   return body;
 }
@@ -346,11 +356,13 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
 
   // ---- Both sides
   const [hubRows, linkRows] = await Promise.all([
-    readAll<Hub>('id', () => db.from('tasks').select('id,parent,title,notes,due,status,completed,position,updated,deleted_at', { count: 'exact' }).eq('list_id', c.list_id)),
+    readAll<Hub>('id', () => db.from('tasks').select('id,parent,title,notes,due,deadline,status,completed,position,updated,deleted_at', { count: 'exact' }).eq('list_id', c.list_id)),
     readAll<Link>('task_id', () => db.from('google_copy_tasks').select('task_id,google_id,base', { count: 'exact' }).eq('list_id', c.list_id).eq('user_id', c.user_id)),
   ]);
   const hub = new Map<string, Hub>(hubRows.map((h) => [h.id, h]));
-  const links = new Map<string, Link>(linkRows.map((l) => [l.task_id, { ...l }]));
+  const links = new Map<string, Link>(linkRows.map((l) => [l.task_id, { ...l, base: { ...l.base, deadline: l.base.deadline ?? null } }]));
+  // Last matched before shared lists had deadlines, so Google's may have one that's not known here
+  const untold = new Set(linkRows.filter((l) => l.base.deadline === undefined).map((l) => l.task_id));
   const before = new Map<string, Link>(linkRows.map((l) => [l.task_id, l])); // as they were
   const seen = new Map<string, string>(hubRows.map((h) => [h.id, h.updated])); // when each had last changed
   const fresh = !links.size && !c.pulled_to; // first time: everything in Google is new
@@ -378,6 +390,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     const base = l.base;
     const gGone = !!t && !!t.deleted; // (hidden: ticked in Google's own apps)
     const gf = t ? ofGoogle(t, base) : base;
+    if (t && deadlineDay(t.deadline)) base.noDeadline = false; // it takes them after all
     if (gGone) googleChanged = true;
     if (!h) { // gone from the hub altogether (deleted over 30 days ago)
       if (!gGone && l.google_id) deletes.add(l.google_id);
@@ -473,6 +486,10 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     // Moved here from another list
     for (const t of open.filter((x) => !x.parent).concat(open.filter((x) => x.parent))) {
       if (!byGoogle.has(t.id) && !fromGoogle.has(t.id) && !t.deleted && !t.hidden) bringIn(t);
+    }
+    for (const t of open) {
+      const l = byGoogle.get(t.id);
+      if (l && t.deadline && untold.has(l.task_id) && !handled.has(l.task_id)) settle(l, t, hub.get(l.task_id));
     }
     // Not there any more: moved away to another list, as if deleted there. (Or ticked
     // since the changes were read, so Google's asked.)
@@ -571,7 +588,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   // ---- Save the hub's side, as the member
   if (write.size) {
     const rows = [...write.values()].map((h) => ({
-      id: h.id, parent: h.parent, title: h.title, notes: h.notes, due: h.due, status: h.status,
+      id: h.id, parent: h.parent, title: h.title, notes: h.notes, due: h.due, deadline: h.deadline, status: h.status,
       completed: h.completed, position: h.position || '5', deleted_at: h.deleted_at,
       seen: seen.get(h.id) ?? null,
     }));
@@ -635,10 +652,20 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     const answer = await g('DELETE', `lists/${enc(tasklist)}/tasks/${enc(id)}`);
     if (answer.status !== 404 && answer.status !== 410) ok(answer, 'delete task');
   }
+  // Google has no deadline for a repeating task (400), and doesn't say which those are. One
+  // it won't take is left out there, and noted, so it isn't asked again or read as cleared.
+  const asking = async (l: Link | undefined, body: Record<string, unknown>, ask: (body: Record<string, unknown>) => Promise<Answer>): Promise<Answer> => {
+    const answer = await ask(body);
+    if (!('deadline' in body)) return answer;
+    if (l) l.base.noDeadline = answer.status === 400;
+    if (answer.status !== 400) return answer;
+    const { deadline: _, ...rest } = body;
+    return Object.keys(rest).length ? await ask(rest) : { status: 200, body: null };
+  };
   for (const [id, body] of patches) {
     if (!Object.keys(body).length) continue;
-    const answer = await g('PATCH', `lists/${enc(tasklist)}/tasks/${enc(id)}`, body);
     const l = byGoogle.get(id);
+    const answer = await asking(l, body, (b) => g('PATCH', `lists/${enc(tasklist)}/tasks/${enc(id)}`, b));
     if (l && (answer.status === 404 || answer.body?.deleted)) { // moved to another list, or deleted meanwhile: made again, as an edit beats a delete
       l.google_id = null;
       byGoogle.delete(id);
@@ -689,8 +716,9 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
         continue;
       }
       if (toMake.has(id)) {
-        let answer = await put(`lists/${enc(tasklist)}/tasks`, bodyOf(ofHub(h)));
-        if (answer.status === 404 && parentGoogle) answer = await g('POST', `lists/${enc(tasklist)}/tasks?`, bodyOf(ofHub(h))); // nor under one
+        const body = bodyOf(ofHub(h));
+        let answer = await asking(l, body, (b) => put(`lists/${enc(tasklist)}/tasks`, b));
+        if (answer.status === 404 && parentGoogle) answer = await asking(l, body, (b) => g('POST', `lists/${enc(tasklist)}/tasks?`, b)); // nor under one
         l.google_id = ok(answer, 'make task').id;
       } else if (readOrder && !placed.has(id) && h.status !== 'completed' && l.google_id) {
         const answer = await put(`lists/${enc(tasklist)}/tasks/${enc(l.google_id)}/move`);
@@ -706,6 +734,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     const h = live(l.task_id);
     if (!h || !l.google_id) continue;
     const base = baseOf(h, under(h));
+    if (h.deadline && l.base.noDeadline) base.noDeadline = true;
     if (left.has(l.task_id)) Object.assign(base, { parent: l.base.parent, pos: l.base.pos }); // not moved yet
     const old = before.get(l.task_id);
     if (!old || old.google_id !== l.google_id || !sameBase(old.base, base)) {
@@ -729,7 +758,7 @@ function baseOf(h: Hub, parent: string | null): Base {
 }
 
 function sameBase(a: Base, b: Base): boolean {
-  return same(a, b) && time(a.completed) === time(b.completed) && (a.parent || null) === (b.parent || null) && a.pos === b.pos;
+  return same(a, b) && !!a.noDeadline === !!b.noDeadline && time(a.completed) === time(b.completed) && (a.parent || null) === (b.parent || null) && a.pos === b.pos;
 }
 
 // ---- Runs

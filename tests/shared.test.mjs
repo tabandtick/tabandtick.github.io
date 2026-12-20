@@ -361,6 +361,19 @@ await eventually('Sam deletes it in Google Tasks: it’s still in Tab & Tick, fr
   ['My Tasks, Food shop', true], 10000);
 await sam.js(`${row('Food shop', 'Butter (salted)')}.siblings('input[type=checkbox]').click(); true`);
 await eventually('changes there still reach Alex', () => seen(alex, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x', 10000);
+// ...a deadline too, which shared lists' tasks have as any others do
+const setDeadline = (who, title, day) => who.js(`(function(t) { t.parent().find('.deadline').val('${day}').trigger('change'); saveTask(t); return true; })(${row('Food shop', title)})`);
+const deadline = (who, title) => who.js(`${row('Food shop', title)}.parent().find('.until').text()`);
+const googleDeadline = async (name, title) => (await google(name, 'GET', `lists/${(await inGoogle(name, 'Food shop')).id}/tasks`)).items.find(t => t.title === title)?.deadline ?? null;
+const says = async day => 'Deadline: ' + await alex.js(`dayName('${day}')`);
+await setDeadline(sam, 'Brown bread', '2027-03-05');
+await eventually('a deadline Sam sets there reaches Alex, and Alex’s Google Tasks', async () => [await deadline(alex, 'Brown bread'), await googleDeadline('alex', 'Brown bread')],
+  [await says('2027-03-05'), { date: { year: 2027, month: 3, day: 5 } }], 10000);
+check('...and shows on Sam’s own page', await deadline(sam, 'Brown bread'), await says('2027-03-05'));
+await setDeadline(alex, 'Brown bread', '2027-03-08');
+await eventually('Alex changes it: so does Sam’s', () => deadline(sam, 'Brown bread'), await says('2027-03-08'), 10000);
+await setDeadline(sam, 'Brown bread', '');
+await eventually('Sam clears it: it goes from Alex’s, and from Alex’s Google Tasks', async () => [await deadline(alex, 'Brown bread'), await googleDeadline('alex', 'Brown bread')], ['', null], 10000);
 // ...even those made just as the tab closes
 await sam.js(`hideMessage(); newTask(${cardOf('Food shop')}); true`);
 await sam.type('Rice');
@@ -426,6 +439,8 @@ await sam.js(`var t = ${row('Food shop', 'Eggs')}; t.focus(); t.setCursorPositio
 await sam.type(' (free range)');
 await sam.js(`document.activeElement.blur(); true`);
 await eventually('Sam renames Eggs: Alex sees the new name', () => seen(alex, 'Food shop'), 'Flour, Eggs (free range)', 6000);
+await setDeadline(sam, 'Eggs (free range)', '2027-03-05');
+await eventually('...and its deadline, once Sam sets one', () => deadline(alex, 'Eggs (free range)'), await says('2027-03-05'), 6000);
 check('...all without Alex’s page loading the list', await alex.js(`reloads`), 0);
 
 // Eve, who isn't in it, can't hear its channel, or put things in it

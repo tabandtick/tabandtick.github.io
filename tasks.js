@@ -3026,7 +3026,8 @@ function heardTask(listId, ref, change) {
   todo.val(text(change.title));
   row.find('.notes').val(text(change.notes));
   row.find('.due').val(due);
-  el.saved = { title: todo.val(), notes: row.find('.notes').val(), due: due, deadline: el.saved ? el.saved.deadline : '' };
+  if (change.deadline !== undefined) row.find('.deadline').val(change.deadline);
+  el.saved = { title: todo.val(), notes: row.find('.notes').val(), due: due, deadline: row.find('.deadline').val() };
   el.lastTitle = todo.val();
   el.changedBy = change.by;
   el.changedAt = change.at;
@@ -3054,7 +3055,7 @@ function heardNew(listId, key, change, parent, previous, by) {
   var parentRow = rowFor(card, parent), previousRow = rowFor(card, previous);
   if ((parent && !parentRow.length) || (previous && !previousRow.length)) return;
   if (parentRow.length && (!parentRow.closest('.claire').length || parentRow.children('.todo').hasClass('checked'))) return;
-  var row = taskRow({ title: String(change.title || ''), notes: String(change.notes || ''), due: String(change.due || ''), status: 'needsAction',
+  var row = taskRow({ title: String(change.title || ''), notes: String(change.notes || ''), due: String(change.due || ''), deadline: deadlineOf(change.deadline), status: 'needsAction',
     parent: parentRow.length ? taskKey(parentRow.children('.todo')[0]) : undefined, changedBy: by, updated: new Date().toISOString() }, card);
   var todo = row.children('.todo'), el = todo[0];
   el.arriving = key;
@@ -4065,7 +4066,7 @@ function moveToList(todos, id, previous) {
       });
       send('GET', base + encodeURIComponent(kids[i]), null, function(task) {
         var body = { title: task.title || '', notes: task.notes || null, due: task.due || null, status: task.status };
-        if (task.deadline && !shared.isCloud(target)) body.deadline = task.deadline;
+        if (task.deadline) body.deadline = task.deadline;
         if (task.status === 'completed' && task.completed) body.completed = task.completed;
         bodies.push(body);
         read(i + 1);
