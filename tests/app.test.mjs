@@ -2217,7 +2217,11 @@ check('swiping between lists: no page errors', pageErrors, []);
   // The task whose page is open, what's focused, and how many pages the history holds
   const pageNow = async () => { await until(`((history.state || {}).taskPage || 0) === $('li.on-page').length + ($('li.on-page.subtask').length && history.state && history.state.taskPage > 1 ? 1 : 0)`);
     return js(`[$('li.on-page > .todo').map(function() { return this.value; }).get().join('+'), document.activeElement.tagName, (history.state || {}).taskPage || 0]`); };
-  const press = async sel => tap(...(await box(`$(${JSON.stringify(sel)}).filter(':visible')[0]`)).slice(0, 2));
+  const press = async sel => { // and the page has had its click, which can take a slow computer a moment
+    await js(`window.pressed = false; document.addEventListener('click', function() { setTimeout(function() { pressed = true; }); }, { capture: true, once: true }); true`);
+    await tap(...(await box(`$(${JSON.stringify(sel)}).filter(':visible')[0]`)).slice(0, 2));
+    await until('pressed');
+  };
   const goBack = async () => { await js(`history.back(); true`); await wait(150); };
   // A keyboard, as a phone tells the page of one: what's in view is shorter, and may have slid up
   const keyboard = async (height, slid) => { await js(`(function() {
@@ -2433,7 +2437,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('the phone’s Back button closes it, and a blank one goes', [await pageNow(), await (async () => { await wait(50); return (await s()).order; })()], [['', 'BODY', 0], before]);
   await press('#fab');
   await cdp('Input.insertText', { text: 'Eggs' });
-  await tap(195, 200);
+  await press('.panel-scrim');
   check('tapping beside it closes it, and keeps what was typed', [await pageNow(), (await s()).order.split(' Bread')[0]], [['', 'BODY', 0], 'Eggs']);
   await until('!busy()');
   await js(`openFromWidget({ list: 'L2', add: true }); true`);
