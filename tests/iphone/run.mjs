@@ -46,9 +46,11 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   showHome(false);
   start();
   var said = '';
-  function spot(what) { // the middle of something on the page, if it's there
+  // The middle of something on the page, if it's there. An iPhone gives places on the page from
+  // the top of what's in view, even when it has slid the page up for its keyboard.
+  function spot(what) {
     var el = $(what).filter(':visible')[0], r = el && el.getBoundingClientRect();
-    return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2 - visualViewport.offsetTop) : '';
+    return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) : '';
   }
   setInterval(function() {
     var now = JSON.stringify({
@@ -58,9 +60,9 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
       due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
-      seen: [visualViewport.offsetTop, visualViewport.height, innerHeight].map(Math.round), fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
+      seen: [visualViewport.offsetTop, visualViewport.height, document.documentElement.clientHeight].map(Math.round), fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
         var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
-        return !!b && !!f && !!m && b.top >= v.offsetTop - 1 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.offsetTop + v.height + 1;
+        return !!b && !!f && !!m && b.top >= 0 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.height + 1;
       })(),
       spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
