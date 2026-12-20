@@ -192,6 +192,8 @@ await until(() => page.typing && keyboard());
 await wait(700);
 adb('shell', 'input', 'text', 'Tea');
 adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER');
+await until(() => page.task === '' && page.firsts[0] === 'Tea'); // a person waits for it too
+await wait(700);
 adb('shell', 'input', 'text', 'Jam');
 await until(() => page.task === 'Jam');
 await wait(500);
