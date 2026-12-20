@@ -2998,8 +2998,8 @@ function sayHeard() {
 // Someone else's change to a task in a shared list, shown at once: your own Google list
 // takes a few seconds more to catch up, and is then shown again (see heard() and
 // heardLive() in shared.js). ref: your id for it in Google, or { id } or { arriving }
-// (see rowFor). change: { title, notes, due, status, completed, deleted, by, at }. A task
-// you're in the middle of is left for then. So are unticks: a ticked task isn't on show.
+// (see rowFor). change: { title, notes, due, deadline, status, completed, deleted, by, at }.
+// A task you're in the middle of is left for then. So are unticks: a ticked task isn't on show.
 function heardTask(listId, ref, change) {
   if (typeof ref === 'string') ref = { id: ref };
   var card = cardFor(listId), todo = rowFor(card, ref).children('.todo');
