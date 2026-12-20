@@ -262,8 +262,9 @@ func openURL(_ list: String?, add: Bool = false) -> URL {
   return parts.url!
 }
 
-// "Today", "Tomorrow", "Yesterday", or "Fri 5 Dec", as Tab & Tick says it; and whether it's past
-func dueLabel(_ due: String, now: Date = Date()) -> (String, Bool) {
+// "Today", "Tomorrow", "Yesterday", or "Fri 5 Dec", as Tab & Tick says it; and whether it's
+// past. short: "5 Dec", and the year only if it's a year away or more
+func dueLabel(_ due: String, now: Date = Date(), short: Bool = false) -> (String, Bool) {
   var calendar = Calendar(identifier: .gregorian)
   calendar.timeZone = .current
   let parts = due.split(separator: "-").compactMap { Int($0) }
@@ -278,7 +279,8 @@ func dueLabel(_ due: String, now: Date = Date()) -> (String, Bool) {
   default:
     let format = DateFormatter()
     format.locale = Locale.current
-    format.setLocalizedDateFormatFromTemplate(calendar.component(.year, from: day) == calendar.component(.year, from: today) ? "EEEdMMM" : "EEEdMMMyyyy")
+    let sameYear = short ? abs(days) < 365 : calendar.component(.year, from: day) == calendar.component(.year, from: today)
+    format.setLocalizedDateFormatFromTemplate((short ? "dMMM" : "EEEdMMM") + (sameYear ? "" : "yyyy"))
     return (format.string(from: day), past)
   }
 }
@@ -380,8 +382,10 @@ struct TaskWidgetView: View {
         .lineLimit(1)
       Spacer(minLength: 0)
       if !small {
-        if let due = task.due, due != task.deadline { day(due) }
-        if let deadline = task.deadline { day(deadline, deadline: true) }
+        // If they're the same day, there's just the deadline; two are said shortly, for the title's sake
+        let due = task.due == task.deadline ? nil : task.due
+        if let due { day(due, short: task.deadline != nil) }
+        if let deadline = task.deadline { day(deadline, short: due != nil, deadline: true) }
       }
     }
     .padding(.leading, task.sub ? 22 : 0)
@@ -389,10 +393,9 @@ struct TaskWidgetView: View {
     .invalidatableContent()
   }
 
-  // A task's date, or with a flag as in the app, its deadline: red once it's past. If
-  // they're the same day, there's just the deadline, as a row has little room.
-  private func day(_ day: String, deadline: Bool = false) -> some View {
-    let (label, past) = dueLabel(day)
+  // A task's date, or with a flag as in the app, its deadline: red once it's past
+  private func day(_ day: String, short: Bool, deadline: Bool = false) -> some View {
+    let (label, past) = dueLabel(day, short: short)
     return HStack(spacing: 2) {
       if deadline { Image(systemName: "flag").font(.system(size: 9, weight: past ? .semibold : .regular)) }
       Text(label).lineLimit(1)
