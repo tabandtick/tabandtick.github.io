@@ -16,7 +16,7 @@ import WidgetKit
 // MARK: - Tab & Tick's server
 
 struct ListInfo: Codable, Hashable { let id: String; let title: String }
-struct WidgetTask: Codable, Hashable { let id: String; let title: String; let due: String?; let sub: Bool }
+struct WidgetTask: Codable, Hashable { let id: String; let title: String; let due: String?; var deadline: String? = nil; let sub: Bool }
 struct Shown: Codable { let list: ListInfo; let tasks: [WidgetTask]; let more: Int }
 
 enum Problem: String { case login, gone, offline }
@@ -379,17 +379,29 @@ struct TaskWidgetView: View {
         .foregroundStyle(Palette.text)
         .lineLimit(1)
       Spacer(minLength: 0)
-      if !small, let due = task.due {
-        let (label, past) = dueLabel(due)
-        Text(label)
-          .font(.system(size: 11, weight: past ? .semibold : .regular))
-          .foregroundStyle(past ? Palette.red : Palette.muted)
-          .lineLimit(1)
+      if !small {
+        if let due = task.due, due != task.deadline { day(due) }
+        if let deadline = task.deadline { day(deadline, deadline: true) }
       }
     }
     .padding(.leading, task.sub ? 22 : 0)
     .frame(height: rowHeight)
     .invalidatableContent()
+  }
+
+  // A task's date, or with a flag as in the app, its deadline: red once it's past. If
+  // they're the same day, there's just the deadline, as a row has little room.
+  private func day(_ day: String, deadline: Bool = false) -> some View {
+    let (label, past) = dueLabel(day)
+    return HStack(spacing: 2) {
+      if deadline { Image(systemName: "flag").font(.system(size: 9, weight: past ? .semibold : .regular)) }
+      Text(label).lineLimit(1)
+    }
+    .font(.system(size: 11, weight: past ? .semibold : .regular))
+    .foregroundStyle(past ? Palette.red : Palette.muted)
+    .fixedSize()
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(deadline ? "Deadline: \(label)" : label)
   }
 }
 

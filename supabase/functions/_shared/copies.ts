@@ -88,6 +88,14 @@ function day(due: string | null | undefined): string | null {
   return due ? due.slice(0, 10) + 'T00:00:00.000Z' : null; // Google keeps no time
 }
 
+// A deadline as Google has it, { date: { year, month, day } }, as a day (YYYY-MM-DD), or ''
+// deno-lint-ignore no-explicit-any
+export function deadlineDay(deadline: any): string {
+  const d = deadline?.date;
+  if (!d?.year || !d?.month || !d?.day) return '';
+  return String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
+}
+
 export function cut(text: string | null, max: number): string | null {
   if (text === null || text.length <= max) return text;
   return Array.from(text).slice(0, max).join('').slice(0, max);

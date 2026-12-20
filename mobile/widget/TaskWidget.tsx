@@ -24,8 +24,13 @@ function say(problem: Problem): string {
   return 'Can’t reach Tab & Tick just now. It’ll try again soon.';
 }
 
+// A date under a task's title, red once it's past
+function Day({ label, past, c }: { label: string; past: boolean; c: Colours }) {
+  return <TextWidget text={label} maxLines={1} style={{ fontSize: 12, color: past ? c.red : c.muted, fontWeight: past ? '600' : 'normal' }} />;
+}
+
 function Row({ task, list, c }: { task: WidgetTask; list: string; c: Colours }) {
-  const due = task.due ? dueLabel(task.due) : null;
+  const due = task.due ? dueLabel(task.due) : null, deadline = task.deadline ? dueLabel(task.deadline) : null;
   return (
     <FlexWidget style={{ width: 'match_parent', height: 44, flexDirection: 'row', alignItems: 'center', paddingLeft: task.sub ? 28 : 0 }}>
       <FlexWidget
@@ -42,8 +47,11 @@ function Row({ task, list, c }: { task: WidgetTask; list: string; c: Colours }) 
         style={{ flex: 1, height: 44, flexDirection: 'column', justifyContent: 'center', paddingRight: 4 }}
       >
         <TextWidget text={task.title} maxLines={1} truncate="END" style={{ fontSize: 15, color: c.text }} />
-        {due ? (
-          <TextWidget text={due.label} maxLines={1} style={{ fontSize: 12, color: due.past ? c.red : c.muted, fontWeight: due.past ? '600' : 'normal' }} />
+        {due || deadline ? (
+          <FlexWidget style={{ flexDirection: 'row', flexGap: 10 }}>
+            {due ? <Day label={due.label} past={due.past} c={c} /> : null}
+            {deadline ? <Day label={'Deadline: ' + deadline.label} past={deadline.past} c={c} /> : null}
+          </FlexWidget>
         ) : null}
       </FlexWidget>
     </FlexWidget>

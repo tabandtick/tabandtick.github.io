@@ -20,6 +20,7 @@ async function account() {
   const bread = await add(shop.id, 'Bread', {}, '?previous=' + milk.id);
   const wholemeal = await add(shop.id, 'Wholemeal', {}, '?parent=' + bread.id);
   await add(shop.id, 'Seeded', { due: '2026-12-05T00:00:00.000Z' }, '?parent=' + bread.id + '&previous=' + wholemeal.id);
+  await fake.as(token, 'PATCH', 'lists/' + shop.id + '/tasks/' + bread.id, { deadline: { date: { year: 2026, month: 12, day: 4 } } });
   await add(shop.id, 'Eggs', { status: 'completed' });
   await add(shop.id, '   ');
   const woken: string[][] = [];
@@ -32,8 +33,8 @@ async function account() {
   return { fake, token, d, first, shop, milk, bread, woken };
 }
 
-const titles = (shown: { tasks: { title: string; sub: boolean; due: string | null }[] }) =>
-  shown.tasks.map((t) => (t.sub ? '  ' : '') + t.title + (t.due ? ' ' + t.due : ''));
+const titles = (shown: { tasks: { title: string; sub: boolean; due: string | null; deadline: string | null }[] }) =>
+  shown.tasks.map((t) => (t.sub ? '  ' : '') + t.title + (t.due ? ' ' + t.due : '') + (t.deadline ? ' by ' + t.deadline : ''));
 
 Deno.test('your lists, to choose the widget’s', async () => {
   const { d } = await account();
@@ -44,7 +45,7 @@ Deno.test('a list’s open tasks in order, each followed by its subtasks', async
   const { d, shop } = await account();
   const shown = await widgetList(d, shop.id, null);
   assertEquals(shown.list, { id: shop.id, title: 'Shopping' });
-  assertEquals(titles(shown), ['Milk', 'Bread', '  Wholemeal', '  Seeded 2026-12-05']); // not done, nor blank
+  assertEquals(titles(shown), ['Milk', 'Bread by 2026-12-04', '  Wholemeal', '  Seeded 2026-12-05']); // not done, nor blank
   assertEquals(shown.more, 0);
 });
 
@@ -65,7 +66,7 @@ Deno.test('at most 50 tasks, and how many more', async () => {
 Deno.test('ticking a task off, and back on; a shared list’s others are told', async () => {
   const { fake, token, d, first, shop, milk, woken } = await account();
   await widgetTick(d, shop.id, milk.id, true);
-  assertEquals(titles(await widgetList(d, shop.id, null))[0], 'Bread');
+  assertEquals(titles(await widgetList(d, shop.id, null))[0], 'Bread by 2026-12-04');
   assertEquals(fake.find(token, shop.id, 'Milk').status, 'completed');
   assertEquals(woken, [['hub-shop']]);
   await widgetTick(d, shop.id, milk.id, false);

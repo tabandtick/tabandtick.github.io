@@ -17,7 +17,8 @@ export const KEY: SecureStore.SecureStoreOptions = {
 };
 
 export type ListInfo = { id: string; title: string };
-export type WidgetTask = { id: string; title: string; due: string | null; sub: boolean };
+// deadline: not in what was kept by an app before 1.1.6
+export type WidgetTask = { id: string; title: string; due: string | null; deadline?: string | null; sub: boolean };
 export type Shown = { list: ListInfo; tasks: WidgetTask[]; more: number };
 // login: no key, or Google's sign-in has gone; gone: the list was deleted; offline: the
 // server can't be reached, or is busy

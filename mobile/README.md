@@ -19,9 +19,9 @@ does, without a new app.
   uses the app's own key, which the page makes when the app asks for one after logging
   in, kept in the keychain (`expo-secure-store`); logging out removes it.
 - **The home-screen widget.** One of your lists, chosen in the widget's settings, with a
-  circle to tick each task off, as Google Tasks' widget has; tapping the list opens it in
-  the app, and + starts a task there (`tabandtick://open?list=…&add=1`, which the app hands
-  to the page). It asks the server (`supabase/functions/widget`) with the app's key, which
+  circle to tick each task off, as Google Tasks' widget has, and each one's date and deadline
+  (not on the smallest iPhone size); tapping the list opens it in the app, and + starts a
+  task there (`tabandtick://open?list=…&add=1`, which the app hands to the page). It asks the server (`supabase/functions/widget`) with the app's key, which
   the page makes when the app asks for one and is kept on iPhone in the keychain of the App
   Group the app shares with the widget (`widget/server.ts`). On iPhone it's Swift
   (`targets/widget`, made a target by `@bacons/apple-targets`), fetching every 15 minutes
