@@ -55,6 +55,12 @@ final class Taps: XCTestCase {
     app.launchEnvironment["PORT"] = env["PORT"]!
     app.launch()
     for _ in 0..<60 where tab("L1") == .zero { sleep(1) }
+    // A slow simulator can take a while to draw the page, and no touch gets through until then.
+    // Touches below the tasks, where there's nothing
+    for _ in 0..<60 where ask("touched") != "yes" {
+      app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)).tap()
+      sleep(1)
+    }
     step("start")
 
     var from = tab("L1"), to = tab("L3")

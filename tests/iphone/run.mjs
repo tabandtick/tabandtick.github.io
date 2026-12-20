@@ -23,6 +23,7 @@ localStorage.setItem('tabandtick-logged-out', '1');
 window.tabandtickApp = { platform: 'ios', version: '1.1.5', post: function() {} };
 function tell(what, x) { navigator.sendBeacon('/test/' + what, x); }
 addEventListener('error', function(e) { tell('error', e.message); });
+document.addEventListener('touchstart', function() { tell('touched', ''); }, true);
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
 </script>`;
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
@@ -75,7 +76,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   }, 100);
 }, 500); });</script>`;
 
-let page = null, lineSeen = false, heldSeen = false;
+let page = null, touched = false, lineSeen = false, heldSeen = false;
 const steps = {}, errors = [];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer((req, res) => {
@@ -85,6 +86,7 @@ const server = createServer((req, res) => {
     req.on('data', d => body += d).on('end', () => {
       let answer = '';
       if (path === '/test/page') { page = JSON.parse(body); lineSeen ||= page.line; heldSeen ||= page.tabs.some(t => t.held); }
+      else if (path === '/test/touched') { if (req.method === 'POST') touched = true; else answer = touched ? 'yes' : ''; }
       else if (path === '/test/error') errors.push(body);
       else if (path === '/test/log') console.log('  (' + body + ')');
       else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }

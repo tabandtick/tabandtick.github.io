@@ -2377,7 +2377,10 @@ check('swiping between lists: no page errors', pageErrors, []);
   await js(`hideMessage(); true`);
   await tap(...await at('Bravo'));
   await hold(200, 500);
-  for (const [type, x] of [['touchStart', 300], ['touchMove', 200], ['touchMove', 80], ['touchEnd']]) await touch(type, x, 500);
+  for (const [type, x] of [['touchStart', 300], ['touchMove', 200], ['touchMove', 80]]) await touch(type, x, 500);
+  await wait(300); // the finger's still before it lifts: after a flick, the browser takes the next tap as stopping it
+  await touch('touchMove', 79, 500);
+  await touch('touchEnd');
   check('on its page, holding picks nothing and a swipe stays there', [await js('!!picked'), await onTab(), (await pageNow())[0]], [false, ['L1', 'L1'], 'Bravo']);
   await goBack();
 
