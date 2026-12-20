@@ -2814,6 +2814,120 @@ ul.list li.on-page > .links {
   bottom: 88px;
 }
 
+/* The + button's panel for a new task, above the keyboard: its title, then details and dates
+   as they're asked for, then their buttons and Save */
+.panel-scrim {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
+  background: rgb(0 0 0 / 32%);
+  animation: panel-in 0.15s ease-out;
+}
+
+ul.list li.on-page.on-panel {
+  top: auto;
+  max-height: calc(100% - 64px - var(--top));
+  padding: 16px 0 env(safe-area-inset-bottom, 0px);
+  border-radius: 28px 28px 0 0;
+  scroll-padding: 16px 0 72px;
+  background: var(--menu);
+}
+
+li.on-page.on-panel.page-in {
+  animation-name: panel-in;
+}
+
+@keyframes panel-in {
+  from { opacity: 0; }
+}
+
+ul.list li.on-panel > .more,
+ul.list li.on-panel > .links,
+ul.list li.on-panel:not(.with-notes) .notes-line,
+ul.list li.on-panel:not(.with-dates) .dates:not(.deadlines),
+ul.list li.on-panel:not(.with-deadlines) .dates.deadlines,
+.on-panel .notes-line .icon,
+.on-panel .dates::before {
+  display: none;
+}
+
+ul.list li.on-panel > .todo {
+  flex: 0 0 100%;
+  min-height: 24px;
+  margin: 8px 0;
+  padding: 0 24px;
+  font-size: 18px;
+  line-height: 24px;
+}
+
+.on-panel .notes-line {
+  padding: 4px 24px 8px;
+}
+
+.on-panel .dates {
+  padding: 4px 24px 8px;
+}
+
+.on-panel .pick-deadline .icon {
+  display: inline-block;
+}
+
+.page-panel {
+  display: none;
+}
+
+.on-panel > .page-panel {
+  display: flex;
+  position: sticky;
+  bottom: 0;
+  flex: 0 0 100%;
+  align-items: center;
+  order: 10;
+  padding: 4px 12px 8px;
+  background: var(--menu);
+}
+
+.page-panel [data-line] {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  color: var(--muted);
+}
+
+.page-panel [data-line]:active {
+  background: var(--hover);
+}
+
+.page-panel [data-line].on {
+  color: var(--accent);
+}
+
+.card.shared .page-panel [data-line='deadlines'] {
+  display: none;
+}
+
+.panel-save {
+  height: 40px;
+  margin-left: auto;
+  padding: 0 16px;
+  border-radius: 20px;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.panel-save:active {
+  background: var(--hover);
+}
+
+.panel-save:disabled {
+  background: none;
+  color: var(--muted);
+  opacity: .6;
+}
+
 /* While the keyboard's up, all of that is in what's left of the screen (see fit in taskpage.js) */
 .keys ul.list li.on-page {
   top: var(--seen-top);
@@ -2821,6 +2935,15 @@ ul.list li.on-page > .links {
   height: var(--seen);
   padding-bottom: 96px;
   scroll-padding-bottom: 88px;
+}
+
+.keys ul.list li.on-page.on-panel {
+  top: calc(var(--seen-top) + var(--seen));
+  height: auto;
+  max-height: calc(var(--seen) - 24px);
+  padding-bottom: 0;
+  scroll-padding-bottom: 72px;
+  transform: translateY(-100%);
 }
 
 .keys ul.list li.on-page > .menu {

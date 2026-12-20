@@ -2219,6 +2219,11 @@ check('swiping between lists: no page errors', pageErrors, []);
     return js(`[$('li.on-page > .todo').map(function() { return this.value; }).get().join('+'), document.activeElement.tagName, (history.state || {}).taskPage || 0]`); };
   const press = async sel => tap(...(await box(`$(${JSON.stringify(sel)}).filter(':visible')[0]`)).slice(0, 2));
   const goBack = async () => { await js(`history.back(); true`); await wait(150); };
+  // A keyboard, as a phone tells the page of one: what's in view is shorter, and may have slid up
+  const keyboard = async (height, slid) => { await js(`(function() {
+    [['height', ${height}], ['offsetTop', ${slid}]].forEach(function(v) { if (${height}) Object.defineProperty(visualViewport, v[0], { configurable: true, get: function() { return v[1]; } }); else delete visualViewport[v[0]]; });
+    visualViewport.dispatchEvent(new Event('resize'));
+  })(); true`); };
   const begin = async (tasks = family) => { await js(`taskPage.close(); finishRemovals(); hideMessage(); chooseTab('L1'); cardFor('L2').find('.claire').empty(); window.scrollTo(0, 0); true`); await until('!busy() && !(history.state || {}).taskPage'); await reset(tasks); await js(`serverErrors = []; window.log = []; true`); };
   await begin();
 
@@ -2277,11 +2282,6 @@ check('swiping between lists: no page errors', pageErrors, []);
     await cdp('Input.insertText', { text: 'More ' + n });
     await key('Enter');
   }
-  // A keyboard, as a phone tells the page of one: what's in view is shorter, and may have slid up
-  const keyboard = async (height, slid) => { await js(`(function() {
-    [['height', ${height}], ['offsetTop', ${slid}]].forEach(function(v) { if (${height}) Object.defineProperty(visualViewport, v[0], { configurable: true, get: function() { return v[1]; } }); else delete visualViewport[v[0]]; });
-    visualViewport.dispatchEvent(new Event('resize'));
-  })(); true`); };
   const inView = () => js(`(function() {
     var top = visualViewport.offsetTop, end = top + visualViewport.height, r = function(s) { return $(s)[0].getBoundingClientRect(); };
     return { page: r('li.on-page').top === top && r('li.on-page').bottom === end, back: r('.page-back').top >= top, field: r('.page-add').top > r('.page-top').bottom && r('.page-add').bottom <= Math.min(end, $('.page-bar').is(':visible') ? r('.page-bar').top : end), bar: $('.page-bar').is(':visible') && Math.round(r('.page-bar').bottom) === end };
@@ -2376,13 +2376,71 @@ check('swiping between lists: no page errors', pageErrors, []);
   for (const [type, x] of [['touchStart', 300], ['touchMove', 200], ['touchMove', 80], ['touchEnd']]) await touch(type, x, 500);
   check('on its page, holding picks nothing and a swipe stays there', [await js('!!picked'), await onTab(), (await pageNow())[0]], [false, ['L1', 'L1'], 'Bravo']);
   await goBack();
-  await js(`$('#fab').click(); true`);
+
+  // + opens a panel for a new task, above the keyboard, with Save
+  const panel = () => js(`(function() { var li = $('li.on-panel'), shows = function(s) { return li.find(s).is(':visible'); };
+    return { title: li.children('.todo').val(), typing: $(document.activeElement).is('.on-panel textarea'), save: shows('.panel-save') && !li.find('.panel-save').prop('disabled'), lines: ['.notes', '.pick-date', '.pick-deadline'].filter(shows).join(' ') }; })()`);
+  // What Google took for the tasks so called: whether it made them, their details, if they're for tomorrow, and the title
+  const atGoogle = title => js(`$('.claire .todo').filter(function() { return this.value === '${title}'; }).map(function() { return [[server.some(t => t.id === this.id), this.saved.notes, this.saved.due === dayFrom(1), this.saved.title]]; }).get()`);
+  const none = { typing: false, save: false, lines: '' };
+  await begin();
+  await js(`window.scrollTo(0, 40); true`);
+  await press('#fab');
+  check('+ opens a panel for a new task, ready to type in, with nothing to save yet', [await panel(), await js(`(history.state || {}).taskPage`), await js(`$('.page-back').is(':visible')`)], [{ title: '', typing: true, save: false, lines: '' }, 1, false]);
+  check('...at the bottom, over the list', await js(`[Math.round($('li.on-panel')[0].getBoundingClientRect().bottom) === innerHeight, $(document.elementFromPoint(195, 300)).is('.panel-scrim'), $(document.elementFromPoint(195, 20)).is('.panel-scrim')]`), [true, true, true]);
+  await keyboard(500, 0);
+  check('...and on top of the keyboard', await js(`Math.round($('li.on-panel')[0].getBoundingClientRect().bottom)`), 500);
   await cdp('Input.insertText', { text: 'Milk' });
-  check('a new task is still written in the list', [await pageNow(), (await s()).order.split(' Bravo')[0]], [['', 'TEXTAREA', 0], 'Milk']);
-  await tap(...await at('Milk'));
-  check('...where tapping its title doesn’t open it', await pageNow(), ['', 'TEXTAREA', 0]);
+  check('typing there can be saved', (await panel()).save, true);
+  await press('[data-line=dates]');
+  check('its clock shows the dates, and typing goes on', [(await panel()).lines, (await panel()).typing], ['.pick-date', true]);
+  await press('.on-panel [data-due="1"]');
+  await press('[data-line=deadlines]');
+  await press('[data-line=notes]');
+  check('its other buttons show the deadline and details, to type in', [(await panel()).lines, await js(`$(document.activeElement).is('.on-panel .notes')`)], ['.notes .pick-date .pick-deadline', true]);
+  await cdp('Input.insertText', { text: 'Two pints' });
+  await press('.panel-save');
+  await keyboard(0);
+  check('Save puts it at the top of the list', [await pageNow(), (await s()).order.split(' Bravo')[0], await js(`$('.panel-scrim').length`)], [['', 'BODY', 0], 'Milk Alpha', 0]);
+  await until('!busy()');
+  check('...and at Google, with its details and date', await atGoogle('Milk'), [[true, 'Two pints', true, 'Milk']]);
+
+  await press('#fab');
+  await cdp('Input.insertText', { text: 'Bread' });
+  await key('Enter');
+  check('Enter goes on to another', await panel(), { title: '', typing: true, save: false, lines: '' });
+  await cdp('Input.insertText', { text: 'Pay rent tomorrow' });
+  await key('Enter');
+  await key('Backspace');
+  check('Backspace in a blank one goes back to the last', (await panel()).title, 'Pay rent');
+  await js(`document.activeElement.setSelectionRange(4, 4); true`);
+  await key('Enter');
+  check('Enter still cuts a title in two', [(await panel()).title, (await s()).order.split(' Milk')[0]], ['rent', 'Bread Pay  rent']);
+  await key('Backspace');
+  await js(`document.activeElement.setSelectionRange(8, 8); true`);
+  await key('Enter');
+  await key('Enter');
+  check('...and in a blank one is done', [await panel(), await pageNow(), (await s()).order.split(' Alpha')[0]], [{ ...none, title: undefined }, ['', 'BODY', 0], 'Bread Pay rent Milk']);
+  await until('!busy()');
+  check('a day typed in the title is its date there too', await atGoogle('Pay rent'), [[true, '', true, 'Pay rent']]);
+
+  const before = (await s()).order;
+  await press('#fab');
+  await key('Backspace');
+  await key('ArrowDown');
+  check('no key there reaches the tasks below', [(await panel()).typing, (await panel()).title], [true, '']);
+  await goBack();
+  check('the phone’s Back button closes it, and a blank one goes', [await pageNow(), await (async () => { await wait(50); return (await s()).order; })()], [['', 'BODY', 0], before]);
+  await press('#fab');
+  await cdp('Input.insertText', { text: 'Eggs' });
+  await tap(195, 200);
+  check('tapping beside it closes it, and keeps what was typed', [await pageNow(), (await s()).order.split(' Bread')[0]], [['', 'BODY', 0], 'Eggs']);
+  await until('!busy()');
+  await js(`openFromWidget({ list: 'L2', add: true }); true`);
+  check('the widget’s + opens it on that list', [(await panel()).typing, await js(`$('li.on-panel').closest('.card')[0].list`)], [true, 'L2']);
+  await goBack();
+  await js(`chooseTab('L1'); true`);
   await tap(...await at('Charlie'));
-  check('...and tapping another opens that one, and only that one', await pageNow(), ['Charlie', 'BODY', 1]);
   await until('!busy()');
   await js(`openFromWidget({ list: 'L1', task: 'g4' }); true`);
   await wait(200);

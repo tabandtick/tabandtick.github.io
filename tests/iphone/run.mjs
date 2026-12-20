@@ -58,11 +58,15 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
       due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
+      panel: (function() { // the new task's panel: whether it's all in view, right on the keyboard
+        var el = $('li.on-panel')[0], r = el && el.getBoundingClientRect(), v = visualViewport, end = v.offsetTop + v.height;
+        return el ? r.top > v.offsetTop && Math.abs(r.bottom - end) < 2 && v.height < innerHeight - 100 : null;
+      })(), firsts: $('.card.current .claire > li > .todo').slice(0, 2).map(function() { return this.value; }).get(),
       seen: [visualViewport.offsetTop, visualViewport.height, innerHeight].map(Math.round), fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
         var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
         return !!b && !!f && !!m && b.top >= v.offsetTop - 1 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.offsetTop + v.height + 1;
       })(),
-      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
+      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]'), plus: spot('#fab'), save: spot('.panel-save') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
     if (now !== said) tell('page', said = now);
@@ -157,6 +161,9 @@ check('...and the keyboard leaves Back, the field for another and Mark completed
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
 check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
 check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);
+const added = step => [steps[step]?.task, steps[step]?.typing, steps[step]?.panel];
+check('+ opens a panel on top of the keyboard, where Enter goes on to another', added('new-task'), ['Jam', true, true]);
+check('...and Save puts them at the top of the list', [added('new-saved'), steps['new-saved']?.firsts], [['', false, null], ['Tea', 'Jam']]);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');

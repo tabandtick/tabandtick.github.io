@@ -20,7 +20,9 @@ server or build step. Not made or endorsed by Google.
   from a Keep note or a Chat message.
 - **On a phone,** tapping a task opens it on a page of its own, as in Google Tasks' app: its list, which
   can be changed there, title, details, dates and subtasks, and **Mark completed** at the bottom. The
-  arrow at the top, or the phone's Back button, goes back to the list. New tasks are written in the list.
+  arrow at the top, or the phone's Back button, goes back to the list. **+** opens a panel above the
+  keyboard for a new task, with details, date and deadline a tap away: **Save** adds it, and Enter
+  adds it and starts another.
 - **The dots on the right** of a row open its menu: notes and due date, subtasks,
   moving and deleting.
 - **Delete** in the menu deletes a task and any subtasks, and moves on to the next.
@@ -150,7 +152,7 @@ to delete anything once that time is up, or when the page closes.
 | `supabase/` | The server: Google sign-in tokens and the functions that use them, and shared lists, with their rules and tests |
 | `shared.js` | Shared lists: which of your Google lists are shared, telling the server of changes, and showing a list from the server (answering as Google Tasks would) until it's in your Google Tasks |
 | `script.js` | Buttons, keys, dragging and counts |
-| `taskpage.js` | On a phone, a task on a page of its own, and the phone's Back button |
+| `taskpage.js` | On a phone, a task on a page of its own, the panel for a new one, and the phone's Back button |
 | `manifest.json`, `icons/` | The Chrome extension. The add-task icon is from Material Symbols, under the Apache License 2.0 in `icons/LICENSE-material-symbols.txt` |
 | `mobile/` | The iPhone and Android app: the website, shown full screen, signing in through the phone's browser (see `mobile/README.md`). `signed-in/` hands Google's answer on to it |
 | `jquery.js` | jQuery 3.7.1 |

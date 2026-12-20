@@ -102,5 +102,15 @@ final class Taps: XCTestCase {
     sleep(1)
     spot("task").press(forDuration: 0.9)
     step("task-held")
+    spot("done").tap()
+    sleep(1)
+
+    // New ones, in the panel over the keyboard
+    spot("plus").tap()
+    sleep(2)
+    app.typeText("Tea\nJam")
+    step("new-task")
+    spot("save").tap()
+    step("new-saved")
   }
 }

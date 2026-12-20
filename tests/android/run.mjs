@@ -53,7 +53,11 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       list: $('#list-tabs .tab.on').attr('data-list'), titles: $('.card.current .claire .todo').map(function() { return this.value; }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), phone: taskPage.phone(),
       spots: { nothing: [innerWidth / 2, innerHeight * 0.7], dentist: spot('li:has(> #a1) > .todo'), weekend: spot('li:has(> #a2) > .todo'), eggs: spot('li:has(> #b2) > .todo'),
-        title: spot('.on-page > .todo'), subtask: spot('.page-sub-open'), add: spot('.page-add') },
+        title: spot('.on-page > .todo'), subtask: spot('.page-sub-open'), add: spot('.page-add'), plus: spot('#fab'), save: spot('.panel-save') },
+      panel: (function() { // the new task's panel: whether it's all in view, right on the keyboard
+        var el = $('li.on-panel')[0], r = el && el.getBoundingClientRect(), v = visualViewport, end = v.offsetTop + v.height;
+        return el ? r.top > v.offsetTop && Math.abs(r.bottom - end) < 2 && v.height < innerHeight - 100 : null;
+      })(), firsts: $('.card.current .claire > li > .todo').slice(0, 2).map(function() { return this.value; }).get(),
       fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
         var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
         return !!b && !!f && !!m && b.top >= v.offsetTop - 1 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.offsetTop + v.height + 1;
@@ -182,6 +186,30 @@ back();
 check('...and again goes to the list, with the title changed', [await until(() => !page.task), page.titles, inFront()], [true, ['Bread', typed], true]);
 await wait(700);
 shot('5-back');
+
+tap('plus');
+await until(() => page.typing && keyboard());
+await wait(700);
+adb('shell', 'input', 'text', 'Tea');
+adb('shell', 'input', 'keyevent', 'KEYCODE_ENTER');
+adb('shell', 'input', 'text', 'Jam');
+await until(() => page.task === 'Jam');
+await wait(500);
+shot('6-new');
+check('+ opens a panel on top of the keyboard, where Enter goes on to another', [page.task, page.typing, page.panel], ['Jam', true, true]);
+tap('save');
+check('...and Save puts them at the top of the list', [await until(() => page.panel === null), page.firsts], [true, ['Tea', 'Jam']]);
+await until(() => !keyboard());
+await wait(700);
+tap('plus');
+await until(() => page.typing && keyboard());
+await wait(700);
+back();
+await until(() => !keyboard());
+await wait(700);
+back();
+check('Back closes the panel, not the app, and a blank one goes', [await until(() => page.panel === null && page.firsts[0] === 'Tea'), inFront()], [true, true]);
+await wait(700);
 back();
 check('Back on the list leaves the app, as before', await until(() => !inFront()), true);
 finish();
