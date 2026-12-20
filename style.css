@@ -2814,6 +2814,42 @@ ul.list li.on-page > .links {
   bottom: 88px;
 }
 
+/* While the keyboard's up, all of that is in what's left of the screen (see fit in taskpage.js) */
+.keys ul.list li.on-page {
+  top: var(--seen-top);
+  bottom: auto;
+  height: var(--seen);
+  padding-bottom: 96px;
+  scroll-padding-bottom: 88px;
+}
+
+.keys ul.list li.on-page > .menu {
+  top: calc(56px + var(--top) + var(--seen-top));
+}
+
+.keys .on-page > .page-bar {
+  top: calc(var(--seen-top) + var(--seen));
+  bottom: auto;
+  padding-bottom: 12px;
+  transform: translateY(-100%);
+}
+
+.keys .task-open #message {
+  top: calc(var(--seen-top) + var(--seen) - 88px);
+  bottom: auto;
+  margin: 0;
+  transform: translateY(-100%);
+}
+
+.keys-short ul.list li.on-page {
+  padding-bottom: 16px;
+  scroll-padding-bottom: 8px;
+}
+
+.keys-short .on-page > .page-bar {
+  display: none;
+}
+
 /* In Tab & Tick's iPhone and Android app (see inApp in auth.js): no Chrome Web Store,
    and no links to the app itself. No Print, which the app can't do, and no theme to
    choose until the app's own bars can follow it. */
