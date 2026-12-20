@@ -23,6 +23,7 @@ localStorage.setItem('tabandtick-logged-out', '1');
 window.tabandtickApp = { platform: 'ios', version: '1.1.5', post: function() {} };
 function tell(what, x) { navigator.sendBeacon('/test/' + what, x); }
 addEventListener('error', function(e) { tell('error', e.message); });
+document.addEventListener('touchstart', function() { tell('touched', ''); }, true);
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
 </script>`;
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
@@ -60,18 +61,22 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
       due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
+      panel: (function() { // the new task's panel: whether it's all in view, right on the keyboard
+        var el = $('li.on-panel')[0], r = el && el.getBoundingClientRect(), v = visualViewport;
+        return el ? r.top > 0 && Math.abs(r.bottom - v.height) < 2 && v.height < document.documentElement.clientHeight - 100 : null;
+      })(), firsts: $('.card.current .claire > li > .todo').slice(0, 2).map(function() { return this.value; }).get(),
       seen: [visualViewport.offsetTop, visualViewport.height, document.documentElement.clientHeight].map(Math.round), fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
         var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
         return !!b && !!f && !!m && b.top >= 0 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.height + 1;
       })(),
-      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
+      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]'), plus: spot('#fab'), save: spot('.panel-save') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
     if (now !== said) tell('page', said = now);
   }, 100);
 }, 500); });</script>`;
 
-let page = null, lineSeen = false, heldSeen = false;
+let page = null, touched = false, lineSeen = false, heldSeen = false;
 const steps = {}, errors = [];
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer((req, res) => {
@@ -81,6 +86,7 @@ const server = createServer((req, res) => {
     req.on('data', d => body += d).on('end', () => {
       let answer = '';
       if (path === '/test/page') { page = JSON.parse(body); lineSeen ||= page.line; heldSeen ||= page.tabs.some(t => t.held); }
+      else if (path === '/test/touched') { if (req.method === 'POST') touched = true; else answer = touched ? 'yes' : ''; }
       else if (path === '/test/error') errors.push(body);
       else if (path === '/test/log') console.log('  (' + body + ')');
       else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }
@@ -159,6 +165,9 @@ check('...and the keyboard leaves Back, the field for another and Mark completed
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
 check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
 check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);
+const added = step => [steps[step]?.task, steps[step]?.typing, steps[step]?.panel];
+check('+ opens a panel on top of the keyboard, where Enter goes on to another', added('new-task'), ['Jam', true, true]);
+check('...and Save puts them at the top of the list', [added('new-saved'), steps['new-saved']?.firsts], [['', false, null], ['Tea', 'Jam']]);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');

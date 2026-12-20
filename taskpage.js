@@ -9,18 +9,29 @@
 // Each page is an entry in the browser's history, so that the phone's Back button closes it
 // rather than leaving Tab & Tick: a task is one entry, and a subtask opened from its page
 // another. What's open is put right at once, and the history follows: see step().
+//
+// The + button's panel, above the keyboard with Save, as in Google's app too, is the same
+// thing by another look (.on-panel): the new task's own row, and an entry in the history.
 var taskPage = (function() {
   var phone = window.matchMedia('(max-width: 600px) and (pointer: coarse)');
-  var trail = [];         // the tasks open, { el, at }: el its .todo, at how far it's scrolled. The last is on show
+  // The tasks open, { el, at }: el its .todo, at how far it's scrolled. The last is on show.
+  // In the panel, also { added, open }: the .todos written there, and which of the lines for
+  // details and dates are open.
+  var trail = [];
   var listAt = 0;         // how far the list under them is scrolled
   var going = null;       // until the history has gone back: a timer, in case it never says so
-  var next = null;        // a task to open then
+  var next = null;        // a task to open then, { el, adding }
+  // An Android WebView older than 139 doesn't say where the keyboard is, so the panel would be
+  // under it: a new task's written in the list there
+  var blind = /; wv\)/.test(navigator.userAgent) && +(/Chrome\/(\d+)/.exec(navigator.userAgent) || [0, 0])[1] < 139;
   var tapAt = 0;          // when a tap last picked a task: its click isn't for opening it
   var made = null;        // see parts()
 
   function top() { return trail.length ? trail[trail.length - 1].el : null; }
   function row() { return $(top()).parent(); }
   function shown() { return trail.length > 0; }
+  function adding() { return shown() && trail[trail.length - 1].added ? trail[trail.length - 1] : null; }
+  function wasAdded(el) { return !!el && !!adding() && adding().added.some(function(a) { return a === el || (a.id && a.id === el.id); }); }
   function has(el) { return trail.some(function(t) { return t.el === el; }); }
   function push() {
     history.pushState({ taskPage: trail.length }, '');
@@ -35,10 +46,10 @@ var taskPage = (function() {
   }
 
   function arrived() {
-    var el = next;
+    var then = next;
     clearTimeout(going);
     going = next = null;
-    if (el) open(live($(el)).parent());
+    if (then) open(live($(then.el)).parent(), then.adding);
   }
 
   window.addEventListener('popstate', function(event) {
@@ -55,7 +66,7 @@ var taskPage = (function() {
 
   // While the phone's keyboard is up, the page is only as tall as what that leaves in view:
   // otherwise the phone slides all of it up to show what's typed in, with Back off the top.
-  // (An Android WebView older than 139 doesn't say that the keyboard's there.)
+  // And the panel sits on the keyboard.
   var seen = window.visualViewport, tall = 0;
 
   function fit() {
@@ -77,17 +88,18 @@ var taskPage = (function() {
     seen.addEventListener('scroll', fit);
   }
 
-  // Opens a task, over the list or over the task it's a subtask of
-  function open(li) {
+  // Opens a task, over the list or over the task it's a subtask of. Or a new one, in the panel.
+  function open(li, isNew) {
     var el = li.children('.todo')[0], active = document.activeElement;
     if (!el || el.arriving || has(el)) return;
-    if (going) { next = el; return; }
+    if (going) { next = { el: el, adding: isNew }; return; }
     if (active && active !== document.body) active.blur(); // saves what was being typed; and no keyboard
     if (!$.contains(document, el)) return; // it was blank, so it went
     if (!shown()) listAt = window.scrollY;
-    trail.push({ el: el, at: 0 });
+    trail.push(isNew ? { el: el, at: 0, added: [el], open: {} } : { el: el, at: 0 });
     push();
     show(true);
+    if (isNew) $(el).focus();
   }
 
   // Focus has gone to another row, as Enter and Backspace do: its page now. A subtask of
@@ -95,6 +107,12 @@ var taskPage = (function() {
   function follow(li) {
     var el = li.children('.todo')[0], at = trail.map(function(t) { return t.el; }).indexOf(el), was = top();
     if (li.parent()[0] !== row().parent()[0]) return close(true);
+    if (adding()) { // on to the next new one, or back to the last; not to one that was there before
+      if (!wasAdded(el) && el.id) return close(true);
+      if (!wasAdded(el)) adding().added.push(el);
+      trail[trail.length - 1] = { el: el, at: 0, added: adding().added, open: {} };
+      return show();
+    }
     if (at >= 0) {
       var n = trail.length - 1 - at;
       trail.length = at + 1;
@@ -110,6 +128,7 @@ var taskPage = (function() {
   function leave(n, focused) {
     var active = document.activeElement, li = row(), el = top(), more = 0;
     if (!focused && active && li.length && $.contains(li[0], active)) active.blur(); // saves
+    if (adding() && adding().added.some(function(a) { return $.trim(a.value); })) listAt = 0; // where they are: the top
     trail.length = Math.max(0, trail.length - n);
     while (shown() && !find(trail[trail.length - 1])) {
       trail.pop();
@@ -147,7 +166,12 @@ var taskPage = (function() {
       top: $('<div class="page-top"><button type="button" class="page-back" aria-label="Back">' + svg('M20 12H5M11.5 5.5L5 12l6.5 6.5') + '</button></div>'),
       where: $('<div class="page-where"><label><select aria-label="List"></select>' + svg('M7 10l5 5 5-5') + '</label><span></span></div>'),
       subs: $('<div class="page-subs">' + svg('M5 5v8a3 3 0 0 0 3 3h11M15.5 12.5L19 16l-3.5 3.5') + '<div class="page-sub-list"></div><input type="text" class="page-add" placeholder="Add subtasks" aria-label="Add subtasks" autocomplete="off" enterkeyhint="done" maxlength="1024"/></div>'),
-      bar: $('<div class="page-bar"><button type="button" class="page-tick"></button></div>')
+      bar: $('<div class="page-bar"><button type="button" class="page-tick"></button></div>'),
+      panel: $('<div class="page-panel"><button type="button" data-line="notes" aria-label="Add details">' + svg('M4 7h16M4 12h16M4 17h10') + '</button>'
+        + '<button type="button" data-line="dates" aria-label="Add date">' + svg('M12 3.5a8.5 8.5 0 1 1 0 17a8.5 8.5 0 0 1 0-17M12 7.5V12l3 2') + '</button>'
+        + '<button type="button" data-line="deadlines" aria-label="Add deadline">' + svg('M6 21V4M6 4.5h12l-2.8 4.2L18 13H6') + '</button>'
+        + '<button type="button" class="panel-save">Save</button></div>'),
+      scrim: $('<div class="panel-scrim"></div>').on('click', function() { close(); })
     };
     return made;
   }
@@ -155,9 +179,12 @@ var taskPage = (function() {
   function show(opened) {
     var li = row(), p = parts(), t = trail[trail.length - 1];
     $('ul.list > li.on-page').not(li).each(function() { plain($(this)); });
-    if (!li.hasClass('on-page') || !$.contains(li[0], p.top[0])) {
-      li.addClass('on-page').attr({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Task' });
-      li.prepend(p.top, p.where).append(p.subs, p.bar);
+    if (!li.hasClass('on-page') || !$.contains(li[0], (t.added ? p.panel : p.top)[0])) {
+      li.addClass('on-page').toggleClass('on-panel', !!t.added).attr({ role: 'dialog', 'aria-modal': 'true', 'aria-label': t.added ? 'New task' : 'Task' });
+      if (t.added) {
+        li.append(p.panel).children('.todo').attr('placeholder', 'New task');
+        $('body').append(p.scrim);
+      } else li.prepend(p.top, p.where).append(p.subs, p.bar);
       p.subs.find('.page-add').val('');
     }
     if (opened) {
@@ -176,7 +203,7 @@ var taskPage = (function() {
 
   // Back to a row in the list
   function plain(li) {
-    li.removeClass('on-page page-in').removeAttr('role aria-modal aria-label');
+    li.removeClass('on-page on-panel page-in with-notes with-dates with-deadlines').removeAttr('role aria-modal aria-label').children('.todo').attr('placeholder', 'Title');
   }
 
   function hide(focused) {
@@ -196,7 +223,16 @@ var taskPage = (function() {
   // What's in those parts: only changed if it's different, or a tap under way would be lost
   function refresh() {
     if (!shown()) return;
-    var el = top(), todo = $(el), li = row(), p = parts(), ticked = todo.hasClass('checked');
+    var el = top(), todo = $(el), li = row(), p = parts(), ticked = todo.hasClass('checked'), panel = adding();
+    if (panel) {
+      var has = current(todo), filled = { notes: has.notes, dates: has.due, deadlines: has.deadline };
+      $.each(filled, function(line, value) {
+        li.toggleClass('with-' + line, !!(value || panel.open[line]));
+        p.panel.children('[data-line=' + line + ']').toggleClass('on', !!value).attr('aria-expanded', String(!!(value || panel.open[line])));
+      });
+      p.panel.children('.panel-save').prop('disabled', !($.trim(has.title) || has.notes || has.due || has.deadline));
+      return;
+    }
     var parent = li.hasClass('subtask') ? byKey(el.parentTask) : $();
     function differs(part, now) {
       now = JSON.stringify(now);
@@ -232,10 +268,15 @@ var taskPage = (function() {
   function sync() {
     if (!shown()) return;
     if (!find(trail[trail.length - 1])) {
+      var last = adding() && adding().added.filter(function(a) { return live($(a)).length; }).pop();
+      if (last) { // a blank one went, with Backspace: back to the one before, which has the focus next
+        trail[trail.length - 1] = { el: live($(last))[0], at: 0, added: adding().added, open: {} };
+        return show();
+      }
       var n = leave(1, true);
       return step(1 + n);
     }
-    if (row().hasClass('on-page') && $.contains(row()[0], parts().top[0])) return refresh();
+    if (row().hasClass('on-page') && $.contains(row()[0], (adding() ? parts().panel : parts().top)[0])) return refresh();
     show();
   }
 
@@ -288,9 +329,16 @@ var taskPage = (function() {
         if (shown() && this !== row()[0]) follow($(this));
       })
       // Nor do the page's buttons take it, or the keyboard would come and go
-      .on('mousedown', '.page-top button, .page-sub button, .page-bar button', function(event) { event.preventDefault(); })
+      .on('mousedown', '.page-top button, .page-sub button, .page-bar button, .page-panel button', function(event) { event.preventDefault(); })
       .on('click', '.page-back', back)
       .on('click', '.page-tick', tick)
+      .on('click', '.panel-save', function() { close(); }) // which saves it, as leaving a task does
+      .on('click', '.page-panel [data-line]', function() {
+        var line = $(this).attr('data-line'), now = !row().hasClass('with-' + line);
+        adding().open[line] = now;
+        refresh();
+        if (line === 'notes') row().find(now ? '.notes' : '.todo').focus();
+      })
       .on('change', '.page-where select', function() {
         var todo = $(top()), id = this.value;
         close();
@@ -313,6 +361,12 @@ var taskPage = (function() {
 
   return {
     phone: function() { return phone.matches; },
+    // The panel: for a new task, where there's room to show it; whether it's open; and
+    // whether a task was written there
+    canAdd: function() { return phone.matches && !blind; },
+    add: function(li) { open(li, true); },
+    adding: function() { return !!adding(); },
+    added: wasAdded,
     shown: shown, has: has, open: open, back: back, close: function() { close(); }, sync: sync, refresh: refresh, remove: remove,
     // Whether the page is of this row, or of one in this list
     on: function(li) { return shown() && li[0] === row()[0]; },

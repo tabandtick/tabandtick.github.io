@@ -148,6 +148,15 @@ function keydown(event) {
 
 	var code = event.which || event.keyCode;
 	var command = event.metaKey || event.ctrlKey;
+	// In a phone's panel for a new task (see taskpage.js), Enter goes on to another, or is done
+	// if it's blank, and no key reaches the tasks that were there before
+	if (taskPage.adding()) {
+		if (code === 13 && (command || !length)) {
+			event.preventDefault();
+			return taskPage.close();
+		}
+		if (code !== 13 && !(code === 8 && taskPage.added(previous[0]))) return;
+	}
 	var how = event.altKey && !command ? { 38: 'up', 40: 'down' }[code]
 		: command && !event.altKey && !event.shiftKey ? { 221: 'indent', 219: 'outdent' }[code] : null;
 	if (how) {

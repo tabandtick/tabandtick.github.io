@@ -4420,5 +4420,6 @@ function newTask(card) {
   var row = taskRow({}, card);
   card.find('.claire').prepend(row);
   refreshRows();
+  if (taskPage.canAdd()) return taskPage.add(row); // a phone's panel for it, above the keyboard
   row.children('.todo').focus();
 }
