@@ -53,6 +53,30 @@ var taskPage = (function() {
   // A reload leaves the history on a task's page, which isn't open any more
   if (history.state && history.state.taskPage) step(history.state.taskPage);
 
+  // While the phone's keyboard is up, the page is only as tall as what that leaves in view:
+  // otherwise the phone slides all of it up to show what's typed in, with Back off the top.
+  // (An Android WebView older than 139 doesn't say that the keyboard's there.)
+  var seen = window.visualViewport, tall = 0;
+
+  function fit() {
+    if (!seen) return;
+    var root = document.documentElement, up = shown() && seen.scale < 1.05 && root.clientHeight - seen.height > 120;
+    var now = up ? Math.round(seen.height) : 0, active = document.activeElement;
+    root.classList.toggle('keys', up);
+    root.classList.toggle('keys-short', up && now < 300); // a phone on its side: no room for the bar too
+    if (up) {
+      root.style.setProperty('--seen-top', Math.round(seen.offsetTop) + 'px');
+      root.style.setProperty('--seen', now + 'px');
+    }
+    if (up && now !== tall && active && $.contains(row()[0], active)) active.scrollIntoView({ block: 'nearest' });
+    tall = now;
+  }
+
+  if (seen) {
+    seen.addEventListener('resize', fit);
+    seen.addEventListener('scroll', fit);
+  }
+
   // Opens a task, over the list or over the task it's a subtask of
   function open(li) {
     var el = li.children('.todo')[0], active = document.activeElement;
@@ -146,6 +170,7 @@ var taskPage = (function() {
     refresh();
     autosize(li.children('.todo'));
     autosize(li.find('.notes'));
+    fit();
     li[0].scrollTop = t.at;
   }
 
@@ -158,6 +183,7 @@ var taskPage = (function() {
     $.each(parts(), function(name, part) { part.detach(); });
     $('ul.list > li.on-page').each(function() { plain($(this)); });
     $('body').removeClass('task-open');
+    fit();
     closeMenu();
     if (!focused) {
       $('li.selected').removeClass('selected');

@@ -45,7 +45,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   start();
   function spot(what) { // the middle of something on the page, if it's there
     var el = $(what).filter(':visible')[0], r = el && el.getBoundingClientRect();
-    return r ? [r.left + r.width / 2, r.top + r.height / 2] : null;
+    return r ? [r.left + r.width / 2, r.top + r.height / 2 - visualViewport.offsetTop] : null;
   }
   var said = '';
   setInterval(function() {
@@ -54,6 +54,10 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), phone: taskPage.phone(),
       spots: { nothing: [innerWidth / 2, innerHeight * 0.7], dentist: spot('li:has(> #a1) > .todo'), weekend: spot('li:has(> #a2) > .todo'), eggs: spot('li:has(> #b2) > .todo'),
         title: spot('.on-page > .todo'), subtask: spot('.page-sub-open'), add: spot('.page-add') },
+      fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
+        var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
+        return !!b && !!f && !!m && b.top >= v.offsetTop - 1 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.offsetTop + v.height + 1;
+      })(),
       subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(), tall: innerHeight,
       seen: [visualViewport.offsetTop, visualViewport.offsetTop + visualViewport.height].map(Math.round), field: $('.on-page .page-add').length ? Math.round($('.page-add')[0].getBoundingClientRect().bottom) : 0
     });
@@ -148,7 +152,7 @@ for (const name of more) {
 check('Add subtasks adds each with Enter', [await until(() => page.subtasks.length > more.length), page.subtasks], [true, ['Train tickets', ...more]]);
 await wait(700);
 shot('3-subtasks');
-check('...and the field for another is above the keyboard', [page.typing, page.seen[1] - page.seen[0] < tall - 100, page.field - 24 > page.seen[0], page.field <= page.seen[1] + 1], [true, true, true, true]);
+check('...and the keyboard leaves Back, the field for another and Mark completed in view', [page.typing, page.seen[1] - page.seen[0] < tall - 100, page.fits], [true, true, true]);
 console.log('  (the page is ' + tall + ' high, ' + page.seen.join(' to ') + ' of it above the keyboard, and the field ends at ' + page.field + ')');
 back();
 await until(() => !keyboard());

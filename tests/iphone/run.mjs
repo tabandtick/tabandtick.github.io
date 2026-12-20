@@ -48,7 +48,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   var said = '';
   function spot(what) { // the middle of something on the page, if it's there
     var el = $(what).filter(':visible')[0], r = el && el.getBoundingClientRect();
-    return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) : '';
+    return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2 - visualViewport.offsetTop) : '';
   }
   setInterval(function() {
     var now = JSON.stringify({
@@ -58,7 +58,10 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       }).get(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
       due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
-      covered: $('.on-page .page-add:visible').length > 0 && $('.page-add')[0].getBoundingClientRect().bottom > $('.page-bar')[0].getBoundingClientRect().top,
+      seen: [visualViewport.offsetTop, visualViewport.height, innerHeight].map(Math.round), fits: (function() { // the page's Back, what's typed in, and Mark completed, all above the keyboard
+        var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
+        return !!b && !!f && !!m && b.top >= v.offsetTop - 1 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.offsetTop + v.height + 1;
+      })(),
       spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
@@ -150,7 +153,7 @@ const task = step => [steps[step]?.task, steps[step]?.typing];
 check('tapping a task opens its page, without the keyboard', task('task-opened'), ['Two in L3', false]);
 check('Tomorrow there sets its date, without the keyboard', [task('task-date'), !!steps['task-date']?.due], [['Two in L3', false], true]);
 check('Add subtasks adds them, however fast they’re typed', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
-check('...and the field for another isn’t behind the bar', [steps['task-subtasks']?.typing, steps['task-subtasks']?.covered], [true, false]);
+check('...and the keyboard leaves Back, the field for another and Mark completed in view', [steps['task-subtasks']?.typing, steps['task-subtasks']?.seen[1] < steps['task-subtasks']?.seen[2] - 100, steps['task-subtasks']?.fits], [true, true, true]);
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
 check('tapping its title there edits it', task('task-title'), ['Two in L3!', true]);
 check('holding a task picks it, and doesn’t open it', [task('task-held'), steps['task-held']?.picked], [['', false], 'Two in L3!']);

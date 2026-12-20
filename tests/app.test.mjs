@@ -2277,6 +2277,26 @@ check('swiping between lists: no page errors', pageErrors, []);
     await cdp('Input.insertText', { text: 'More ' + n });
     await key('Enter');
   }
+  // A keyboard, as a phone tells the page of one: what's in view is shorter, and may have slid up
+  const keyboard = async (height, slid) => { await js(`(function() {
+    [['height', ${height}], ['offsetTop', ${slid}]].forEach(function(v) { if (${height}) Object.defineProperty(visualViewport, v[0], { configurable: true, get: function() { return v[1]; } }); else delete visualViewport[v[0]]; });
+    visualViewport.dispatchEvent(new Event('resize'));
+  })(); true`); };
+  const inView = () => js(`(function() {
+    var top = visualViewport.offsetTop, end = top + visualViewport.height, r = function(s) { return $(s)[0].getBoundingClientRect(); };
+    return { page: r('li.on-page').top === top && r('li.on-page').bottom === end, back: r('.page-back').top >= top, field: r('.page-add').top > r('.page-top').bottom && r('.page-add').bottom <= Math.min(end, $('.page-bar').is(':visible') ? r('.page-bar').top : end), bar: $('.page-bar').is(':visible') && Math.round(r('.page-bar').bottom) === end };
+  })()`);
+  const all = { page: true, back: true, field: true, bar: true };
+  check('(a page full of subtasks)', await inView(), all);
+  await keyboard(500, 0);
+  check('with the keyboard up, the page is what’s left: Back, what’s typed in and Mark completed all in view', await inView(), all);
+  await keyboard(500, 240);
+  check('...and if the phone slides it up, it follows', await inView(), all);
+  await keyboard(220, 0);
+  check('...without Mark completed if there’s little room', await inView(), { ...all, bar: false });
+  await keyboard(0);
+  check('and with the keyboard away, it’s whole again', [await js(`document.documentElement.className.indexOf('keys') >= 0`), await inView()], [false, { ...all, field: await js(`$('.page-add')[0].getBoundingClientRect().bottom <= $('.page-bar')[0].getBoundingClientRect().top`) }]);
+  await js(`$('.page-add')[0].scrollIntoView({ block: 'nearest' }); true`);
   check('after a page full of them, the field for another is still in view', [(await subs()).length, await js(`[document.activeElement.className, document.activeElement.value, $('.page-add')[0].getBoundingClientRect().bottom <= $('.page-bar')[0].getBoundingClientRect().top, $('li.on-page')[0].scrollTop > 0]`)], [11, ['page-add', '', true, true]]);
   await goBack();
   await until('!busy()');
