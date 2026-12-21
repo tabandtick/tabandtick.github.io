@@ -2199,15 +2199,15 @@ const midway = await swipeAcross(-200, 0, { during: `[$('#cards .card.peek').map
   Math.round(cardFor('L1')[0].getBoundingClientRect().left - cardFor('L2')[0].getBoundingClientRect().left + cardFor('L1')[0].offsetWidth + 16),
   cardFor('L1')[0].getBoundingClientRect().left < -100, document.documentElement.scrollWidth <= innerWidth]` });
 check('mid-swipe, the next list is beside this one, the two following the finger, and the page is no wider', midway, ['L2', 0, true, true]);
+check('swiping left goes to the next list, and says its name', [await onTab(), await js(`$('#announce').text() === findList('L2').title`)], [['L2', 'L2'], true]);
+check('...and nothing is left moved or beside it', await js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping')]`), [0, 0, false]);
+await js(`chooseTab('L1'); true`);
 const line = await swipeAcross(-240, 0, { during: `(function() {
   var line = $('#list-tabs .tab-line')[0], from = tabOf('L1')[0], to = tabOf('L2')[0], x = line ? new DOMMatrix(getComputedStyle(line).transform).m41 : -1;
   return [!!line, x > from.offsetLeft + 14 && x < to.offsetLeft + 14, $('#list-tabs .tab.on')[0] === from, $(to).hasClass('coming'), getComputedStyle(from, '::after').display];
 })()` });
 check('...the line under the tabs goes along between their tabs, the next tab in colour past halfway, with no other line', line, [true, true, true, true, 'none']);
 check('...and once there, its tab has the line, and the moving one has gone', await js(`[$('#list-tabs .tab.on').attr('data-list'), $('#list-tabs .tab-line, #list-tabs .going, #list-tabs .coming').length, $('#list-tabs').hasClass('sliding')]`), ['L2', 0, false]);
-await js(`chooseTab('L1'); true`);
-check('swiping left goes to the next list, and says its name', [await onTab(), await js(`$('#announce').text() === findList('L2').title`)], [['L2', 'L2'], true]);
-check('...and nothing is left moved or beside it', await js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping')]`), [0, 0, false]);
 await swipeAcross(-200);
 check('...and at the last list, to nothing: not New list', await onTab(), ['L2', 'L2']);
 await swipeAcross(200);
