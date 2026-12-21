@@ -1504,11 +1504,6 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
   padding-top: 0;
 }
 
-/* A shared list's tasks are matched by Tab & Tick's server, which keeps no deadlines */
-.card.shared .deadlines {
-  display: none;
-}
-
 .pick-label:empty {
   display: none;
 }
@@ -2902,10 +2897,6 @@ ul.list li.on-panel > .todo {
 
 .page-panel [data-line].on {
   color: var(--accent);
-}
-
-.card.shared .page-panel [data-line='deadlines'] {
-  display: none;
 }
 
 .panel-save {

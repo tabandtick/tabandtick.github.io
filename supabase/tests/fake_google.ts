@@ -21,6 +21,7 @@ export class FakeGoogle {
   busy = 0; // answer this many requests with 429
   next: Answer[] = []; // answer the next requests with these
   revoked = new Set<string>(); // tokens that are refused
+  repeats = new Set<string>(); // ids of tasks that repeat, which Google gives no deadline
   private clock = Date.now();
   private made = 0;
 
@@ -183,7 +184,7 @@ export class FakeGoogle {
     }
     if (method === 'GET') return answer(200, this.taskOf(list, t));
     if (method === 'PATCH') {
-      const bad = this.check(body);
+      const bad = body?.deadline && this.repeats.has(t.id) ? 'Request contains an invalid argument.' : this.check(body);
       if (bad) return answer(400, { error: { message: bad } });
       this.fields(t, body);
       t.updated = this.now();

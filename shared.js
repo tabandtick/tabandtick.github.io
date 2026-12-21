@@ -633,7 +633,8 @@ var shared = (function() {
     if (theirs && window.heardChange) {
       var what = !was ? (row.deleted_at ? '' : 'added') : row.deleted_at ? 'deleted' :
         was.status !== row.status ? (row.status === 'completed' ? 'ticked' : 'unticked') :
-        was.title !== (row.title || '') || (was.notes || '') !== (row.notes || '') || (was.due || '') !== (row.due || '') ? 'changed' : '';
+        was.title !== (row.title || '') || (was.notes || '') !== (row.notes || '') || (was.due || '') !== (row.due || '') ||
+          deadlineDay(was.deadline) !== (row.deadline || '') ? 'changed' : '';
       if (what) {
         var listId = shown, user = row.updated_by, taskId = row.id, title = row.title || (was && was.title) || '';
         var tell = function() { heardChange(listId, user, taskId, what, title); };
@@ -653,7 +654,7 @@ var shared = (function() {
       var googleId = f.googleIds && f.googleIds[row.id];
       if (!was && !row.deleted_at && window.heardAdded) heardAdded(shown, row.updated_by, row.id, row.title || '');
       if (googleId && window.heardTask) {
-        heardTask(shown, googleId, { title: row.title || '', notes: row.notes || '', due: row.due || '', status: row.status,
+        heardTask(shown, googleId, { title: row.title || '', notes: row.notes || '', due: row.due || '', deadline: row.deadline || '', status: row.status,
           completed: row.completed, deleted: !!row.deleted_at, by: row.updated_by, at: row.updated });
       }
       poke(shown, function() { var card = cardFor(shown); if (card.length && card[0].loaded) reloadSoon(card); });
@@ -706,7 +707,7 @@ var shared = (function() {
   }
 
   function fieldsOf(task) {
-    return { title: task.title || '', notes: task.notes || '', due: task.due || '', status: task.status, completed: task.completed || null };
+    return { title: task.title || '', notes: task.notes || '', due: task.due || '', deadline: deadlineDay(task.deadline), status: task.status, completed: task.completed || null };
   }
 
   function say(f, message) {
@@ -748,6 +749,7 @@ var shared = (function() {
     else if (message.op === 'made' && ref.arriving && typeof message.id === 'string') heardMade(shown, ref, message.id);
     else if (message.op === 'change') {
       heardTask(shown, ref, { title: String(change.title || ''), notes: String(change.notes || ''), due: String(change.due || ''),
+        deadline: change.deadline === undefined ? undefined : String(change.deadline || ''), // (a page from before shared lists had them doesn't say)
         status: change.status, completed: change.completed, deleted: !!change.deleted, by: by, at: new Date().toISOString() });
     }
   }
@@ -835,11 +837,12 @@ var shared = (function() {
   function taskOf(row) {
     var task = { kind: 'tasks#task', id: row.id, title: row.title || '', status: row.status, position: row.position, updated: row.updated, changedBy: row.updated_by || undefined };
     $.each(['parent', 'notes', 'due', 'completed'], function(i, key) { if (row[key]) task[key] = row[key]; });
+    if (row.deadline) task.deadline = deadlineOf(row.deadline); // kept as a day
     return task;
   }
 
   function rowOf(task) {
-    return { parent: task.parent || null, title: task.title || '', notes: task.notes || null, due: task.due || null,
+    return { parent: task.parent || null, title: task.title || '', notes: task.notes || null, due: task.due || null, deadline: deadlineDay(task.deadline) || null,
       status: task.status, completed: task.completed || null, position: task.position };
   }
 
@@ -847,6 +850,7 @@ var shared = (function() {
     return JSON.stringify($.map(Object.keys(tasks).sort(), function(id) {
       var t = $.extend({}, tasks[id]);
       delete t.updated;
+      t.deadline = deadlineDay(t.deadline); // only a task's own fields are compared
       return [[id, JSON.stringify(t, Object.keys(t).sort())]];
     }));
   }
@@ -943,7 +947,7 @@ var shared = (function() {
   }
 
   function change(task, body) {
-    $.each(['title', 'notes', 'due', 'status', 'completed'], function(i, key) {
+    $.each(['title', 'notes', 'due', 'deadline', 'status', 'completed'], function(i, key) {
       if (!(key in body)) return;
       if (body[key] === null || body[key] === '') delete task[key];
       else task[key] = body[key];
@@ -964,6 +968,7 @@ var shared = (function() {
     var base = 'lists/' + encodeURIComponent(from) + '/tasks/' + encodeURIComponent(taskId);
     send('GET', base, null, function(task) {
       var body = { title: task.title || '', notes: task.notes || null, due: task.due || null, status: task.status };
+      if (task.deadline) body.deadline = task.deadline;
       if (task.status === 'completed' && task.completed) body.completed = task.completed;
       send('POST', 'lists/' + encodeURIComponent(to) + '/tasks' + (previous ? '?previous=' + encodeURIComponent(previous) : ''), body, function(made) {
         function undo(status) { // not both

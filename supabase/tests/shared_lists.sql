@@ -81,6 +81,9 @@ select pg_temp.check(public.join_lists() = 1, 'Sam joins the list with a verifie
 select pg_temp.check((select count(*) from public.tasks) = 1, 'Sam sees the task');
 update public.tasks set status = 'completed' where id = 't1';
 select pg_temp.check((select updated_by from public.tasks where id = 't1') = 'a0000000-0000-0000-0000-000000000002', 'the server records that Sam changed it');
+update public.tasks set deadline = '2028-02-29' where id = 't1';
+select pg_temp.check((select deadline from public.tasks where id = 't1') = '2028-02-29', 'Sam gives it a deadline');
+select pg_temp.refused($$update public.tasks set deadline = 'infinity'$$, 'a deadline is a day Google would have');
 select pg_temp.refused($$update public.tasks set updated_by = 'a0000000-0000-0000-0000-000000000001'$$, 'Sam can''t say Alex changed it');
 select pg_temp.refused($$update public.tasks set list_id = gen_random_uuid()$$, 'Sam can''t move a task out of the list''s rules');
 select pg_temp.refused($$delete from public.tasks$$, 'tasks are marked deleted, not removed');
