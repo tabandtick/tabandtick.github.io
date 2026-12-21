@@ -24,6 +24,7 @@ function updateToDoCount() {
 		list.count = card.find('.claire .todo').not('.checked').filter(function() { return this.value.length > 0; }).length;
 		showCount(list);
 	});
+	showTabCounts();
 }
 
 // A row can only be dragged once it has a title.
