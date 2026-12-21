@@ -16,7 +16,7 @@ import WidgetKit
 // MARK: - Tab & Tick's server
 
 struct ListInfo: Codable, Hashable { let id: String; let title: String }
-struct WidgetTask: Codable, Hashable { let id: String; let title: String; let due: String?; let sub: Bool }
+struct WidgetTask: Codable, Hashable { let id: String; let title: String; let due: String?; var deadline: String? = nil; let sub: Bool }
 struct Shown: Codable { let list: ListInfo; let tasks: [WidgetTask]; let more: Int }
 
 enum Problem: String { case login, gone, offline }
@@ -262,8 +262,9 @@ func openURL(_ list: String?, add: Bool = false) -> URL {
   return parts.url!
 }
 
-// "Today", "Tomorrow", "Yesterday", or "Fri 5 Dec", as Tab & Tick says it; and whether it's past
-func dueLabel(_ due: String, now: Date = Date()) -> (String, Bool) {
+// "Today", "Tomorrow", "Yesterday", or "Fri 5 Dec", as Tab & Tick says it; and whether it's
+// past. short: "5 Dec", and the year only if it's a year away or more
+func dueLabel(_ due: String, now: Date = Date(), short: Bool = false) -> (String, Bool) {
   var calendar = Calendar(identifier: .gregorian)
   calendar.timeZone = .current
   let parts = due.split(separator: "-").compactMap { Int($0) }
@@ -278,7 +279,8 @@ func dueLabel(_ due: String, now: Date = Date()) -> (String, Bool) {
   default:
     let format = DateFormatter()
     format.locale = Locale.current
-    format.setLocalizedDateFormatFromTemplate(calendar.component(.year, from: day) == calendar.component(.year, from: today) ? "EEEdMMM" : "EEEdMMMyyyy")
+    let sameYear = short ? abs(days) < 365 : calendar.component(.year, from: day) == calendar.component(.year, from: today)
+    format.setLocalizedDateFormatFromTemplate((short ? "dMMM" : "EEEdMMM") + (sameYear ? "" : "yyyy"))
     return (format.string(from: day), past)
   }
 }
@@ -379,17 +381,30 @@ struct TaskWidgetView: View {
         .foregroundStyle(Palette.text)
         .lineLimit(1)
       Spacer(minLength: 0)
-      if !small, let due = task.due {
-        let (label, past) = dueLabel(due)
-        Text(label)
-          .font(.system(size: 11, weight: past ? .semibold : .regular))
-          .foregroundStyle(past ? Palette.red : Palette.muted)
-          .lineLimit(1)
+      if !small {
+        // If they're the same day, there's just the deadline; two are said shortly, for the title's sake
+        let due = task.due == task.deadline ? nil : task.due
+        if let due { day(due, short: task.deadline != nil) }
+        if let deadline = task.deadline { day(deadline, short: due != nil, deadline: true) }
       }
     }
     .padding(.leading, task.sub ? 22 : 0)
     .frame(height: rowHeight)
     .invalidatableContent()
+  }
+
+  // A task's date, or with a flag as in the app, its deadline: red once it's past
+  private func day(_ day: String, short: Bool, deadline: Bool = false) -> some View {
+    let (label, past) = dueLabel(day, short: short)
+    return HStack(spacing: 2) {
+      if deadline { Image(systemName: "flag").font(.system(size: 9, weight: past ? .semibold : .regular)) }
+      Text(label).lineLimit(1)
+    }
+    .font(.system(size: 11, weight: past ? .semibold : .regular))
+    .foregroundStyle(past ? Palette.red : Palette.muted)
+    .fixedSize()
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(deadline ? "Deadline: \(label)" : label)
   }
 }
 

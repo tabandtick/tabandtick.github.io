@@ -127,8 +127,8 @@ to delete anything once that time is up, or when the page closes.
 
 ## Known limits
 
-- Stars, repeats, deadlines, times of day, attachments and Google's own reminders
-  aren't in Google's API. Tab & Tick's reminders (below) are its own.
+- Stars, repeats, times of day, attachments and Google's own reminders aren't in
+  Google's API. Tab & Tick's reminders (below) are its own.
 - A task that repeats keeps its date, as Google won't clear it; Tab & Tick says so.
 - A task with subtasks can't be moved to another list.
 - On the website, Google's sign-in lasts an hour. Tab & Tick's server (below) keeps

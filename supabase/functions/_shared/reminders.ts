@@ -6,7 +6,7 @@
 // which tasks are due that day is read from Google Tasks then, with the server's kept
 // sign-in, and sent on through push.ts. Nothing about the tasks is kept.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
-import type { Google } from './copies.ts';
+import { deadlineDay, type Google } from './copies.ts';
 import { allLists, type Ask } from './keys.ts';
 import type { Device, Message, Outcome } from './push.ts';
 
@@ -38,13 +38,6 @@ function nextDay(day: string): string {
   const d = new Date(day + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
-}
-
-// A deadline as Google has it, { date: { year, month, day } }, as a day (YYYY-MM-DD)
-function deadlineDay(deadline: any): string {
-  const d = deadline?.date;
-  if (!d?.year || !d?.month || !d?.day) return '';
-  return String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
 }
 
 // The open tasks due that day (YYYY-MM-DD), in every list, or null if Google couldn't

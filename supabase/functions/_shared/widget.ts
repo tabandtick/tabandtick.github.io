@@ -3,10 +3,10 @@
 // tests. It reads only the list the widget shows (and, to choose one, your lists' names),
 // and keeps none of it.
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { type Answer, refused } from './copies.ts';
+import { type Answer, deadlineDay, refused } from './copies.ts';
 import { allLists, type Ask, asOwner, type Deps, findKey, type List, ownerOf, type Server } from './keys.ts';
 
-export type WidgetTask = { id: string; title: string; due: string | null; sub: boolean };
+export type WidgetTask = { id: string; title: string; due: string | null; deadline: string | null; sub: boolean };
 export type Shown = { list: List; tasks: WidgetTask[]; more: number };
 
 // What went wrong, for the widget to say: 'google' (log in again in the app), 'gone'
@@ -52,7 +52,7 @@ export async function widgetList(d: Deps, tasklist: string | null, fallback: str
   check(about, true);
   const list: List = { id: about.body.id, title: about.body.title || '' };
 
-  type G = { id: string; title?: string; due?: string; parent?: string; position?: string };
+  type G = { id: string; title?: string; due?: string; deadline?: unknown; parent?: string; position?: string };
   const all: G[] = [];
   let page = '';
   do {
@@ -74,7 +74,7 @@ export async function widgetList(d: Deps, tasklist: string | null, fallback: str
   return { list, tasks: tasks.slice(0, MOST), more: Math.max(0, tasks.length - MOST) };
 
   function shown(t: G, sub: boolean): WidgetTask {
-    return { id: t.id, title: (t.title || '').trim().slice(0, 300), due: t.due ? t.due.slice(0, 10) : null, sub };
+    return { id: t.id, title: (t.title || '').trim().slice(0, 300), due: t.due ? t.due.slice(0, 10) : null, deadline: deadlineDay(t.deadline) || null, sub };
   }
 }
 
@@ -90,7 +90,7 @@ export async function widgetTick(d: Deps, tasklist: string, task: string, done: 
 
 // ---- A request, as functions/widget gets it
 //   GET  ?lists                    → { lists: [{ id, title }] }
-//   GET  ?list=<id, or empty>      → { list: { id, title }, tasks: [{ id, title, due, sub }], more }
+//   GET  ?list=<id, or empty>      → { list: { id, title }, tasks: [{ id, title, due, deadline, sub }], more }
 //   POST { list, task, done }      → { ok: true }
 // with Authorization: Bearer <the app's key>. Otherwise { error: 'key' | 'google' |
 // 'gone' | 'busy' | 'asked' }.
