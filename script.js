@@ -718,9 +718,10 @@ function settleSwipe(s, go) {
 		if (s.next) s.next.removeClass('peek');
 		$('body').removeClass('swiping');
 		if (!go) return;
-		var id = s.lists[s.by];
+		var id = s.lists[s.by], card = cardFor(id)[0];
+		if (!card) return; // gone meanwhile
 		chooseTab(id);
-		var top = cardFor(id)[0].getBoundingClientRect().top;
+		var top = card.getBoundingClientRect().top;
 		if (top < 0) window.scrollBy(0, top - 8);
 		announce($('#list-tabs .tab.on').text());
 	}
