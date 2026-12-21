@@ -664,17 +664,72 @@ function showShortcuts() {
 	dialog.find('.close').focus();
 }
 
-// The next list's tab (by 1) or the one before (-1), sliding in from that side.
-function swipeList(by) {
-	var tabs = $('#list-tabs .tab[data-list]'), at = tabs.index(tabs.filter('.on')), next = tabs[at + by];
-	if (at < 0 || !next) return;
-	var leaving = $('#cards .card.current');
-	if ($.contains(leaving[0], document.activeElement)) document.activeElement.blur();
+// ---- Swiping between lists on a phone, as in Google Tasks' app: the list follows the
+// finger, with the next one (or the one before) beside it, and goes the rest of the way
+// when let go far enough along or fast enough; otherwise it goes back. With no list on
+// that side it gives a little. The next list is shown from its top.
+
+var GAP = 16; // between the two lists as they move
+var settling = null; // ends the swipe let go of at once
+
+function startSwipe(s) {
+	var tabs = $('#list-tabs .tab[data-list]'), at = tabs.index(tabs.filter('.on'));
+	s.cur = $('#cards .card.current');
+	if (at < 0 || !s.cur.length) return false;
+	s.lists = { '1': tabs.eq(at + 1).attr('data-list'), '-1': at > 0 ? tabs.eq(at - 1).attr('data-list') : null };
+	if ($.contains(s.cur[0], document.activeElement)) document.activeElement.blur();
 	closeMenu();
-	chooseTab($(next).attr('data-list'));
-	$('#cards .card.current').removeClass('from-left from-right').addClass(by > 0 ? 'from-right' : 'from-left')
-		.one('animationend', function() { $(this).removeClass('from-left from-right'); });
-	announce($(next).text());
+	$('body').addClass('swiping');
+	s.width = s.cur[0].offsetWidth;
+	// Where the next list's top goes: the list's own, or the top of the screen once that's scrolled past
+	s.top = Math.max(s.cur[0].offsetTop, s.cur[0].offsetTop - s.cur[0].getBoundingClientRect().top + 8);
+	return true;
+}
+
+function moveSwipe(s, dx) {
+	var by = dx < 0 ? 1 : -1, id = s.lists[by], next = id ? cardFor(id) : $();
+	if (s.next && s.next[0] !== next[0]) s.next.removeClass('peek').css({ transform: '', top: '', left: '', width: '' });
+	if (!next.length) dx /= 3;
+	else if (!s.next || s.next[0] !== next[0]) {
+		next.addClass('peek').css({ top: s.top, left: s.cur[0].offsetLeft, width: s.width });
+		var rows = next.find('.todo');
+		rows.css('height', 'auto');
+		var heights = rows.map(function() { return this.scrollHeight; }).get();
+		rows.each(function(i) { this.style.height = heights[i] + 'px'; });
+	}
+	s.next = next.length ? next : null;
+	s.by = by;
+	s.dx = dx;
+	s.cur.css('transform', 'translateX(' + dx + 'px)');
+	if (s.next) s.next.css('transform', 'translateX(' + (dx + by * (s.width + GAP)) + 'px)');
+}
+
+// Let go: to the next list, or back.
+function settleSwipe(s, go) {
+	var end = go ? -s.by * (s.width + GAP) : 0, both = s.cur.add(s.next || $());
+	var ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(120, Math.min(250, 300 * Math.abs(end - s.dx) / s.width));
+	var over = false, timer;
+	function done() {
+		if (over) return;
+		over = true;
+		settling = null;
+		clearTimeout(timer);
+		both.css({ transition: '', transform: '', top: '', left: '', width: '' });
+		if (s.next) s.next.removeClass('peek');
+		$('body').removeClass('swiping');
+		if (!go) return;
+		var id = s.lists[s.by];
+		chooseTab(id);
+		var top = cardFor(id)[0].getBoundingClientRect().top;
+		if (top < 0) window.scrollBy(0, top - 8);
+		announce($('#list-tabs .tab.on').text());
+	}
+	settling = done;
+	if (!ms) return done();
+	both.css('transition', 'transform ' + ms + 'ms ease-out');
+	s.cur.css('transform', 'translateX(' + end + 'px)');
+	if (s.next) s.next.css('transform', 'translateX(' + (end + s.by * (s.width + GAP)) + 'px)');
+	timer = setTimeout(done, ms + 20);
 }
 
 function askNewList() {
@@ -1401,21 +1456,44 @@ $(document).ready(function() {
 	}, { passive: false });
 
 	// On a phone, a swipe sideways across the list goes to the next list or the one
-	// before, as in Google Tasks' app. Touch events, as they come even while the page
-	// scrolls. Not while a task is held, dragged or picked, nor in the text being typed.
+	// before (see startSwipe). Touch events, as they come even while the page scrolls.
+	// Not while a task is held, dragged or picked, nor in the text being typed; a move
+	// that's more up and down than across scrolls the page instead.
 	var phone = window.matchMedia('(max-width: 600px)'), swipe = null;
-	document.getElementById('cards').addEventListener('touchstart', function(event) {
+	var cards = document.getElementById('cards');
+	cards.addEventListener('touchstart', function(event) {
+		if (settling) settling(); // the last one, at once
 		var t = event.touches[0], typing = $(event.target).closest('input, textarea').is(document.activeElement);
-		swipe = event.touches.length === 1 && phone.matches && !typing && !taskPage.shown() ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+		swipe = event.touches.length === 1 && phone.matches && !typing && !taskPage.shown() ? { x: t.clientX, y: t.clientY, at: event.timeStamp, v: 0 } : null;
 	}, { passive: true });
-	document.getElementById('cards').addEventListener('touchend', function(event) {
-		var s = swipe, t = event.changedTouches[0];
+	cards.addEventListener('touchmove', function(event) {
+		var s = swipe;
+		if (!s) return;
+		var t = event.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+		if (event.touches.length > 1 || held || drag || picked || Date.now() < heldUntil) return s.cur ? null : (swipe = null);
+		if (!s.cur) {
+			if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+			if (Math.abs(dx) <= 1.5 * Math.abs(dy) || !event.cancelable || !startSwipe(s)) return (swipe = null);
+		}
+		if (event.cancelable) event.preventDefault();
+		var ms = event.timeStamp - s.at;
+		if (ms > 0) s.v = 0.6 * ((t.clientX - (s.lastX === undefined ? s.x : s.lastX)) / ms) + 0.4 * s.v; // px a ms, smoothed
+		s.lastX = t.clientX;
+		s.at = event.timeStamp;
+		moveSwipe(s, dx);
+	}, { passive: false });
+	function letGoSwipe(event) {
+		var s = swipe;
 		swipe = null;
-		if (!s || held || drag || picked || Date.now() < heldUntil || Date.now() - s.at > 800) return;
-		var dx = t.clientX - s.x, dy = t.clientY - s.y;
-		if (Math.abs(dx) >= 60 && Math.abs(dx) > 2 * Math.abs(dy)) swipeList(dx < 0 ? 1 : -1);
-	}, { passive: true });
-	document.getElementById('cards').addEventListener('touchcancel', function() { swipe = null; }, { passive: true });
+		if (!s || !s.cur) return;
+		if (event.timeStamp - s.at > 100) s.v = 0; // held still before letting go
+		var along = -s.by * s.dx, fast = -s.by * s.v;
+		// Far enough, or flicked that way; not if flicked back
+		var go = event.type === 'touchend' && !!s.next && along > 30 && (fast > 0.3 || (along > s.width / 3 && fast > -0.3));
+		settleSwipe(s, go);
+	}
+	cards.addEventListener('touchend', letGoSwipe, { passive: true });
+	cards.addEventListener('touchcancel', letGoSwipe, { passive: true });
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
 	}, true);
