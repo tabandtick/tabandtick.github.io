@@ -2195,11 +2195,16 @@ async function swipeAcross(dx, dy = 0, { pause = 0, during, at } = {}) {
   return seen;
 }
 check('(on a phone, the first list’s tab is on)', [await onTab(), await js(`$('#list-tabs .tab[data-list]').length`)], [['L1', 'L1'], 2]);
+const tabCounts = () => js(`$('#list-tabs .tab[data-list]').map(function() { var c = $(this).find('.tab-count'); return $(this).attr('data-list') + ':' + (c.is(':visible') ? c.children().first().text() : '-'); }).get().join(' ')`);
+await js(`window.keptL2 = cardFor('L2').find('.claire').children().detach(); cardFor('L2')[0].loaded = true; [['Pears', 'p1'], ['Plums', 'p2']].forEach(function(t) { cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction' })); }); refreshRows(); true`);
+check('another list’s tab says how many open tasks it has, as in Google’s app; the one shown doesn’t', await tabCounts(), 'L1:- L2:2');
+check('...said out loud too', await js(`tabOf('L2').find('.sr-only').text()`), ', 2 open');
 const midway = await swipeAcross(-200, 0, { during: `[$('#cards .card.peek').map(function() { return this.list; }).get().join(' '),
   Math.round(cardFor('L1')[0].getBoundingClientRect().left - cardFor('L2')[0].getBoundingClientRect().left + cardFor('L1')[0].offsetWidth + 16),
   cardFor('L1')[0].getBoundingClientRect().left < -100, document.documentElement.scrollWidth <= innerWidth]` });
 check('mid-swipe, the next list is beside this one, the two following the finger, and the page is no wider', midway, ['L2', 0, true, true]);
 check('swiping left goes to the next list, and says its name', [await onTab(), await js(`$('#announce').text() === findList('L2').title`)], [['L2', 'L2'], true]);
+check('...and then the first list’s tab has the count instead', await tabCounts(), 'L1:' + (await js(`String(findList('L1').count || '-')`)) + ' L2:-');
 check('...and nothing is left moved or beside it', await js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping')]`), [0, 0, false]);
 await js(`chooseTab('L1'); true`);
 const line = await swipeAcross(-240, 0, { during: `(function() {
@@ -2228,6 +2233,13 @@ check('scrolled down, the next list comes in from its top, at the top of the scr
   await js(`(function(t) { return t >= 0 && t < 200; })(cardFor('L2')[0].getBoundingClientRect().top)`)], [true, 8, ['L2', 'L2'], true]);
 await js(`cardFor('L1').css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
+await js(`cardFor('L1').find('.done').show(); true`);
+check('on a phone, Completed is in a box of its own under the list, with its arrow on the right', await js(`(function() {
+  var card = cardFor('L1'), top = card.find('.card-top')[0].getBoundingClientRect(), done = card.find('.done')[0].getBoundingClientRect(), toggle = card.find('.done-toggle')[0];
+  return [Math.round(done.top - top.bottom), getComputedStyle(card[0]).backgroundColor, getComputedStyle(card.find('.done')[0]).backgroundColor === getComputedStyle(card.find('.card-top')[0]).backgroundColor,
+    getComputedStyle(toggle).flexDirection];
+})()`), [8, 'rgba(0, 0, 0, 0)', true, 'row-reverse']);
+await js(`cardFor('L2').find('.claire').empty().append(keptL2); refreshRows(); true`);
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 await cdp('Emulation.clearDeviceMetricsOverride');
 check('swiping between lists: no page errors', pageErrors, []);

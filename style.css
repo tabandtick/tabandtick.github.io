@@ -2284,14 +2284,64 @@ dialog input:focus {
     color: inherit;
   }
 
+  /* How many open tasks another list has, as in Google's app (see showTabCounts) */
+  #list-tabs .tab-count {
+    min-width: 22px;
+    padding: 0 7px;
+    border-radius: 11px;
+    background: var(--raised);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 22px;
+    text-align: center;
+  }
+
   /* One list at a time */
   .signed-in #cards .card:not(.current) {
     display: none;
   }
 
+  /* As in Google's app: the list in one box, and its completed tasks in another under it,
+     opened by an arrow on the right */
   .signed-in #cards .card {
-    padding-top: 12px;
-    padding-bottom: 12px;
+    padding: 0;
+    background: none;
+  }
+
+  .signed-in #cards .card-top {
+    padding: 12px 0;
+    border-radius: 16px;
+    background: var(--card);
+  }
+
+  .signed-in #cards .done {
+    margin-top: 8px;
+    padding-bottom: 4px;
+    border-radius: 16px;
+    background: var(--card);
+  }
+
+  .signed-in #cards .done:not(.open) {
+    padding-bottom: 0;
+  }
+
+  .signed-in #cards .done-toggle {
+    flex-direction: row-reverse;
+    justify-content: space-between;
+    width: 100%;
+    padding: 14px 16px 14px 24px;
+    border-radius: 16px;
+    color: var(--text);
+    font-size: 16px;
+  }
+
+  .signed-in #cards .done-toggle:before {
+    /* a chevron pointing down, turned up when open */
+    clip-path: polygon(24% 38%, 30% 32%, 50% 52%, 70% 32%, 76% 38%, 50% 64%);
+  }
+
+  .signed-in #cards .done.open .done-toggle:before {
+    transform: rotate(180deg);
   }
 
   /* Rows: no drag handle, and the menu only on the task being edited */
