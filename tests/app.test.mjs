@@ -2182,17 +2182,24 @@ await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints:
 await js(`if (!cardFor('L2').length) $('#cards').append(newCard(findList('L2'))); chooseTab('L1'); window.scrollTo(0, 0); true`);
 await wait(300);
 const onTab = () => js(`[$('#list-tabs .tab.on').attr('data-list'), $('#cards .card:visible').map(function() { return this.list; }).get().join(' ')]`);
-async function swipeAcross(dx, dy = 0) {
-  const [x, y] = await box(`$('#cards .card.current')[0]`);
+async function swipeAcross(dx, dy = 0, { pause = 0, during, at } = {}) {
+  const [x, mid] = await box(`$('#cards .card.current')[0]`), y = at || mid;
   const from = x - dx / 2;
   await touch('touchStart', from, y);
   for (let i = 1; i <= 4; i++) await touch('touchMove', from + dx * i / 4, y + dy * i / 4);
+  const seen = during && await js(during);
+  if (pause) await wait(pause);
   await touch('touchEnd');
   await wait(300);
+  return seen;
 }
 check('(on a phone, the first list’s tab is on)', [await onTab(), await js(`$('#list-tabs .tab[data-list]').length`)], [['L1', 'L1'], 2]);
-await swipeAcross(-200);
+const midway = await swipeAcross(-200, 0, { during: `[$('#cards .card.peek').map(function() { return this.list; }).get().join(' '),
+  Math.round(cardFor('L1')[0].getBoundingClientRect().left - cardFor('L2')[0].getBoundingClientRect().left + cardFor('L1')[0].offsetWidth + 16),
+  cardFor('L1')[0].getBoundingClientRect().left < -100, document.documentElement.scrollWidth <= innerWidth]` });
+check('mid-swipe, the next list is beside this one, the two following the finger, and the page is no wider', midway, ['L2', 0, true, true]);
 check('swiping left goes to the next list, and says its name', [await onTab(), await js(`$('#announce').text() === findList('L2').title`)], [['L2', 'L2'], true]);
+check('...and nothing is left moved or beside it', await js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping')]`), [0, 0, false]);
 await swipeAcross(-200);
 check('...and at the last list, to nothing: not New list', await onTab(), ['L2', 'L2']);
 await swipeAcross(200);
@@ -2201,6 +2208,17 @@ await swipeAcross(200);
 check('...and at the first list, to nothing', await onTab(), ['L1', 'L1']);
 await swipeAcross(-80, 200);
 check('a mostly up-and-down move stays on the list', await onTab(), ['L1', 'L1']);
+await swipeAcross(-80, 0, { pause: 200 });
+check('a short way, then held still, goes back', [await onTab(), await js(`$('#cards .card.peek').length + $('#cards .card').filter(function() { return this.style.transform; }).length`)], [['L1', 'L1'], 0]);
+await swipeAcross(-80);
+check('the same way, flicked, goes on', await onTab(), ['L2', 'L2']);
+await js(`chooseTab('L1'); cardFor('L1').css('padding-bottom', '1500px'); window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY + 100); true`);
+await wait(100);
+const scrolled = await js('scrollY > 0');
+const peekTop = await swipeAcross(-200, 0, { at: 400, during: `Math.round(cardFor('L2')[0].getBoundingClientRect().top)` });
+check('scrolled down, the next list comes in from its top, at the top of the screen, and stays in sight', [scrolled, peekTop, await onTab(),
+  await js(`(function(t) { return t >= 0 && t < 200; })(cardFor('L2')[0].getBoundingClientRect().top)`)], [true, 8, ['L2', 'L2'], true]);
+await js(`cardFor('L1').css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 await cdp('Emulation.clearDeviceMetricsOverride');

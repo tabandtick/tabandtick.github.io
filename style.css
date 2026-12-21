@@ -383,28 +383,6 @@ body:not(.can-switch) .switch-only {
   }
 }
 
-/* On a phone, the list swiped to slides in from that side */
-@keyframes from-right {
-  from {
-    transform: translateX(48px);
-    opacity: 0.5;
-  }
-}
-
-@keyframes from-left {
-  from {
-    transform: translateX(-48px);
-    opacity: 0.5;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #cards .card.from-left,
-  #cards .card.from-right {
-    animation: none !important;
-  }
-}
-
 /* Read by screen readers, not shown */
 .sr-only {
   position: absolute;
@@ -2337,12 +2315,20 @@ dialog input:focus {
     touch-action: pan-y pinch-zoom;
   }
 
-  .signed-in #cards .card.from-right {
-    animation: from-right 0.2s ease-out;
+  /* While swiping to another list, it's beside this one (see startSwipe), and nothing
+     the two move past makes the page wider */
+  body.swiping main {
+    overflow-x: hidden;
+    overflow-x: clip;
   }
 
-  .signed-in #cards .card.from-left {
-    animation: from-left 0.2s ease-out;
+  body.swiping #cards {
+    position: relative;
+  }
+
+  .signed-in #cards .card.peek {
+    display: block;
+    position: absolute;
   }
 
   .signed-in #fab {
