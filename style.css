@@ -52,6 +52,7 @@
 /* Room at the top for an iPhone's clock and battery: see the top of script.js */
 :root {
   --top: env(safe-area-inset-top, 0px);
+  -webkit-tap-highlight-color: transparent; /* no tinted flash over the page when a task is tapped on a phone */
 }
 
 body {
@@ -77,7 +78,6 @@ button {
   cursor: pointer;
   -webkit-appearance: none;
   appearance: none;
-  -webkit-tap-highlight-color: transparent; /* no grey flash on iPhones */
 }
 
 button:hover {
@@ -2250,6 +2250,34 @@ dialog input:focus {
     border-radius: 3px 3px 0 0;
     background: var(--accent);
     content: '';
+  }
+
+  /* While swiping between lists, a line of its own goes along under the tabs (see
+     slideLine), and the next tab takes the colour past halfway */
+  #list-tabs.sliding {
+    position: relative;
+  }
+
+  #list-tabs.sliding .tab.on::after {
+    display: none;
+  }
+
+  #list-tabs .tab.on.going {
+    color: var(--muted);
+  }
+
+  #list-tabs .tab.coming {
+    color: var(--accent);
+  }
+
+  #list-tabs .tab-line {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: var(--accent);
+    pointer-events: none;
   }
 
   #list-tabs .tab .shared-icon {

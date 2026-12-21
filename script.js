@@ -680,6 +680,9 @@ function startSwipe(s) {
 	if ($.contains(s.cur[0], document.activeElement)) document.activeElement.blur();
 	closeMenu();
 	$('body').addClass('swiping');
+	s.from = tabs.eq(at).attr('data-list');
+	$('#list-tabs').addClass('sliding');
+	s.line = $('<span class="tab-line" aria-hidden="true"></span>').appendTo('#list-tabs');
 	s.width = s.cur[0].offsetWidth;
 	// Where the next list's top goes: the list's own, or the top of the screen once that's scrolled past
 	s.top = Math.max(s.cur[0].offsetTop, s.cur[0].offsetTop - s.cur[0].getBoundingClientRect().top + 8);
@@ -702,12 +705,31 @@ function moveSwipe(s, dx) {
 	s.dx = dx;
 	s.cur.css('transform', 'translateX(' + dx + 'px)');
 	if (s.next) s.next.css('transform', 'translateX(' + (dx + by * (s.width + GAP)) + 'px)');
+	slideLine(s, s.next ? Math.abs(dx) / (s.width + GAP) : 0);
+}
+
+// The line under the tabs goes from this list's tab towards the next one's as far as the
+// list has gone (0 to 1), and the next tab is the one in colour once it's over halfway,
+// as in Google's app.
+function tabOf(id) {
+	return $('#list-tabs .tab[data-list]').filter(function() { return $(this).attr('data-list') === id; });
+}
+
+function slideLine(s, part) {
+	var from = tabOf(s.from)[0], to = s.next ? tabOf(s.lists[s.by])[0] : from;
+	if (!from || !to) return;
+	if (!$.contains(document, s.line[0])) s.line.appendTo('#list-tabs'); // the tabs were made again
+	var left = from.offsetLeft + (to.offsetLeft - from.offsetLeft) * part, width = from.offsetWidth + (to.offsetWidth - from.offsetWidth) * part;
+	s.line.css({ width: Math.max(0, width - 28) + 'px', transform: 'translateX(' + (left + 14) + 'px)' });
+	$(from).toggleClass('going', part > 0.5);
+	$('#list-tabs .tab.coming').not(to).removeClass('coming');
+	if (to !== from) $(to).toggleClass('coming', part > 0.5);
 }
 
 // Let go: to the next list, or back.
 function settleSwipe(s, go) {
 	var end = go ? -s.by * (s.width + GAP) : 0, both = s.cur.add(s.next || $());
-	var ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(120, Math.min(250, 300 * Math.abs(end - s.dx) / s.width));
+	var ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(200, Math.min(400, 480 * Math.abs(end - s.dx) / s.width));
 	var over = false, timer;
 	function done() {
 		if (over) return;
@@ -717,6 +739,8 @@ function settleSwipe(s, go) {
 		both.css({ transition: '', transform: '', top: '', left: '', width: '' });
 		if (s.next) s.next.removeClass('peek');
 		$('body').removeClass('swiping');
+		s.line.remove();
+		$('#list-tabs').removeClass('sliding').find('.going, .coming').removeClass('going coming');
 		if (!go) return;
 		var id = s.lists[s.by], card = cardFor(id)[0];
 		if (!card) return; // gone meanwhile
@@ -727,9 +751,12 @@ function settleSwipe(s, go) {
 	}
 	settling = done;
 	if (!ms) return done();
-	both.css('transition', 'transform ' + ms + 'ms ease-out');
+	var curve = ms + 'ms cubic-bezier(0.25, 0.46, 0.45, 0.94)'; // quick at first, as the finger was
+	both.css('transition', 'transform ' + curve);
+	s.line.css('transition', 'transform ' + curve + ', width ' + curve);
 	s.cur.css('transform', 'translateX(' + end + 'px)');
 	if (s.next) s.next.css('transform', 'translateX(' + (end + s.by * (s.width + GAP)) + 'px)');
+	slideLine(s, go ? 1 : 0);
 	timer = setTimeout(done, ms + 20);
 }
 
