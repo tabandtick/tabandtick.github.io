@@ -157,6 +157,7 @@
 
     <nav id="side" aria-label="Lists">
       <button type="button" id="create"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Create task</button>
+      <button type="button" id="assigned-view" aria-pressed="false" hidden><svg class="icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6"/></svg>Assigned to me<span class="count"></span></button>
       <h2><button type="button" id="lists-toggle" aria-expanded="true" aria-controls="lists">Lists<svg class="chevron" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5.500 12.500L10 8l4.500 4.500" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button></h2>
       <ul id="lists"></ul>
       <button type="button" id="new-list"><svg class="icon" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>Create new list</button>
@@ -169,6 +170,7 @@
         <p>Works with Google Tasks, and reminds you on the day a task is due. Log in to see your tasks.</p>
       </div>
       <p id="none-shown">All your lists are hidden. Tick one under Lists to show it.</p>
+      <p id="none-assigned">No tasks in your shared lists are assigned to you.</p>
       <div id="cards"></div>
     </main>
 

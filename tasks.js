@@ -440,7 +440,7 @@ var kept = (function() {
   function slim(task) {
     var a = task.assignmentInfo;
     return { id: task.id, title: task.title, notes: task.notes, due: task.due, deadline: task.deadline, parent: task.parent, position: task.position, links: task.links,
-      assignmentInfo: a ? { surfaceType: a.surfaceType, linkToTask: a.linkToTask } : undefined };
+      assignmentInfo: a ? { surfaceType: a.surfaceType, linkToTask: a.linkToTask } : undefined, assignee: task.assignee || undefined };
   }
   function without(tasks, id, subtasks) {
     return $.grep(tasks, function(task) { return task.id !== id && !(subtasks && task.parent === id); });
@@ -949,12 +949,15 @@ function chosenTab(id) {
 }
 
 function showTabs() {
-  var cards = $('#cards .card'), want = chosenTab();
+  var cards = $('#cards .card'), want = chosenTab(), viewing = assignedView();
   if (!cards.filter(function() { return this.list === want; }).length) want = cards.length ? cards[0].list : null;
   cards.each(function() { $(this).toggleClass('current', this.list === want); });
+  showAssigned();
   if (listDrag && listDrag.tab) return; // the finger's on a tab: made again when it's let go
-  $('#list-tabs').empty().append(cards.map(function() {
-    var list = findList(this.list) || {}, on = this.list === want;
+  $('#list-tabs').empty().append(anyShared() ? $('<button type="button" role="tab" class="tab assigned-tab"></button>')
+    .attr('aria-selected', String(viewing)).toggleClass('on', viewing).append(PERSON_TAB, $('<span class="label">Assigned to me</span>'), $('<span class="tab-count"></span>')) : null,
+  cards.map(function() {
+    var list = findList(this.list) || {}, on = this.list === want && !viewing;
     return $('<button type="button" role="tab" class="tab"></button>').attr({ 'data-list': this.list, 'aria-selected': String(on) })
       .toggleClass('on', on).append($('<span class="label"></span>').text(list.title || ''), list.shared ? $(PEOPLE).attr('aria-hidden', 'true') : null,
         $('<span class="tab-count"></span>'))[0];
@@ -964,6 +967,7 @@ function showTabs() {
       .attr('aria-expanded', String($('body').hasClass('side-open')))
     : null);
   showTabCounts();
+  showAssigned();
   var on = $('#list-tabs .tab.on')[0];
   if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   shared.showing(); // a shared list on screen, or no longer
@@ -980,8 +984,132 @@ function showTabCounts() {
 
 function chooseTab(id) {
   chosenTab(id);
+  assignedView(false);
   showTabs();
   refreshRows();
+}
+
+// ---- Assigning a task in a shared list to one of its people, as Google Chat does in a
+// space: their face and name under it, and Assign in its details. Kept on Tab & Tick's
+// server, as Google Tasks can't be told (see shared.assign): they're told, and only they
+// are reminded of it on its day.
+
+var PERSON_ICON = '<svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2 13.5c.5-2.4 2.3-3.7 4.5-3.7s4 1.3 4.5 3.7M12.5 4.5v4M10.5 6.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
+var PERSON_TAB = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6"/></svg>';
+
+// Who a task is for, if it's in a shared list and they're known: their person
+function assigneeOf(el) {
+  var list = el && el.card && el.card[0].list;
+  if (!el || !el.assignee || !list || !shared.isShared(list)) return null;
+  return shared.who(list, el.assignee);
+}
+
+// Their face and name under the task, and on the Assign chip; the task's yours or not
+// (see showAssigned). Says whether it's for anyone.
+function showWho(row, completed) {
+  var el = row.children('.todo')[0], person = assigneeOf(el), shared_ = !!(el.card && shared.isShared(el.card[0].list));
+  var name = person && (person.user === shared.me() ? 'You' : firstName(person)), key = person ? person.user : '';
+  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed);
+  var who = row.children('.meta').find('.who'), chip = row.find('.pick-person');
+  if (who[0].drawn !== key) { // not made again each time: its picture would load again
+    who[0].drawn = key;
+    who.empty().append(person ? [face(person, 16)[0], $('<span></span>').text(name)[0]] : null);
+    chip.children('.person-face').empty().append(person ? face(person, 20) : PERSON_ICON);
+  }
+  who.attr('title', person ? 'Assigned to ' + (person.name || person.email) : null);
+  chip.toggleClass('on', !!person).attr('aria-label', person ? 'Assigned to ' + (person.name || person.email) + ', change' : 'Assign to someone')
+    .children('.person-label').text(person ? name : 'Assign');
+  row.find('.clear-person').toggle(!!person);
+  return !!person;
+}
+
+// The list's people, to choose from: those who've joined it
+function openAssign(row) {
+  var el = row.children('.todo')[0], pick = row.find('.assign'), menu = pick.children('.people-menu');
+  if (!el.card) return;
+  shared.people(el.card[0].list, function(all) {
+    var me = shared.me();
+    menu.empty().append($.map(all, function(p) {
+      if (!p.user || p.pending) return null;
+      return $('<button type="button" role="menuitemradio"></button>').attr({ 'data-person': p.user, 'aria-checked': String(p.user === el.assignee) })
+        .append(face(p, 24), $('<span class="name"></span>').text((p.name || p.email) + (p.user === me ? ' (you)' : '')))[0];
+    }));
+    closeMenu();
+    pick.addClass('menu-open').children('.pick-person').attr('aria-expanded', 'true');
+  }, function(status) { showFailure('Could not load who’s in this list.', status); });
+}
+
+// Gives the task to someone (their user id), or to no one (null)
+function assignTask(todo, user) {
+  var el = todo[0], list = el.card && el.card[0].list, was = el.assignee || null;
+  user = user || null;
+  if (!list || user === was) return;
+  if (!el.id) return showMessage('Try again in a moment, once it’s saved.');
+  el.assignee = user;
+  renderMeta(todo.parent());
+  showAssigned();
+  shared.assign(list, el.id, user, function() {
+    var person = assigneeOf(el);
+    announce(person ? 'Assigned to ' + (person.name || person.email) : 'Unassigned');
+  }, function(status) {
+    el.assignee = was;
+    renderMeta(todo.parent());
+    showAssigned();
+    if (status === 409) showMessage('Could not assign it yet. Try again in a moment.');
+    else showFailure('Could not assign “' + $.trim(todo.val()) + '”.', status);
+  });
+}
+
+// Someone gave a task in a shared list to someone else, or to no one: see heard() in
+// shared.js. ref: your id for it in Google.
+function showAssignee(listId, ref, user) {
+  var todo = rowFor(cardFor(listId), { id: ref }).children('.todo');
+  if (!todo.length) return;
+  todo[0].assignee = user || null;
+  renderMeta(todo.parent());
+  showAssigned();
+}
+
+// ---- Assigned to me: only your tasks, from every shared list, each under its list's
+// name, as Google's app has Starred. On a phone, a tab before the lists; on a computer,
+// above them. Chosen on this device.
+
+function assignedView(on) {
+  try {
+    if (on !== undefined) localStorage.setItem('tabandtick-view', on ? 'assigned' : '');
+    return localStorage.getItem('tabandtick-view') === 'assigned' && anyShared();
+  } catch (e) { return !!on && anyShared(); }
+}
+
+function anyShared() {
+  return lists.some(function(list) { return list.shared; });
+}
+
+function viewAssigned(on) {
+  taskPage.close();
+  closeMenu();
+  assignedView(on);
+  showTabs();
+  refreshRows();
+  window.scrollTo(0, 0);
+  announce(on ? 'Assigned to me' : $('#list-tabs .tab.on').text() || 'All lists');
+}
+
+// Which tasks and lists it shows, and how many are yours: on its tab when it isn't chosen
+function showAssigned() {
+  var on = assignedView(), n = 0;
+  $('body').toggleClass('assigned-view', on);
+  $('#cards .card').each(function() {
+    var card = $(this), mine = card.find('.claire > li.mine').filter(function() { return !$(this).children('.todo').hasClass('checked'); });
+    card.find('.claire > li.mine-parent').removeClass('mine-parent');
+    mine.filter('.subtask').each(function() { byKey($(this).children('.todo')[0].parentTask).parent().addClass('mine-parent'); });
+    card.toggleClass('has-mine', mine.length > 0);
+    n += mine.length;
+  });
+  $('#none-assigned').css('display', on && tasksLoaded && !n ? 'block' : 'none');
+  $('#assigned-view').prop('hidden', !anyShared()).attr('aria-pressed', String(on)).find('.count').text(n || '');
+  $('#list-tabs .assigned-tab .tab-count').toggle(!on && n > 0).empty()
+    .append(!on && n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
 }
 
 function newCard(list) {
@@ -2875,7 +3003,7 @@ function taskRow(task, card) {
     $('<input type="checkbox" aria-label="Completed"/>').prop('checked', done),
     todo,
     $('<button type="button" class="more" aria-label="Task options" aria-haspopup="true" aria-expanded="false">&#8942;</button>'),
-    $('<div class="meta"><span class="when"></span><span class="until"></span><span class="preview"></span></div>'),
+    $('<div class="meta"><span class="when"></span><span class="until"></span><span class="who"></span><span class="preview"></span></div>'),
     // Shown while the task is being edited, as in Google Tasks
     $('<div class="details"></div>').append(
       $('<label class="notes-line"><svg class="icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></label>').append(notes),
@@ -2891,7 +3019,12 @@ function taskRow(task, card) {
       // A second date, as in Google Tasks: when it must be done by, while the date above is when you'll do it
       $('<div class="dates deadlines"></div>').append(
         $('<span class="pick"></span>').append('<button type="button" class="chip pick-deadline"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 14V2.5M4 3h7.5l-1.8 2.75L11.5 8.5H4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="deadline-label"></span></button>', deadline),
-        '<button type="button" class="chip clear-deadline" aria-label="Clear deadline">&times;</button>')),
+        '<button type="button" class="chip clear-deadline" aria-label="Clear deadline">&times;</button>'),
+      // In a shared list, who it's for: see assignTask
+      $('<div class="dates assign-line"></div>').append(
+        $('<span class="pick assign"></span>').append('<button type="button" class="chip pick-person" aria-haspopup="true" aria-expanded="false"><span class="person-face"></span><span class="person-label"></span></button>',
+          '<div class="people-menu" role="menu" aria-label="Assign to"></div>'),
+        '<button type="button" class="chip clear-person" aria-label="Unassign">&times;</button>')),
     sourceLinks(task.links, task.assignmentInfo),
     $('<div class="menu" role="menu"></div>').append($.map([
       ['select', 'Select'], ['details', 'Notes and due date'], ['subtask', 'Add a subtask'], ['indent', 'Make subtask'], ['outdent', 'Move out'],
@@ -2909,6 +3042,7 @@ function taskRow(task, card) {
   todo[0].changedBy = task.changedBy;
   todo[0].changedAt = task.updated;
   todo[0].assigned = assignedFrom(task);
+  todo[0].assignee = task.assignee || null; // in a shared list: Tab & Tick's own (see assignTask)
   todo[0].saved = { title: todo.val(), notes: notes.val(), due: due.val(), deadline: deadline.val() };
   todo[0].lastTitle = todo.val();
   renderMeta(row);
@@ -2997,7 +3131,7 @@ function sayHeard() {
   heard.changes = {};
   var name = firstName(person), text;
   if (changes.length === 1) {
-    var c = changes[0], verb = { added: 'added', ticked: 'ticked', unticked: 'unticked', changed: 'changed', deleted: 'deleted' }[c.what];
+    var c = changes[0], verb = { added: 'added', ticked: 'ticked', unticked: 'unticked', changed: 'changed', deleted: 'deleted', assigned: 'assigned you' }[c.what];
     text = name + ' ' + verb + ' ' + (c.title ? '“' + c.title + '”' : 'a task');
   } else {
     text = name + ' changed ' + changes.length + ' tasks in “' + list.title + '”';
@@ -3265,8 +3399,9 @@ function renderMeta(row) {
   var until = !completedAt && values.deadline ? 'Deadline: ' + dayName(values.deadline) : '';
   row.find('.until').text(until).toggleClass('overdue', !!late);
   row.find('.preview').text(values.notes.split('\n')[0]);
+  var who = showWho(row, !!completedAt);
   // Set outright: jQuery 3's toggle() can't show what the stylesheet hides in a row not yet on the page
-  row.children('.meta').css('display', when || until || values.notes ? 'block' : 'none');
+  row.children('.meta').css('display', when || until || who || values.notes ? 'block' : 'none');
   row.find('.pick-deadline').toggleClass('on', !!values.deadline).toggleClass('overdue', !!late)
     .attr('aria-label', values.deadline ? 'Deadline ' + dayName(values.deadline) + ', pick another' : 'Add a deadline')
     .find('.deadline-label').text(values.deadline ? 'Deadline: ' + dayName(values.deadline) : 'Add deadline');

@@ -25,6 +25,7 @@ function updateToDoCount() {
 		showCount(list);
 	});
 	showTabCounts();
+	showAssigned();
 }
 
 // A row can only be dragged once it has a title.
@@ -558,7 +559,7 @@ function openMenu(row) {
 }
 
 function closeMenu() {
-	$('.menu-open').removeClass('menu-open').children('.more, #account-button').attr('aria-expanded', 'false');
+	$('.menu-open').removeClass('menu-open').children('.more, #account-button, .pick-person').attr('aria-expanded', 'false');
 }
 
 // ---- Printing: a plain copy of what's shown, in #print, which is all that's printed (see
@@ -1157,6 +1158,22 @@ $(document).ready(function() {
 			row.find('.deadline').val('').trigger('change');
 			backToTitle(todo);
 		})
+		.on('click', '.pick-person', function() { // who it's for, in a shared list
+			var row = $(this).closest('li'), open = $(this).parent().hasClass('menu-open');
+			closeMenu();
+			if (!open) openAssign(row);
+		})
+		.on('click', '[data-person]', function() {
+			var todo = $(this).closest('li').children('.todo');
+			closeMenu();
+			assignTask(todo, $(this).attr('data-person'));
+			backToTitle(todo);
+		})
+		.on('click', '.clear-person', function() {
+			var todo = $(this).closest('li').children('.todo');
+			assignTask(todo, null);
+			backToTitle(todo);
+		})
 		.on('click', '.clear-due', function() {
 			var row = $(this).closest('li'), todo = row.children('.todo');
 			row.find('.due').val('').trigger('change');
@@ -1214,10 +1231,11 @@ $(document).ready(function() {
 		}
 	});
 	$(document).on('click', function(event) {
-		if (!$(event.target).closest('.menu, .more, #account-button').length) closeMenu();
+		if (!$(event.target).closest('.menu, .more, #account-button, .pick-person, .people-menu').length) closeMenu();
 	});
 	$('#authorize-button, #home .log-in-button').click(handleAuthClick);
 	$('#lists').on('change', 'input', function() { showList($(this).attr('data-list'), this.checked); });
+	$('#assigned-view').on('click', function() { viewAssigned(!assignedView()); });
 	// Dragging a list in the sidebar puts it in another place, on this device: see moveList.
 	// A line shows where, above or below the list it's over.
 	var draggedList = null;
@@ -1358,6 +1376,7 @@ $(document).ready(function() {
 	});
 	$('#new-list').click(askNewList);
 	$('#list-tabs').on('click', '.tab[data-list]', function() { if (Date.now() >= tabHeldUntil) chooseTab($(this).attr('data-list')); })
+		.on('click', '.assigned-tab', function() { if (!assignedView()) viewAssigned(true); })
 		.on('click', '.new-list-tab', askNewList)
 		.on('click', '.hidden-tab', function() { // on a phone: the lists' panel, to show a hidden one
 			$('body').toggleClass('side-open');

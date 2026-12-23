@@ -16,11 +16,16 @@ export type DueTask = { list: string; listTitle: string; task: string; title: st
 // A task with a time of its own, due on a device now: see task_reminders
 export type ClaimedTask = Device & { id: string; reminder: string; google_sub: string | null; tasklist: string; task: string; at_minute: number; day: string };
 
+// A shared task given to someone, to tell them of on a device of theirs: see assign_notices
+export type ClaimedNotice = Device & { notice: number; device: string; title: string; list_title: string; by_name: string; list: string; task: string | null };
+
 export type Deps = {
   claimTimed?: (howMany: number) => Promise<ClaimedTask[]>;
   againTimed?: (pairs: { reminder: string; id: string }[]) => PromiseLike<unknown>; // not sent: try again in a minute
   dropTimed?: (reminders: string[]) => PromiseLike<unknown>; // the task is gone, or done
   timed?: (sub: string) => Promise<string[]>; // the account's tasks that have a time of their own
+  elsewhere?: (sub: string) => Promise<string[]>; // the account's copies of shared tasks given to someone else
+  claimNotices?: (howMany: number) => Promise<ClaimedNotice[]>;
   claim: (howMany: number) => Promise<Claimed[]>;
   again: (ids: string[]) => PromiseLike<unknown>;  // not sent: try again in a minute
   forget: (ids: string[]) => PromiseLike<unknown>; // the device no longer takes them
@@ -117,9 +122,11 @@ export async function sendDue(d: Deps): Promise<{ sent: number; devices: number 
       const due = await read(d, sub, day).catch((error) => { console.error('reminders read', error); return undefined; });
       if (due === undefined) { await d.again(group.map((c) => c.id)); continue; } // Google busy
       if (due === null) continue; // no permission: logging in again gives it back
-      // A task with a time of its own is reminded of then, not now (its deadline still is)
+      // A task with a time of its own is reminded of then, not now (its deadline still is).
+      // A shared one given to someone else is theirs to be reminded of.
       const own = new Set(d.timed ? await d.timed(sub).catch(() => [] as string[]) : []);
-      const messages = messagesFor(due.filter((t) => t.deadline || !own.has(t.task)), day);
+      const theirs = new Set(d.elsewhere ? await d.elsewhere(sub).catch(() => [] as string[]) : []);
+      const messages = messagesFor(due.filter((t) => !theirs.has(t.task) && (t.deadline || !own.has(t.task))), day);
       const gone: string[] = [], retry: string[] = [];
       for (const device of group) {
         let fails = 0;
@@ -185,6 +192,35 @@ export async function sendTimed(d: Deps): Promise<{ sent: number; devices: numbe
       if (gone.length) await d.forget(gone);
       if (retry.length) await d.againTimed?.(retry);
     }
+  }
+  return { sent, devices };
+}
+
+// Tells each person given a task in a shared list, on each of their devices, once:
+// "Wash up", "Assigned to you by Alex · Chores". Not tried again: the task shows as theirs.
+export async function sendNotices(d: Deps): Promise<{ sent: number; devices: number }> {
+  let sent = 0, devices = 0;
+  if (!d.claimNotices) return { sent, devices };
+  const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+  for (;;) {
+    if (d.until && Date.now() > d.until) break;
+    const claimed = await d.claimNotices(50);
+    if (!claimed.length) break;
+    devices += claimed.length;
+    const gone: string[] = [];
+    for (const c of claimed) {
+      const title = (c.title || '').trim() || 'A task';
+      const by = (c.by_name || '').trim().split(/\s+/)[0];
+      const message: Message = {
+        title: cut(title, 200),
+        body: 'Assigned to you' + (by ? ' by ' + cut(by, 60) : '') + (c.list_title ? ' · ' + cut(c.list_title, 100) : ''),
+        tag: 'assigned-' + c.notice, list: c.list, task: c.task || undefined,
+      };
+      const outcome = await d.send({ kind: c.kind, address: c.address, keys: c.keys }, message).catch((error) => { console.error('notices send', error); return 'failed' as const; });
+      if (outcome === 'gone') gone.push(c.device);
+      if (outcome === 'sent') sent++;
+    }
+    if (gone.length) await d.forget(gone);
   }
   return { sent, devices };
 }

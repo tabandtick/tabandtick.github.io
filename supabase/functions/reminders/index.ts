@@ -1,7 +1,8 @@
 // Reminders on the day a task is due: see _shared/reminders.ts.
 //
-// POST with x-reminders-key (the cron, every minute): sends what's due to every device
-//   whose time has come. Answers at once (202).
+// POST with x-reminders-key (the cron, every minute, and at once when a shared task is
+//   given to someone): tells people of tasks given to them, and sends what's due to every
+//   device whose time has come. Answers at once (202).
 // POST with a Tab & Tick session: this device takes reminders, or no longer does, and
 //   the account's choice (on or off, and when): { on, at }.
 //
@@ -10,7 +11,7 @@
 // (Android: the Firebase project's service account, as JSON).
 import { admin, cors, later, reply, sessionUserId } from '../_shared/common.ts';
 import { google } from '../_shared/copies.ts';
-import { type Claimed, type ClaimedTask, type Deps, reminderRequest, sendDue, sendTimed } from '../_shared/reminders.ts';
+import { type Claimed, type ClaimedNotice, type ClaimedTask, type Deps, reminderRequest, sendDue, sendNotices, sendTimed } from '../_shared/reminders.ts';
 import { type Device, type Message, sendAndroid, sendApple, sendWeb } from '../_shared/push.ts';
 import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 
@@ -54,6 +55,16 @@ Deno.serve(async (req) => {
           if (error) throw error;
           return (data || []) as string[];
         },
+        elsewhere: async (sub) => {
+          const { data, error } = await db.rpc('assigned_elsewhere', { sub });
+          if (error) throw error;
+          return (data || []) as string[];
+        },
+        claimNotices: async (n) => {
+          const { data, error } = await db.rpc('claim_assign_notices', { how_many: n });
+          if (error) throw error;
+          return (data || []) as ClaimedNotice[];
+        },
         claim: async (n) => {
           const { data, error } = await db.rpc('claim_reminders', { how_many: n });
           if (error) throw error;
@@ -67,7 +78,10 @@ Deno.serve(async (req) => {
         send,
         until: Date.now() + 100000,
       };
-      later(sendDue(deps).then(async (done) => {
+      later(sendNotices(deps).catch((error) => { console.error('notices', error); return { sent: 0, devices: 0 }; }).then((told) => {
+        if (told.devices) console.log('assigned', told);
+        return sendDue(deps);
+      }).then(async (done) => {
         if (done.devices) console.log('reminders', done);
         const timed = await sendTimed(deps);
         if (timed.devices) console.log('reminders at their own time', timed);

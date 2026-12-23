@@ -525,6 +525,39 @@ body:not(.can-switch) .switch-only {
   font-weight: 600;
 }
 
+/* Assigned to me, above the lists, as Google Tasks' Starred (see showAssigned) */
+#assigned-view {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  width: 100%;
+  margin: -12px 0 8px;
+  padding: 12px 12px 12px 5px;
+  border-radius: 8px;
+  line-height: 24px;
+  text-align: left;
+}
+
+#assigned-view[hidden] {
+  display: none;
+}
+
+#assigned-view:hover {
+  background: var(--hover);
+}
+
+#assigned-view[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--on-tint);
+  font-weight: 600;
+}
+
+#assigned-view .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 /* The plus sits where the lists' tick boxes are, and the words where their names are */
 #new-list {
   display: flex;
@@ -957,7 +990,8 @@ main {
   color: var(--accent);
 }
 
-#none-shown {
+#none-shown,
+#none-assigned {
   display: none;
   padding: 18vh 0;
   color: var(--muted);
@@ -1381,6 +1415,107 @@ li.no-notes .notes-line {
 
 .until {
   margin-right: 10px;
+}
+
+/* Who it's for, in a shared list (see showWho): their face and name, as Google Chat shows */
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 10px;
+  vertical-align: top;
+}
+
+.who:empty {
+  display: none;
+}
+
+.who .face {
+  flex: none;
+}
+
+li:not(.can-assign) .assign-line {
+  display: none;
+}
+
+.dates.assign-line {
+  padding-top: 0;
+}
+
+.pick-person {
+  padding: 0 10px 0 6px;
+}
+
+.pick-person:not(.on) {
+  padding-left: 9px;
+}
+
+.person-face {
+  display: inline-flex;
+}
+
+.clear-person {
+  padding: 0 10px;
+  color: var(--muted);
+  font-size: 16px;
+}
+
+/* Their names to choose from, under it */
+.people-menu {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  top: 32px;
+  left: 0;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(300px, 80vw);
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--menu);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.assign.menu-open .people-menu {
+  display: block;
+}
+
+.people-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 12px 6px 8px;
+  border-radius: 8px;
+  color: inherit;
+  text-align: left;
+}
+
+.people-menu button:hover {
+  background: var(--hover);
+}
+
+.people-menu .name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.people-menu [aria-checked='true'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Assigned to me: only your tasks, in the shared lists that have any, without what's for
+   adding to a list or its completed tasks (see showAssigned) */
+body.assigned-view #cards .card:not(.has-mine),
+body.assigned-view .claire > li:not(.mine):not(.mine-parent),
+body.assigned-view #cards .new-task,
+body.assigned-view #cards .empty,
+body.assigned-view #cards .done,
+body.assigned-view #fab,
+body.assigned-view #create {
+  display: none !important;
 }
 
 /* While a task is being edited, its details show under it instead of the summary */
@@ -2296,9 +2431,17 @@ dialog input:focus {
     text-align: center;
   }
 
-  /* One list at a time */
+  /* One list at a time; or, for Assigned to me, each with tasks of yours */
   .signed-in #cards .card:not(.current) {
     display: none;
+  }
+
+  .signed-in.assigned-view #cards .card.has-mine {
+    display: block;
+  }
+
+  .signed-in.assigned-view #cards .card.has-mine + .card.has-mine {
+    margin-top: 16px;
   }
 
   /* As in Google's app: the list in one box, and its completed tasks in another under it,
@@ -2724,8 +2867,18 @@ ul.list li.on-page > .details {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 21V4M6 4.5h12l-2.8 4.2L18 13H6'/%3E%3C/svg%3E");
 }
 
-.on-page .pick-deadline .icon {
+.on-page .dates.assign-line::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6'/%3E%3C/svg%3E");
+}
+
+.on-page .pick-deadline .icon,
+.on-page .pick-person:not(.on) .person-face {
   display: none; /* it's on the left */
+}
+
+ul.list li.on-panel .assign-line {
+  display: none;
 }
 
 ul.list li.on-page > .links {

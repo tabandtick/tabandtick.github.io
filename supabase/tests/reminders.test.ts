@@ -5,7 +5,7 @@
 
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { type Claimed, type ClaimedTask, type Deps, dueTasks, messagesFor, reminderRequest, sendDue, sendTimed } from '../functions/_shared/reminders.ts';
+import { type Claimed, type ClaimedNotice, type ClaimedTask, type Deps, dueTasks, messagesFor, reminderRequest, sendDue, sendNotices, sendTimed } from '../functions/_shared/reminders.ts';
 import { b64url, type Device, encrypt, forgetPushTokens, fromB64url, type Message, sendAndroid, sendApple, sendWeb } from '../functions/_shared/push.ts';
 import { allLists } from '../functions/_shared/keys.ts';
 import { signOut } from '../functions/_shared/sign_out.ts';
@@ -111,6 +111,31 @@ Deno.test('a task with a time of its own is reminded of then, on each device, an
   await sendDue(d);
   assertEquals(sent, ['phone: Dentist', 'phone: Report']); // Milk has its own time; Report's deadline is still said
   void dentist;
+});
+
+Deno.test('a shared task given to someone else is theirs to be reminded of, deadline and all', async () => {
+  const { fake, milk, report } = await account();
+  const { d, sent } = server(fake, [[device('phone', 'g-alex')]]);
+  d.elsewhere = (sub) => Promise.resolve(sub === 'g-alex' ? [milk.id, report.id] : []);
+  await sendDue(d);
+  assertEquals(sent, ['phone: Dentist']);
+});
+
+Deno.test('someone given a task is told on each of their devices, once, by whom and in which list', async () => {
+  const { fake } = await account();
+  const { d, sent, forgotten } = server(fake, [], { old: 'gone' });
+  const notice = (n: number, address: string, extra: Partial<ClaimedNotice> = {}): ClaimedNotice =>
+    ({ notice: n, device: 'dev-' + address, kind: 'android', address, keys: null, title: 'Wash up', list_title: 'Chores', by_name: 'Alex Morgan', list: 'gl-chores', task: 'g-a1', ...extra });
+  const claims = [[notice(1, 'phone'), notice(1, 'old'), notice(2, 'phone', { title: '  ', by_name: '', list: 'cloud:c1', task: 'a2' })]];
+  d.claimNotices = () => Promise.resolve(claims.shift() || []);
+  const messages: Message[] = [];
+  const send = d.send;
+  d.send = (dev, message) => { messages.push(message); return send(dev, message); };
+  assertEquals(await sendNotices(d), { sent: 2, devices: 3 });
+  assertEquals(sent, ['phone: Wash up', 'old: Wash up', 'phone: A task']);
+  assertEquals(messages[0], { title: 'Wash up', body: 'Assigned to you by Alex · Chores', tag: 'assigned-1', list: 'gl-chores', task: 'g-a1' });
+  assertEquals([messages[2].body, messages[2].list, messages[2].task], ['Assigned to you · Chores', 'cloud:c1', 'a2']);
+  assertEquals(forgotten, ['dev-old']);
 });
 
 Deno.test('a device that no longer takes them is forgotten; one that couldn’t be reached is tried again', async () => {

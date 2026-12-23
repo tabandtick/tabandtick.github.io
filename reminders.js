@@ -239,9 +239,10 @@ var reminders = (function() {
   var savedFor = null;
   function saw(copy) {
     if (!extension || !copy || !copy.lists) return;
-    var soon = new Date(Date.now() + 35 * 86400000).toISOString().slice(0, 10), due = [];
+    var soon = new Date(Date.now() + 35 * 86400000).toISOString().slice(0, 10), due = [], me = shared.me();
     $.each(copy.lists, function(i, list) {
       $.each(copy.tasks[list.id] || [], function(j, t) {
+        if (t.assignee && me && t.assignee !== me) return; // in a shared list, someone else's to be reminded of
         var day = (t.due || '').slice(0, 10), title = $.trim(t.title || '');
         if (day && title && day <= soon) due.push({ list: list.id, listTitle: list.title || '', task: t.id, title: title.slice(0, 200), day: day });
         var by = deadlineDay(t.deadline); // on its deadline's day too, unless that's the same day

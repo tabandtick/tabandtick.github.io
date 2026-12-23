@@ -2240,8 +2240,64 @@ check('on a phone, Completed is in a box of its own under the list, with its arr
     getComputedStyle(toggle).flexDirection];
 })()`), [8, 'rgba(0, 0, 0, 0)', true, 'row-reverse']);
 await js(`cardFor('L2').find('.claire').empty().append(keptL2); refreshRows(); true`);
+
+// ---- Assigning a task in a shared list to one of its people (see assignTask), and
+// Assigned to me: on a phone a tab before the lists, on a computer a button above them
+await js(`window.wasShared = { isShared: shared.isShared, who: shared.who, people: shared.people, me: shared.me, assign: shared.assign };
+  window.PEOPLE = [{ user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user' }, { user: 'u2', name: 'Sam Morgan', email: 'sam@example.com', type: 'user' },
+    { user: '', name: '', email: 'pat@example.com', type: 'user', pending: true }];
+  shared.isShared = function(l) { return l === 'L2'; };
+  shared.who = function(l, u) { return l === 'L2' ? PEOPLE.filter(function(p) { return p.user && p.user === u; })[0] || null : null; };
+  shared.people = function(l, done) { setTimeout(function() { done(PEOPLE); }, 0); };
+  shared.me = function() { return 'me'; };
+  window.assigned = []; window.assignFails = 0;
+  shared.assign = function(l, t, u, done, failed) { assigned.push(l + ' ' + t + ' ' + u); setTimeout(function() { if (assignFails) failed(assignFails); else done(); }, 0); };
+  findList('L2').shared = true;
+  window.keptL2 = cardFor('L2').find('.claire').children().detach(); cardFor('L2')[0].loaded = true;
+  [['Pears', 'p1', 'u2'], ['Plums', 'p2', 'me'], ['Figs', 'p3', null]].forEach(function(t) { cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', assignee: t[2] }, cardFor('L2'))); });
+  chooseTab('L1'); true`);
+const who = () => js(`cardFor('L2').find('.claire > li').map(function() { return $(this).children('.todo').val() + ':' + $(this).find('.who').text(); }).get()`);
+check('in a shared list, who a task is for shows under it: their name, or You', await who(), ['Pears:Sam', 'Plums:You', 'Figs:']);
+check('...and on a phone, Assigned to me is the first tab, saying how many are yours', await js(`$('#list-tabs .tab').first().text()`), 'Assigned to me1, 1 open');
+await js(`$('#p3').parent().find('.pick-person').click(); true`);
+await wait(50);
+check('Assign lists the people who’ve joined the list', await js(`[$('#p3').parent().find('.assign').hasClass('menu-open'), $('#p3').parent().find('.pick-person').attr('aria-expanded'),
+  $('#p3').parent().find('.people-menu button').map(function() { return $(this).text(); }).get()]`), [true, 'true', ['AAlex Morgan (you)', 'SSam Morgan']]);
+await js(`$('#p3').parent().find('[data-person=u2]').click(); true`);
+await wait(50);
+check('choosing Sam gives it to Sam, on the server too', [await js('assigned'), (await who())[2], await js(`$('#p3').parent().find('.assign').hasClass('menu-open')`),
+  await js(`$('#p3').parent().find('.pick-person').text()`)], [['L2 p3 u2'], 'Figs:Sam', false, 'SSam']);
+await js(`$('#p3').parent().find('.clear-person').click(); true`);
+await wait(50);
+check('...and the cross gives it to no one', [await js('assigned.slice(-1)'), (await who())[2], await js(`$('#p3').parent().find('.pick-person').text()`)], [['L2 p3 null'], 'Figs:', 'Assign']);
+await js(`assignFails = 500; $('#p3').parent().find('.pick-person').click(); true`);
+await wait(50);
+await js(`$('#p3').parent().find('[data-person=me]').click(); true`);
+await wait(50);
+check('if the server can’t be told, it goes back, and says so', [(await who())[2], await js(`$('#message span').text().indexOf('Could not assign “Figs”') === 0`)], ['Figs:', true]);
+await js(`assignFails = 409; hideMessage(); assignTask($('#p3'), 'me'); true`);
+await wait(50);
+check('...and a task the server doesn’t know yet waits', [(await who())[2], await js(`$('#message span').text()`)], ['Figs:', 'Could not assign it yet. Try again in a moment.']);
+await js(`assignFails = 0; hideMessage(); showAssignee('L2', 'p1', 'me'); true`);
+check('someone else gives you one: shown at once, and counted', [(await who())[0], await js(`$('#list-tabs .tab').first().find('.tab-count').text()`)], ['Pears:You', '2, 2 open']);
+await js(`$('#list-tabs .assigned-tab').click(); true`);
+await wait(100);
+const view = () => js(`[$('body').hasClass('assigned-view'), $('#cards .card:visible').map(function() { return this.list; }).get(), $('#cards .claire > li:visible .todo').map(function() { return this.value; }).get(), $('#list-tabs .tab.on').text()]`);
+check('Assigned to me shows only your tasks, under their list', await view(), [true, ['L2'], ['Pears', 'Plums'], 'Assigned to me']);
+check('...without adding or Completed', await js(`[cardFor('L2').find('.new-task').is(':visible'), cardFor('L2').find('.done').is(':visible'), $('#fab').is(':visible')]`), [false, false, false]);
+await js(`$('#list-tabs .tab[data-list=L1]').click(); true`);
+await wait(100);
+check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFor('L1').find('.claire > li:visible .todo').map(function() { return this.value; }).get()`), await js(`findList('L1').title`)]);
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 await cdp('Emulation.clearDeviceMetricsOverride');
+await wait(100);
+check('on a computer, Assigned to me is above the lists, with how many', await js(`[$('#assigned-view').is(':visible'), $('#assigned-view .count').text()]`), [true, '2']);
+await js(`$('#assigned-view').click(); true`);
+check('...and shows only yours', [await view(), await js(`$('#assigned-view').attr('aria-pressed')`)], [[true, ['L2'], ['Pears', 'Plums'], 'Assigned to me'], 'true']);
+await js(`$('#assigned-view').click(); true`);
+check('...until it’s clicked again', [(await view())[0], (await view())[1].length > 1], [false, true]);
+await js(`cardFor('L2').find('.claire').empty().append(keptL2); delete findList('L2').shared; Object.assign(shared, wasShared); assignedView(false); showTabs(); refreshRows(); true`);
+check('with no shared list, there’s no Assigned to me', await js(`[$('#assigned-view').is(':visible'), $('#list-tabs .assigned-tab').length]`), [false, 0]);
 check('swiping between lists: no page errors', pageErrors, []);
 
 // ---- On a phone, a tapped task opens on a page of its own, as in Google Tasks' app, and the
