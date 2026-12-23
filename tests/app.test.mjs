@@ -2256,7 +2256,7 @@ await js(`window.wasShared = { isShared: shared.isShared, who: shared.who, peopl
   window.keptL2 = cardFor('L2').find('.claire').children().detach(); cardFor('L2')[0].loaded = true;
   [['Pears', 'p1', 'u2'], ['Plums', 'p2', 'me'], ['Figs', 'p3', null]].forEach(function(t) { cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', assignee: t[2] }, cardFor('L2'))); });
   chooseTab('L1'); true`);
-const who = () => js(`cardFor('L2').find('.claire > li').map(function() { return $(this).children('.todo').val() + ':' + $(this).find('.who').text(); }).get()`);
+const who = () => js(`cardFor('L2').find('.claire > li').map(function() { return $(this).children('.todo').val() + ':' + $(this).find('.who > span:not(.face)').text(); }).get()`); // the name, not the face's letter
 check('in a shared list, who a task is for shows under it: their name, or You', await who(), ['Pears:Sam', 'Plums:You', 'Figs:']);
 check('...and on a phone, Assigned to me is the first tab, saying how many are yours', await js(`$('#list-tabs .tab').first().text()`), 'Assigned to me1, 1 open');
 await js(`$('#p3').parent().find('.pick-person').click(); true`);

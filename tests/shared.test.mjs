@@ -492,7 +492,7 @@ await eventually('(Sam’s page has it again)', () => seen(sam, 'Food shop'), 'F
 
 // Assigning (…_assignees.sql): Alex gives Flour to Sam. Both pages show it at once, Sam's
 // page says so, Sam is to be told on his phone, and only Sam is reminded of it on its day.
-const whoOf = (p, task) => p.js(`${row('Food shop', task)}.parent().find('.who').text()`);
+const whoOf = (p, task) => p.js(`${row('Food shop', task)}.parent().find('.who > span:not(.face)').text()`); // the name, not the face's letter
 await alex.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.parent().find('.pick-person').click(); true`);
 await eventually('Alex’s Assign lists both of them', () => alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu button .name').map(function() { return this.textContent; }).get()`), ['Alex (you)', 'Sam']);
 await sam.js(`hideMessage(); true`);
