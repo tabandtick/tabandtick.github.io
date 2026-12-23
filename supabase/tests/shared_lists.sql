@@ -325,6 +325,8 @@ select set_config('request.jwt.claims', '', true);
 select pg_temp.check((select count(*) from public.apply_copy_changes('c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', '[{"id":"a1","title":"Wash up now","position":"5"}]')) = 1, 'the sync renames it');
 select pg_temp.check((select assignee from public.tasks where id = 'a1') = 'a0000000-0000-0000-0000-000000000002', 'and it''s still Sam''s');
 select pg_temp.check((select bool_or(dirty) from public.google_copies where list_id = 'c0000000-0000-0000-0000-000000000001'), 'a change Google has does make the other copies behind');
+-- (the sync's "from Sam's Google list" lasts the transaction, as the whole test is one)
+select set_config('tabandtick.by', '', true), set_config('tabandtick.copy', '', true);
 -- Sam leaves: his task is nobody's
 select pg_temp.be('sam');
 delete from public.list_members where user_id = 'a0000000-0000-0000-0000-000000000002' and list_id = 'c0000000-0000-0000-0000-000000000001';
