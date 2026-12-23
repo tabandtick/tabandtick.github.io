@@ -490,6 +490,23 @@ await sam.js(`showList('${samFood}', true); true`);
 await eventually('Sam shows it again: so does Alex', () => sharers(alex), ['Shared with Sam. Sam has it open now', 1]);
 await eventually('(Sam’s page has it again)', () => seen(sam, 'Food shop'), 'Flour (plain), Eggs (free range), 6');
 
+// Assigning (…_assignees.sql): Alex gives Flour to Sam. Both pages show it at once, Sam's
+// page says so, Sam is to be told on his phone, and only Sam is reminded of it on its day.
+const whoOf = (p, task) => p.js(`${row('Food shop', task)}.parent().find('.who > span:not(.face)').text()`); // the name, not the face's letter
+await alex.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.parent().find('.pick-person').click(); true`);
+await eventually('Alex’s Assign lists both of them', () => alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu button .name').map(function() { return this.textContent; }).get()`), ['Alex (you)', 'Sam']);
+await sam.js(`hideMessage(); true`);
+await alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu [data-person="${ids.sam}"]').click(); true`);
+await eventually('Alex gives Flour to Sam: the server has it', () => sql(`select count(*) from public.tasks where title = 'Flour (plain)' and assignee = '${ids.sam}'`), '1');
+check('...Alex’s page says Sam', await whoOf(alex, 'Flour (plain)'), 'Sam');
+await eventually('...and Sam’s says You at once, and tells Sam', async () => [await whoOf(sam, 'Flour (plain)'), await sam.js(`$('#message span').text()`)], ['You', 'Alex assigned you “Flour (plain)”.'], 6000);
+check('Sam is to be told on his phone', sql(`select count(*) from public.assign_notices where user_id = '${ids.sam}'`), '1');
+check('only Sam is reminded of it on its day', [sql(`select count(*) from public.assigned_elsewhere('g-alex')`), sql(`select count(*) from public.assigned_elsewhere('g-sam')`)], ['1', '0']);
+await sam.js(`hideMessage(); $('#assigned-view').click(); true`);
+check('Sam’s Assigned to me has it, and nothing else', await sam.js(`[$('#assigned-view').attr('aria-pressed'), $('#cards .claire > li:visible .todo').map(function() { return this.value; }).get()]`), ['true', ['Flour (plain)']]);
+await sam.js(`$('#assigned-view').click(); ${row('Food shop', 'Flour (plain)')}.parent().find('.clear-person').click(); true`);
+await eventually('Sam gives it back: nobody’s, for Alex too', async () => [sql(`select count(*) from public.tasks where assignee is not null`), await whoOf(alex, 'Flour (plain)'), await whoOf(sam, 'Flour (plain)')], ['0', '', ''], 6000);
+
 // Siri: Alex makes a key for the shortcut, and says what to add, as the shortcut sends it
 const now = new Date(), today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
 const siri = async (key, text) => {

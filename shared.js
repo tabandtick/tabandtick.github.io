@@ -56,6 +56,7 @@ var shared = (function() {
     link: link,
     people: people,
     who: who,
+    assign: assign,
     me: function() { return me; },
     invite: invite,
     voiceKeys: voiceKeys,
@@ -301,8 +302,9 @@ var shared = (function() {
     });
   }
 
-  // Who last changed each task in your Google list for a shared list, from the server
-  // (Google doesn't say): sets changedBy on the tasks Google gave, then done().
+  // Who last changed each task in your Google list for a shared list, and who it's for,
+  // from the server (Google doesn't say): sets changedBy and assignee on the tasks Google
+  // gave, then done().
   function annotate(path, items, done) {
     var m = path.match(/^lists\/([^/?]+)\/tasks/), id = m && decodeURIComponent(m[1]), hub = id && linked[id];
     if (!hub || !client()) return done();
@@ -319,6 +321,7 @@ var shared = (function() {
         $.each(items, function(i, item) {
           var t = f.tasks[byGoogle[item.id]];
           if (t && t.changedBy) item.changedBy = t.changedBy;
+          if (t && t.assignee) item.assignee = t.assignee;
         });
         done();
       }, function() { done(); });
@@ -635,6 +638,7 @@ var shared = (function() {
         was.status !== row.status ? (row.status === 'completed' ? 'ticked' : 'unticked') :
         was.title !== (row.title || '') || (was.notes || '') !== (row.notes || '') || (was.due || '') !== (row.due || '') ||
           deadlineDay(was.deadline) !== (row.deadline || '') ? 'changed' : '';
+      if (!what && was && row.assignee && row.assignee === me && was.assignee !== me) what = 'assigned';
       if (what) {
         var listId = shown, user = row.updated_by, taskId = row.id, title = row.title || (was && was.title) || '';
         var tell = function() { heardChange(listId, user, taskId, what, title); };
@@ -647,6 +651,10 @@ var shared = (function() {
     var after = f.tasks[row.id] ? JSON.stringify(f.tasks[row.id]) : '';
     if (before === after) return; // our own, coming back
     if (!isCloud(shown)) {
+      // Who it's for isn't in Google, so isn't brought by the sync: shown now, even if it
+      // was you, on another device
+      var assignedTo = f.googleIds && f.googleIds[row.id];
+      if (was && assignedTo && (was.assignee || null) !== (row.assignee || null) && window.showAssignee) showAssignee(shown, assignedTo, row.assignee || null);
       if (!theirs) return;
       // Shown as your Google list: shown at once (see heardTask in tasks.js), then again
       // once the server has brought your Google list up to date. New tasks, and moves,
@@ -838,6 +846,7 @@ var shared = (function() {
     var task = { kind: 'tasks#task', id: row.id, title: row.title || '', status: row.status, position: row.position, updated: row.updated, changedBy: row.updated_by || undefined };
     $.each(['parent', 'notes', 'due', 'completed'], function(i, key) { if (row[key]) task[key] = row[key]; });
     if (row.deadline) task.deadline = deadlineOf(row.deadline); // kept as a day
+    if (row.assignee) task.assignee = row.assignee; // Tab & Tick's own: see assign()
     return task;
   }
 
@@ -1149,6 +1158,30 @@ var shared = (function() {
       $.each(all, function(i, p) { if (p.user) f.people[p.user] = p; });
       done(all);
     }, failed);
+  }
+
+  // Gives a task in a shared list to one of its people, by their user id, or to no one
+  // (null). Kept only here, as Google Tasks can't be told: see …_assignees.sql, which
+  // also tells them. taskId is as the list's shown: your Google list's, or the server's.
+  // done(), or failed(status): 409 if the server doesn't know the task yet (a new one,
+  // until the sync has brought it).
+  function assign(listId, taskId, user, done, failed) {
+    var hub = hubOf(listId), f = hub && known[hub];
+    if (!f || !f.tasks || !client()) return later(failed, 401);
+    var cloud = isCloud(listId), id = cloud ? taskId : f.hubIds && f.hubIds[taskId], task = id && f.tasks[id];
+    if (!task) return later(failed, 409);
+    var was = task.assignee;
+    if (user) task.assignee = user;
+    else delete task.assignee;
+    if (cloud) { // in order with the rest
+      save(f, { task: id, update: { assignee: user || null } });
+      return later(done);
+    }
+    answer(db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id), function() { done(); }, function(status) {
+      if (was) task.assignee = was;
+      else delete task.assignee;
+      failed(status);
+    });
   }
 
   // The person with that user id in a list, if known.

@@ -243,6 +243,99 @@ delete from public.voice_keys where id is not null;
 select pg_temp.check((select count(*) from public.voice_keys) = 0, 'Sam removes it');
 reset role;
 
+-- ---- Assigning a task (…_assignees.sql): to someone in the list only; they're told, and
+-- only they're reminded of it; leaving gives their tasks back; Google isn't asked to sync.
+reset role;
+delete from public.reminder_devices;
+delete from public.reminder_settings;
+select pg_temp.be('alex');
+insert into public.lists (id, title) values ('c0000000-0000-0000-0000-000000000001', 'Chores');
+insert into public.tasks (list_id, id, title) values ('c0000000-0000-0000-0000-000000000001', 'a1', 'Wash up');
+insert into public.list_members (list_id, email) values ('c0000000-0000-0000-0000-000000000001', 'sam@example.com');
+reset role;
+select pg_temp.be('sam');
+select pg_temp.check(public.join_lists() = 1, 'Sam joins Chores');
+reset role;
+update public.google_copies set dirty = false where list_id = 'c0000000-0000-0000-0000-000000000001';
+insert into public.reminder_devices (user_id, kind, address, time_zone) values
+  ('a0000000-0000-0000-0000-000000000002', 'android', 'tok-sam', 'Europe/London'),
+  ('a0000000-0000-0000-0000-000000000001', 'web', 'https://fcm.googleapis.com/alex', 'Europe/London');
+
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+select pg_temp.check((select assignee from public.tasks where id = 'a1') = 'a0000000-0000-0000-0000-000000000002', 'Alex gives Wash up to Sam');
+select pg_temp.refused($$update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000003' where id = 'a1'$$, 'but can''t give it to Eve, who isn''t in the list');
+reset role;
+select pg_temp.check(not (select bool_or(dirty) from public.google_copies where list_id = 'c0000000-0000-0000-0000-000000000001'), 'Google''s copies aren''t behind for that');
+select pg_temp.check((select count(*) from public.assign_notices where user_id = 'a0000000-0000-0000-0000-000000000002' and by_user = 'a0000000-0000-0000-0000-000000000001') = 1, 'Sam is to be told');
+create temp table told as select * from public.claim_assign_notices();
+select pg_temp.check((select count(*) from told) = 1 and (select address || ' ' || title || ' ' || list_title || ' ' || by_name || ' ' || list || ' ' || task from told)
+  = 'tok-sam Wash up Chores Alex cloud:c0000000-0000-0000-0000-000000000001 a1', 'on his phone: the task, the list, by Alex, opening it as Sam''s page knows it');
+select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'once');
+
+select pg_temp.be('eve');
+select pg_temp.refused($$update public.tasks set assignee = null where id = 'a1'$$, 'Eve can''t take it off him');
+reset role;
+-- Once Sam's Google list has it, the notice opens it there
+update public.google_copies set tasklist = 'gl-sam-chores', state = 'on' where list_id = 'c0000000-0000-0000-0000-000000000001' and user_id = 'a0000000-0000-0000-0000-000000000002';
+insert into public.google_copy_tasks (list_id, user_id, task_id, google_id, base) values ('c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'a1', 'g-a1', '{}');
+select pg_temp.be('alex');
+update public.tasks set assignee = null where id = 'a1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+reset role;
+select pg_temp.check((select list || ' ' || task from public.claim_assign_notices()) = 'gl-sam-chores g-a1', 'with his Google list made, it opens there');
+-- Given back before it's sent: not sent. Turned off reminders: not sent.
+select pg_temp.be('alex');
+update public.tasks set assignee = null where id = 'a1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000001' where id = 'a1';
+reset role;
+select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'given to Alex himself before it''s sent: nobody is told');
+insert into public.reminder_settings (user_id, turned_on) values ('a0000000-0000-0000-0000-000000000002', false);
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+reset role;
+select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'Sam has turned reminders off: not told');
+select pg_temp.check((select count(*) from public.assign_notices) = 0, 'and the notice is gone');
+-- Sam takes one himself, and isn't told of his own doing
+select pg_temp.be('alex');
+update public.tasks set assignee = null where id = 'a1';
+reset role;
+delete from public.reminder_settings;
+select pg_temp.be('sam');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+select pg_temp.check((select count(*) from public.tasks where id = 'a1' and assignee = 'a0000000-0000-0000-0000-000000000002') = 1, 'Sam can see it''s his');
+reset role;
+select pg_temp.check((select count(*) from public.assign_notices) = 0, 'nobody is told of what they did themselves');
+
+-- Reminders: Sam's copy of a task given to Alex is left out of Sam's
+select pg_temp.be('sam');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000001' where id = 'a1';
+reset role;
+select pg_temp.check((select array_agg(x) from public.assigned_elsewhere('g-sam') x) = array['g-a1'], 'Sam isn''t reminded of Alex''s task');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+select pg_temp.check((select count(*) from public.assigned_elsewhere('g-sam')) = 0, 'but is of his own');
+select pg_temp.be('sam');
+select pg_temp.refused($$select public.assigned_elsewhere('g-sam')$$, 'nobody signed in asks the server for that');
+select pg_temp.refused($$select public.claim_assign_notices()$$, 'nor claims notices');
+reset role;
+
+-- The sync changing the task from Google keeps who it's for
+select set_config('request.jwt.claims', '', true);
+select pg_temp.check((select count(*) from public.apply_copy_changes('c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', '[{"id":"a1","title":"Wash up now","position":"5"}]')) = 1, 'the sync renames it');
+select pg_temp.check((select assignee from public.tasks where id = 'a1') = 'a0000000-0000-0000-0000-000000000002', 'and it''s still Sam''s');
+select pg_temp.check((select bool_or(dirty) from public.google_copies where list_id = 'c0000000-0000-0000-0000-000000000001'), 'a change Google has does make the other copies behind');
+-- (the sync's "from Sam's Google list" lasts the transaction, as the whole test is one)
+select set_config('tabandtick.by', '', true), set_config('tabandtick.copy', '', true);
+-- Sam leaves: his task is nobody's
+select pg_temp.be('sam');
+delete from public.list_members where user_id = 'a0000000-0000-0000-0000-000000000002' and list_id = 'c0000000-0000-0000-0000-000000000001';
+reset role;
+select pg_temp.check((select assignee from public.tasks where id = 'a1') is null, 'Sam leaves, and Wash up is nobody''s');
+delete from public.lists where id = 'c0000000-0000-0000-0000-000000000001';
+delete from public.reminder_devices;
+delete from public.reminder_settings;
+
 -- ---- Deleting an account (…_delete_account.sql, functions/delete-account). Dana made a
 -- list Fin is in, is in one of Fin's, and is invited to another of Fin's.
 insert into auth.users (id, email, aud, role) values
