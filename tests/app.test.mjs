@@ -2244,11 +2244,11 @@ await js(`cardFor('L2').find('.claire').empty().append(keptL2); refreshRows(); t
 // ---- Assigning a task in a shared list to one of its people (see assignTask), and
 // Assigned to me: on a phone a tab before the lists, on a computer a button above them
 await js(`window.wasShared = { isShared: shared.isShared, who: shared.who, people: shared.people, me: shared.me, assign: shared.assign };
-  window.PEOPLE = [{ user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user' }, { user: 'u2', name: 'Sam Morgan', email: 'sam@example.com', type: 'user' },
+  window.FOLK = [{ user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user' }, { user: 'u2', name: 'Sam Morgan', email: 'sam@example.com', type: 'user' },
     { user: '', name: '', email: 'pat@example.com', type: 'user', pending: true }];
   shared.isShared = function(l) { return l === 'L2'; };
-  shared.who = function(l, u) { return l === 'L2' ? PEOPLE.filter(function(p) { return p.user && p.user === u; })[0] || null : null; };
-  shared.people = function(l, done) { setTimeout(function() { done(PEOPLE); }, 0); };
+  shared.who = function(l, u) { return l === 'L2' ? FOLK.filter(function(p) { return p.user && p.user === u; })[0] || null : null; };
+  shared.people = function(l, done) { setTimeout(function() { done(FOLK); }, 0); };
   shared.me = function() { return 'me'; };
   window.assigned = []; window.assignFails = 0;
   shared.assign = function(l, t, u, done, failed) { assigned.push(l + ' ' + t + ' ' + u); setTimeout(function() { if (assignFails) failed(assignFails); else done(); }, 0); };
