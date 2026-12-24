@@ -7,7 +7,9 @@ begin;
 create function pg_temp.be(who text) returns void language plpgsql as $$
 declare id uuid := case who when 'alex' then 'a0000000-0000-0000-0000-000000000001'
                             when 'sam'  then 'a0000000-0000-0000-0000-000000000002'
-                            when 'eve'  then 'a0000000-0000-0000-0000-000000000003' end;
+                            when 'eve'  then 'a0000000-0000-0000-0000-000000000003'
+                            when 'kit'  then 'a0000000-0000-0000-0000-000000000006'
+                            when 'ola'  then 'a0000000-0000-0000-0000-000000000007' end;
 begin
   perform set_config('role', 'authenticated', true);
   perform set_config('request.jwt.claims', json_build_object('sub', id, 'role', 'authenticated', 'email', who || '@example.com')::text, true);
@@ -15,7 +17,7 @@ end $$;
 
 create function pg_temp.check(ok boolean, what text) returns void language plpgsql as $$
 begin
-  if not ok then raise exception 'FAILED: %', what; end if;
+  if ok is not true then raise exception 'FAILED: %', what; end if;
   raise notice 'ok: %', what;
 end $$;
 
@@ -445,6 +447,151 @@ select pg_temp.check((select assignee from public.tasks where id = 'a1') is null
 delete from public.lists where id = 'c0000000-0000-0000-0000-000000000001';
 delete from public.reminder_devices;
 delete from public.reminder_settings;
+
+-- ---- Leaving, deleting a list, and deleting an account, while tasks are given out and
+-- their notices wait (…_assignees.sql, …_assign_notice_limits.sql, …_delete_account.sql):
+-- nothing is left given to someone who's gone, nobody is told of a task that's no longer
+-- theirs, the others are reminded of those tasks again, and none of the triggers that run
+-- on the way (unassign_leaver, tell_assignee_update, assignee_is_member, copies_behind_changed,
+-- through the cascades) fails. Kit and Sam are in Alex's Garden, and each has it in Google.
+insert into auth.identities (provider_id, user_id, identity_data, provider) values
+  ('g-kit', 'a0000000-0000-0000-0000-000000000006', '{"email":"kit@example.com","email_verified":true}', 'google');
+insert into public.reminder_devices (user_id, kind, address, time_zone) values
+  ('a0000000-0000-0000-0000-000000000002', 'android', 'tok-sam', 'Europe/London'),
+  ('a0000000-0000-0000-0000-000000000006', 'ios', 'phone-kit', 'Europe/London');
+select pg_temp.be('alex');
+insert into public.lists (id, title) values ('e0000000-0000-0000-0000-000000000001', 'Garden');
+insert into public.tasks (list_id, id, title) values
+  ('e0000000-0000-0000-0000-000000000001', 'h1', 'Mow'), ('e0000000-0000-0000-0000-000000000001', 'h2', 'Weed'),
+  ('e0000000-0000-0000-0000-000000000001', 'h3', 'Rake'), ('e0000000-0000-0000-0000-000000000001', 'h4', 'Prune');
+reset role;
+insert into public.list_members (list_id, email, user_id) values
+  ('e0000000-0000-0000-0000-000000000001', 'sam@example.com', 'a0000000-0000-0000-0000-000000000002'),
+  ('e0000000-0000-0000-0000-000000000001', 'kit@example.com', 'a0000000-0000-0000-0000-000000000006');
+update public.google_copies set tasklist = 'gl-garden-' || user_id, state = 'on' where list_id = 'e0000000-0000-0000-0000-000000000001';
+insert into public.google_copy_tasks (list_id, user_id, task_id, google_id, base)
+select t.list_id, p.user_id, t.id, p.prefix || t.id, '{}' from public.tasks t
+cross join (values ('a0000000-0000-0000-0000-000000000002'::uuid, 'gs-'), ('a0000000-0000-0000-0000-000000000006'::uuid, 'gk-')) p (user_id, prefix)
+where t.list_id = 'e0000000-0000-0000-0000-000000000001';
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'h1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000006' where id in ('h2', 'h3');
+reset role;
+select pg_temp.check((select count(*) from public.assign_notices where list_id = 'e0000000-0000-0000-0000-000000000001') = 3
+  and (select array_agg(x order by x) from public.assigned_elsewhere('g-sam') x) = array['gs-h2', 'gs-h3'],
+  'Alex gives Mow to Sam, and Weed and Rake to Kit: three notices wait, and Sam isn''t reminded of Kit''s two');
+
+-- Kit leaves Garden before he's told: Weed and Rake are nobody's, and he isn't told of them
+select pg_temp.be('kit');
+delete from public.list_members where list_id = 'e0000000-0000-0000-0000-000000000001' and user_id = 'a0000000-0000-0000-0000-000000000006';
+reset role;
+select pg_temp.check((select count(*) from public.tasks where id in ('h2', 'h3') and assignee is null) = 2, 'Kit leaves Garden with his notices waiting: Weed and Rake are nobody''s');
+select pg_temp.check(not exists (select 1 from public.assign_notices where user_id = 'a0000000-0000-0000-0000-000000000006'), '...and his notices go at once');
+select pg_temp.check((select count(*) from public.assigned_elsewhere('g-sam')) = 0, '...and Sam is reminded of Weed and Rake again');
+create temp table after_leaving as select * from public.claim_assign_notices();
+select pg_temp.check((select count(*) from after_leaving) = 1 and (select address || ' ' || title || ' ' || by_name from after_leaving) = 'tok-sam Mow Alex',
+  '...so only Sam is told, of Mow, and nothing goes to Kit''s phone');
+
+-- Kit is added back and given Weed again, and Sam Prune; then, with both their notices
+-- waiting, Alex deletes Garden
+insert into public.list_members (list_id, email, user_id) values ('e0000000-0000-0000-0000-000000000001', 'kit@example.com', 'a0000000-0000-0000-0000-000000000006');
+update public.google_copies set tasklist = 'gl-garden-kit-again', state = 'on'
+where list_id = 'e0000000-0000-0000-0000-000000000001' and user_id = 'a0000000-0000-0000-0000-000000000006';
+insert into public.google_copy_tasks (list_id, user_id, task_id, google_id, base)
+select list_id, 'a0000000-0000-0000-0000-000000000006', id, 'gk-' || id, '{}' from public.tasks where list_id = 'e0000000-0000-0000-0000-000000000001';
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000006' where id = 'h2';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'h4';
+reset role;
+select pg_temp.check((select array_agg(task_id || ' ' || substr(user_id::text, 36) order by task_id) from public.assign_notices
+    where list_id = 'e0000000-0000-0000-0000-000000000001') = array['h2 6', 'h4 2']
+  and (select array_agg(x order by x) from public.assigned_elsewhere('g-sam') x) = array['gs-h2']
+  and (select array_agg(x order by x) from public.assigned_elsewhere('g-kit') x) = array['gk-h1', 'gk-h4'],
+  'Kit, added back, is given Weed again, and Sam Prune: a notice waits for each');
+select pg_temp.be('alex');
+delete from public.lists where id = 'e0000000-0000-0000-0000-000000000001';
+reset role;
+select pg_temp.check(not exists (select 1 from public.lists where id = 'e0000000-0000-0000-0000-000000000001')
+  and not exists (select 1 from public.tasks where list_id = 'e0000000-0000-0000-0000-000000000001')
+  and not exists (select 1 from public.list_members where list_id = 'e0000000-0000-0000-0000-000000000001'),
+  'Alex deletes Garden, with tasks given out and notices waiting: it goes, tasks, people and all');
+select pg_temp.check(not exists (select 1 from public.assign_notices where list_id = 'e0000000-0000-0000-0000-000000000001'), '...and its notices with it');
+select pg_temp.minute_later();
+select pg_temp.check(not exists (select 1 from public.claim_assign_notices()), '...so nobody is told of its tasks');
+select pg_temp.check(not exists (select 1 from public.assigned_elsewhere('g-sam')) and not exists (select 1 from public.assigned_elsewhere('g-kit')),
+  '...and nobody''s reminders leave anything out for them');
+
+-- Ola is in Alex's Errands, and has her own list with Sam in it. She deletes her account
+-- while tasks are given to her, and by her, with their notices waiting.
+insert into auth.users (id, email, raw_user_meta_data, aud, role) values
+  ('a0000000-0000-0000-0000-000000000007', 'ola@example.com', '{"full_name":"Ola"}', 'authenticated', 'authenticated');
+insert into auth.identities (provider_id, user_id, identity_data, provider) values
+  ('g-ola', 'a0000000-0000-0000-0000-000000000007', '{"email":"ola@example.com","email_verified":true}', 'google');
+insert into public.reminder_devices (user_id, kind, address, time_zone) values
+  ('a0000000-0000-0000-0000-000000000007', 'web', 'https://fcm.googleapis.com/ola', 'Europe/London');
+select pg_temp.be('alex');
+insert into public.lists (id, title) values ('e0000000-0000-0000-0000-000000000002', 'Errands');
+insert into public.tasks (list_id, id, title) values
+  ('e0000000-0000-0000-0000-000000000002', 'r1', 'Post'), ('e0000000-0000-0000-0000-000000000002', 'r2', 'Bank'),
+  ('e0000000-0000-0000-0000-000000000002', 'r3', 'Shoes');
+reset role;
+select pg_temp.be('ola');
+insert into public.lists (id, title) values ('e0000000-0000-0000-0000-000000000003', 'Ola''s');
+insert into public.tasks (list_id, id, title) values
+  ('e0000000-0000-0000-0000-000000000003', 'o1', 'Paint'), ('e0000000-0000-0000-0000-000000000003', 'o2', 'Sand');
+reset role;
+insert into public.list_members (list_id, email, user_id) values
+  ('e0000000-0000-0000-0000-000000000002', 'sam@example.com', 'a0000000-0000-0000-0000-000000000002'),
+  ('e0000000-0000-0000-0000-000000000002', 'ola@example.com', 'a0000000-0000-0000-0000-000000000007'),
+  ('e0000000-0000-0000-0000-000000000003', 'sam@example.com', 'a0000000-0000-0000-0000-000000000002');
+update public.google_copies set tasklist = 'gl-' || list_id || '-' || user_id, state = 'on' where list_id::text like 'e%';
+insert into public.google_copy_tasks (list_id, user_id, task_id, google_id, base)
+select list_id, 'a0000000-0000-0000-0000-000000000002', id, 'gs-' || id, '{}' from public.tasks where list_id::text like 'e%';
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000007' where id = 'r1';
+reset role;
+create temp table told_ola as select * from public.claim_assign_notices();
+select pg_temp.check((select count(*) from told_ola) = 1 and (select address || ' ' || title || ' ' || by_name from told_ola) = 'https://fcm.googleapis.com/ola Post Alex',
+  'Alex gives Post in Errands to Ola, who is told');
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000007' where id = 'r3';
+reset role;
+select pg_temp.be('ola');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id in ('r2', 'o1');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000007' where id = 'o2';
+reset role;
+select pg_temp.check(exists (select 1 from public.assign_notices_sent where user_id = 'a0000000-0000-0000-0000-000000000007')
+  and (select array_agg(task_id) from public.assign_notices where user_id = 'a0000000-0000-0000-0000-000000000007') = array['r3']
+  and (select array_agg(task_id order by task_id) from public.assign_notices where by_user = 'a0000000-0000-0000-0000-000000000007') = array['o1', 'r2']
+  and (select array_agg(x order by x) from public.assigned_elsewhere('g-sam') x) = array['gs-o2', 'gs-r1', 'gs-r3'],
+  'Alex gives Ola Shoes too, and she gives Sam Bank and (in her list) Paint: notices wait for her and from her, and Sam isn''t reminded of hers');
+-- As the server, as in the next section
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select public.forget_account('a0000000-0000-0000-0000-000000000007');
+select pg_temp.check(not exists (select 1 from public.lists where id = 'e0000000-0000-0000-0000-000000000003')
+  and not exists (select 1 from public.assign_notices where list_id = 'e0000000-0000-0000-0000-000000000003'),
+  'deleting Ola''s account deletes her list, and with it the notice of Paint waiting for Sam');
+select pg_temp.check((select count(*) from public.tasks where id in ('r1', 'r3') and assignee is null) = 2
+  and not exists (select 1 from public.tasks where assignee = 'a0000000-0000-0000-0000-000000000007'),
+  '...gives Post and Shoes in Alex''s Errands back to nobody, so nothing is left given to her');
+select pg_temp.check(not exists (select 1 from public.assign_notices where user_id = 'a0000000-0000-0000-0000-000000000007'), '...drops the notice of Shoes waiting for her');
+select pg_temp.check((select count(*) from public.assigned_elsewhere('g-sam')) = 0, '...and Sam is reminded of Post and Shoes again');
+select pg_temp.check((select array_agg(task_id) from public.assign_notices where by_user = 'a0000000-0000-0000-0000-000000000007') = array['r2'],
+  'the notice of Bank she gave Sam still waits, as Bank is still his');
+delete from auth.users where id = 'a0000000-0000-0000-0000-000000000007'; -- as auth.admin.deleteUser does
+select pg_temp.check(not exists (select 1 from public.assign_notices_sent where user_id = 'a0000000-0000-0000-0000-000000000007')
+  and (select count(*) from public.assign_notices where task_id = 'r2' and by_user is null) = 1,
+  'then her account goes, with when she was last told, and her name comes off that notice');
+select pg_temp.minute_later();
+create temp table told_sam as select * from public.claim_assign_notices();
+select pg_temp.check((select count(*) from told_sam) = 1 and (select address || ' ' || title || ' ' || list_title || ' [' || by_name || ']' from told_sam) = 'tok-sam Bank Errands []',
+  'Sam is told of Bank, without the name of someone who has gone');
+delete from public.lists where id = 'e0000000-0000-0000-0000-000000000002';
+delete from public.reminder_devices;
+delete from auth.identities where provider_id = 'g-kit';
 
 -- ---- Deleting an account (…_delete_account.sql, functions/delete-account). Dana made a
 -- list Fin is in, is in one of Fin's, and is invited to another of Fin's.
