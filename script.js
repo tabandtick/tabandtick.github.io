@@ -143,17 +143,19 @@ function splitRow(todo) {
 // written for it, and the field goes on as the next new task. Were the focus to move to
 // another field, an iPhone's keyboard would start again for that one, and what's typed
 // straight after Enter would be lost meanwhile. Only while Google hasn't been sent the
-// field's task, which would be this row's: then it's split as anywhere else. Says whether
-// it's done.
+// field's task, which would be this row's (see taskPage.writing): then it's split as
+// anywhere else. Says whether it's done.
 function splitInPanel(todo) {
 	var el = todo[0], position = el.selectionStart, values = current(todo), row = todo.parent();
 	if (el.id || el.saving || el.waitKey) return false;
 	var head = $.extend({}, values, { title: values.title.slice(0, position) }), rest = values.title.slice(position);
-	if (!head.title && !head.notes && !head.due && !head.deadline) return true; // nothing to make: as if a blank one went
+	if (!head.title) return true; // at its start: nothing, as a blank one would go, and its details and dates stay
 	var made = taskRow({ parent: el.parentTask }, el.card).children('.todo');
 	row.before(made.parent());
 	setValues(made, head);
 	madeForYou(made); // in Assigned to me, yours
+	made[0].titleWas = el.titleWas; // for takeDate, as if it had been left: a date that was undone isn't read again
+	made[0].keptTitle = el.keptTitle;
 	row.find('.notes, .due, .deadline').val('');
 	if (position) { // deleted as if by hand: were it set, an iPhone would lose what's typed fast after that too (see taskPage.add)
 		el.setSelectionRange(0, position);
@@ -163,13 +165,13 @@ function splitInPanel(todo) {
 			el.setSelectionRange(0, 0);
 		}
 	}
-	el.titleWas = todo.val(); // a new task's from here (see takeDate)
+	el.titleWas = todo.val(); // a new task's from here
+	el.keptTitle = undefined;
 	renderMeta(row);
 	taskPage.wrote(made[0]);
 	refreshRows();
 	takeDate(made); // "Pay rent fri", as leaving it does
 	saveTask(made);
-	saveSoon(todo);
 	canUndo(function() { return live(made).length && live(todo).length; }, function() { mergeRows(live(made), live(todo)); });
 	return true;
 }
@@ -1117,9 +1119,10 @@ $(document).ready(function() {
 			if (selected.val()) selected[0].lastTitle = selected.val(); // for undo, if it's then cleared
 		})
 		.on('focusin', '.todo', function() { this.titleWas = this.value; }) // for takeDate
-		.on('focusout', '.todo, .notes, .due, .deadline', function() {
+		.on('focusout', '.todo, .notes, .due, .deadline', function(event) {
 			var todo = $(this).closest('li').children('.todo');
 			if ($(this).is('.todo')) takeDate(todo); // "Pay rent fri"
+			if (taskPage.writing(todo[0]) && $(this).closest('li').has(event.relatedTarget).length) return; // on to its details or a date in a phone's panel: saved once it's left
 			saveTask(todo);
 		})
 		.on('focusout', '.claire li', function(event) {

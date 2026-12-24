@@ -2881,23 +2881,29 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('tapping beside it closes it, and keeps what was typed', [await pageNow(), (await s()).order.split(' Bread')[0]], [['', 'BODY', 0], 'Eggs']);
   await until('!busy()');
   // Enter there leaves the focus in the field: on an iPhone, its keyboard would start again for
-  // another, losing what's typed straight after Enter (tests/iphone types it for real)
+  // another, losing what's typed straight after Enter (tests/iphone types it for real). So its
+  // task isn't sent to Google till it's left, even after a pause, or going on to its details.
   await press('#fab');
   await cdp('Input.insertText', { text: 'Tea' });
   await js(`window.field = document.activeElement; window.blurs = 0; field.addEventListener('blur', function() { blurs++; }); true`);
+  await wait(1000); // longer than another row waits to be saved (saveSoon)
   await key('Enter');
   await cdp('Input.insertText', { text: 'Jam' });
   check('Enter in it keeps the focus in the same field, the task written going just above', [await js(`document.activeElement === field && !blurs`), await panel(), (await s()).order.split(' Eggs')[0]],
     [true, { title: 'Jam', typing: true, save: true, lines: '' }, 'Tea Jam']);
   await press('[data-line=dates]');
   await press('.on-panel [data-due="1"]');
-  await js(`field.setSelectionRange(1, 1); true`);
+  await press('[data-line=notes]');
+  await cdp('Input.insertText', { text: 'Two' });
+  await js(`field.focus(); field.setSelectionRange(1, 1); blurs = 0; true`);
+  await wait(1000);
+  check('...and its task isn’t sent yet', await js(`[field.id, server.some(function(t) { return t.title === 'Jam'; })]`), ['', false]);
   await key('Enter');
-  check('...when it cuts a title in two too, the date going with the first part', [await js(`[document.activeElement === field && !blurs, field.selectionStart]`), await panel(), (await s()).order.split(' Eggs')[0], await js(`$(field).parent().prev().find('.due').val() === dayFrom(1)`)],
+  check('...when it cuts a title in two too, its details and date going with the first part', [await js(`[document.activeElement === field && !blurs, field.selectionStart]`), await panel(), (await s()).order.split(' Eggs')[0], await js(`$(field).parent().prev().find('.due').val() === dayFrom(1)`)],
     [[true, 0], { title: 'am', typing: true, save: true, lines: '' }, 'Tea J am', true]);
   await press('.panel-save');
   await until('!busy()');
-  check('...and each is a task of its own at Google', [await atGoogle('Tea'), await atGoogle('J'), await atGoogle('am')], [[[true, '', false, 'Tea']], [[true, '', true, 'J']], [[true, '', false, 'am']]]);
+  check('...and each is a task of its own at Google once it’s left', [await atGoogle('Tea'), await atGoogle('J'), await atGoogle('am')], [[[true, '', false, 'Tea']], [[true, 'Two', true, 'J']], [[true, '', false, 'am']]]);
   await js(`openFromWidget({ list: 'L2', add: true }); true`);
   check('the widget’s + opens it on that list', [(await panel()).typing, await js(`$('li.on-panel').closest('.card')[0].list`)], [true, 'L2']);
   await goBack();

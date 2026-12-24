@@ -312,6 +312,12 @@ var taskPage = (function() {
     if (shown() && event.target === row()[0]) trail[trail.length - 1].at = event.target.scrollTop;
   }, true);
 
+  // The panel's task, which is saved once it's left (see writing), is saved too if the app goes
+  // into the background, where the phone may close it without a word
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden && adding()) saveTask($(top()));
+  });
+
   $(document).ready(function() {
     // What in a row isn't for opening its task
     var OTHER = 'input, button, a, select, .menu, .handle, .details';
@@ -377,6 +383,9 @@ var taskPage = (function() {
       t.open = {};
       refresh();
     },
+    // Its field, while its task is only here: saved once it's left, as Google's panel does,
+    // so that Enter can leave the focus in it (see saveSoon)
+    writing: function(el) { return !!el && !el.id && !!adding() && top() === el; },
     shown: shown, has: has, open: open, back: back, close: function() { close(); }, sync: sync, refresh: refresh, remove: remove,
     // Whether the page is of this row, or of one in this list
     on: function(li) { return shown() && li[0] === row()[0]; },

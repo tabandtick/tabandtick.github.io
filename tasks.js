@@ -3788,10 +3788,13 @@ function nowMade(todo, result) {
 }
 
 // Save shortly after typing stops, so closing the tab loses nothing.
+// Not a phone's panel's field, while its task is only here: that's saved once it's left
+// (see splitInPanel).
 function saveSoon(todo) {
   var el = todo[0];
   if (!el) return;
   clearTimeout(el.timer);
+  if (taskPage.writing(el)) return;
   el.timer = setTimeout(function() { saveTask(todo); }, 800);
 }
 
