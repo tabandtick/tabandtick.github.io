@@ -1507,9 +1507,10 @@ li:not(.can-assign) .assign-line {
 }
 
 /* Assigned to me: only your tasks, in the shared lists that have any, without what's for
-   adding to a list or its completed tasks (see showAssigned) */
-body.assigned-view #cards .card:not(.has-mine),
-body.assigned-view .claire > li:not(.mine):not(.mine-parent),
+   adding to a list or its completed tasks (see showAssigned). Never the task open on its
+   page, or one being edited: it goes once it's left. */
+body.assigned-view #cards .card:not(.in-view),
+body.assigned-view .claire > li.out-of-view:not(.on-page, :focus-within),
 body.assigned-view #cards .new-task,
 body.assigned-view #cards .empty,
 body.assigned-view #cards .done,
@@ -1756,22 +1757,25 @@ li.menu-open .menu {
   color: var(--accent);
 }
 
-/* ...so a task's date is only shown if it's overdue */
-.card[data-sorted='date'] .claire .when:not(.overdue),
-.card[data-sorted='deadline'] .claire .until:not(.overdue) {
+/* ...so a task's date is only shown if it's overdue. Not in Assigned to me, which has no
+   headings: a day's first task may not be shown. */
+body:not(.assigned-view) .card[data-sorted='date'] .claire .when:not(.overdue),
+body:not(.assigned-view) .card[data-sorted='deadline'] .claire .until:not(.overdue) {
   display: none;
 }
 
-.card[data-sorted='date'] .claire .meta:not(:has(.overdue, .preview:not(:empty), .until:not(:empty))),
-.card[data-sorted='deadline'] .claire .meta:not(:has(.overdue, .preview:not(:empty), .when:not(:empty))) {
+body:not(.assigned-view) .card[data-sorted='date'] .claire .meta:not(:has(.overdue, .preview:not(:empty), .until:not(:empty))),
+body:not(.assigned-view) .card[data-sorted='deadline'] .claire .meta:not(:has(.overdue, .preview:not(:empty), .when:not(:empty))) {
   display: none !important; /* over renderMeta's */
 }
 
-.searching .claire li[data-group] {
+.searching .claire li[data-group],
+.assigned-view .claire li[data-group] {
   margin-top: 0;
 }
 
-.searching .claire li[data-group]:before {
+.searching .claire li[data-group]:before,
+.assigned-view .claire li[data-group]:before {
   content: none;
 }
 
@@ -2436,11 +2440,11 @@ dialog input:focus {
     display: none;
   }
 
-  .signed-in.assigned-view #cards .card.has-mine {
+  .signed-in.assigned-view #cards .card.in-view {
     display: block;
   }
 
-  .signed-in.assigned-view #cards .card.has-mine + .card.has-mine {
+  .signed-in.assigned-view #cards .card.in-view + .card.in-view {
     margin-top: 16px;
   }
 

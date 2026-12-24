@@ -321,7 +321,7 @@ var shared = (function() {
         $.each(items, function(i, item) {
           var t = f.tasks[byGoogle[item.id]];
           if (t && t.changedBy) item.changedBy = t.changedBy;
-          if (t && t.assignee) item.assignee = t.assignee;
+          if (t) item.assignee = t.assignee || null; // null: for no one, as the server says (see kept.tasks)
         });
         done();
       }, function() { done(); });

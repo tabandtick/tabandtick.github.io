@@ -52,8 +52,8 @@ function deleteAndMoveOn(todos) {
 	if (todos.toArray().some(function(el) { return hasOpenSubtasks($(el)); })) return;
 	var rows = todos.parent();
 	todos.each(function() { rows = rows.add(subtaskRows($(this))); });
-	var row = rows.last().nextAll('li').not(rows).first();
-	if (!row.length) row = rows.first().prevAll('li').not(rows).first();
+	var row = rows.last().nextAll('li:not(.no-match, .out-of-view)').not(rows).first();
+	if (!row.length) row = rows.first().prevAll('li:not(.no-match, .out-of-view)').not(rows).first();
 	// The last completed ones: to the last open task, just above them
 	if (!row.length && rows.parent().is('.done-list')) row = rows.closest('.card').find('ul.list').not('.done-list').children('li:visible').last();
 	var following = row.children('.todo');
@@ -143,9 +143,10 @@ function keydown(event) {
 	var caret = el.selectionEnd === position; // nothing selected
 	var modified = event.shiftKey || event.metaKey || event.altKey || event.ctrlKey;
 	var completed = row.parent().is('.done-list');
-	// Not rows on their way from someone else: they can't be changed, or joined, yet
-	var previous = row.prevAll('li:not(.no-match, .arriving)').first().children('.todo'), next = row.nextAll('li:not(.no-match, .arriving)').first().children('.todo');
-	var searching = $('body').hasClass('searching');
+	// Not rows on their way from someone else: they can't be changed, or joined, yet. Nor
+	// those a search or Assigned to me hides.
+	var previous = row.prevAll('li:not(.no-match, .arriving, .out-of-view)').first().children('.todo'), next = row.nextAll('li:not(.no-match, .arriving, .out-of-view)').first().children('.todo');
+	var searching = $('body').hasClass('searching'), viewing = $('body').hasClass('assigned-view');
 	var wrapped = el.clientHeight > 1.5 * parseFloat($(el).css('line-height'));
 
 	var code = event.which || event.keyCode;
@@ -189,8 +190,8 @@ function keydown(event) {
 		event.preventDefault();
 		if (!el.id && !todo.val()) return;
 		var box = row.children('input[type=checkbox]');
-		var after = row.nextAll('li').not(subtaskRows(todo)).first();
-		if (!after.length) after = row.prevAll('li').first();
+		var after = row.nextAll('li:not(.no-match, .out-of-view)').not(subtaskRows(todo)).first();
+		if (!after.length) after = row.prevAll('li:not(.no-match, .out-of-view)').first();
 		box.prop('checked', !box.prop('checked')).trigger('change');
 		var go = after.children('.todo');
 		if (go.length) go.setCursorPosition(go.val().length);
@@ -216,9 +217,9 @@ function keydown(event) {
 
 		case 8: //backspace
 			if (position !== 0 || !caret) break;
-			if (previous.length && searching && length) {
+			if (previous.length && (searching || viewing) && length) {
 				event.preventDefault();
-				showMessage('Clear the search to join tasks.', null, null, 4000);
+				showMessage(searching ? 'Clear the search to join tasks.' : 'Leave Assigned to me to join tasks.', null, null, 4000);
 			}
 			else if (previous.length) {
 				event.preventDefault();
@@ -227,7 +228,7 @@ function keydown(event) {
 			else if (!length && (next.length || el.id)) {
 				event.preventDefault();
 				// If its subtasks go too, the next row is the one after them
-				next = row.nextAll('li:not(.arriving)').not(subtaskRows(todo)).first().children('.todo');
+				next = row.nextAll('li:not(.no-match, .arriving, .out-of-view)').not(subtaskRows(todo)).first().children('.todo');
 				removeBlank(todo, next, 0);
 			}
 		break;
@@ -235,7 +236,7 @@ function keydown(event) {
 		case 46: //delete
 			if (position !== length || !caret || !next.length) break;
 			event.preventDefault();
-			if (searching && next.val()) showMessage('Clear the search to join tasks.', null, null, 4000);
+			if ((searching || viewing) && next.val()) showMessage(searching ? 'Clear the search to join tasks.' : 'Leave Assigned to me to join tasks.', null, null, 4000);
 			else mergeRows(todo, next);
 		break;
 
@@ -271,7 +272,7 @@ function pickedSet() {
 	var a = rows.index(picked.anchor), b = rows.index(picked.head);
 	if (a < 0 || b < 0) picked.anchor = picked.head = null; // refreshed, or moved away
 	var range = picked.anchor ? rows.slice(Math.min(a, b), Math.max(a, b) + 1) : $();
-	return rows.filter(function() { return $.inArray(this, picked.base) >= 0; }).add(range).not('.no-match'); // never hidden ones
+	return rows.filter(function() { return $.inArray(this, picked.base) >= 0; }).add(range).not('.no-match, .out-of-view'); // never hidden ones
 }
 
 function pickedRows() {
@@ -294,7 +295,7 @@ function showPicked() {
 }
 
 function startPicking(row, by) {
-	var head = by > 0 ? row.next('li') : row.prev('li');
+	var head = by > 0 ? row.nextAll('li:not(.no-match, .out-of-view)').first() : row.prevAll('li:not(.no-match, .out-of-view)').first();
 	picked = { list: row.parent()[0], base: [], anchor: row[0], head: head[0] || row[0] };
 	$('li.selected').removeClass('selected');
 	$(picked.list).attr('tabindex', '-1')[0].focus({ preventScroll: true });
@@ -305,7 +306,7 @@ function startPicking(row, by) {
 function extendPicking(by) {
 	var rows = pickedRows();
 	if (!picked.head) picked.anchor = picked.head = (by > 0 ? rows.last() : rows.first())[0];
-	var next = by > 0 ? $(picked.head).next('li') : $(picked.head).prev('li');
+	var next = by > 0 ? $(picked.head).nextAll('li:not(.no-match, .out-of-view)').first() : $(picked.head).prevAll('li:not(.no-match, .out-of-view)').first();
 	if (next.length) picked.head = next[0];
 	showPicked();
 }
@@ -487,8 +488,9 @@ function searchWords() {
 }
 
 function applySearch(say) {
-	var words = searchWords();
+	var words = searchWords(), viewing = assignedView();
 	$('body').toggleClass('searching', words.length > 0);
+	if (viewing) showAssigned(); // what Assigned to me hides doesn't match either
 	$('#cards .card').each(function() {
 		var card = $(this);
 		card.find('ul.list > li').each(function() {
@@ -497,13 +499,13 @@ function applySearch(say) {
 			var keep = !words.length || !el.id || el === document.activeElement || taskPage.has(el) || words.every(function(w) { return text.indexOf(w) >= 0; });
 			$(this).toggleClass('no-match', !keep);
 		});
-		card.find('ul.list > li.subtask:not(.no-match)').each(function() {
+		card.find('ul.list > li.subtask:not(.no-match, .out-of-view)').each(function() {
 			byKey($(this).children('.todo')[0].parentTask).parent().removeClass('no-match');
 		});
-		card.find('.no-matches').toggle(words.length > 0 && !card.find('ul.list > li:not(.no-match)').length);
+		card.find('.no-matches').toggle(words.length > 0 && !card.find(viewing ? '.claire > li:not(.no-match, .out-of-view)' : 'ul.list > li:not(.no-match)').length);
 	});
 	if (say && words.length) { // only when typed, not each time rows change
-		var n = $('ul.list > li:not(.no-match)').length;
+		var n = $(viewing ? '.claire > li:not(.no-match, .out-of-view)' : 'ul.list > li:not(.no-match)').length;
 		announce(n ? n + (n === 1 ? ' task matches' : ' tasks match') : 'No matching tasks');
 	}
 }
@@ -592,7 +594,7 @@ function fillPrint() {
 		var card = $(this), section = $('<section></section>').appendTo(out);
 		section.append($('<h1></h1>').text(card.find('.list-title').val()));
 		var open = $('<ul></ul>').appendTo(section), done = card.find('.done-list > li:not(.no-match)');
-		card.find('.claire > li:not(.no-match)').each(function() { add(open, $(this)); });
+		card.find('.claire > li:not(.no-match, .out-of-view)').each(function() { add(open, $(this)); });
 		if (!open.children().length) open.replaceWith($('<p class="print-none"></p>').text('Nothing to do'));
 		if (!card.find('.done').hasClass('open') || !done.length) return;
 		section.append($('<h2></h2>').text('Completed'));
@@ -907,6 +909,7 @@ function draggable(row) {
 function startDrag(row, x, y) {
 	var todo = row.children('.todo'), done = row.parent().is('.done-list');
 	if ($('body').hasClass('searching')) return showMessage('Clear the search to move tasks.', null, null, 4000);
+	if ($('body').hasClass('assigned-view')) return showMessage('Leave Assigned to me to move tasks.', null, null, 4000);
 	if (done && (!todo.attr('id') || hasOpenSubtasks(todo, 'moved'))) return;
 	// A completed one starts at the top level, wherever it is in Completed
 	drag = { todo: todo, card: todo[0].card, rows: row.add(subtaskRows(todo)), x: x, y: y, level: !done && row.hasClass('subtask') ? 1 : 0, done: done };
@@ -1400,7 +1403,7 @@ $(document).ready(function() {
 			event.preventDefault();
 			clearTimeout(searchTimer);
 			applySearch();
-			var first = $('#cards .claire > li:not(.no-match)').first().children('.todo');
+			var first = $('#cards .claire > li:not(.no-match, .out-of-view)').first().children('.todo');
 			if (first.length) first.setCursorPosition(first.val().length);
 		}
 	});
