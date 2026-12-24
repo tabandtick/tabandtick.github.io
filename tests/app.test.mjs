@@ -3166,6 +3166,10 @@ await js(`window.windows = 0; window.choose = ''; window.sessions = {}; window.r
   true`);
 const homeNow = () => js(`[$('#home').is(':visible'), $('#header').is(':visible'), $('html').hasClass('home')]`);
 check('logged out, the website is Tab & Tick’s home page, not the app', await homeNow(), [true, false, true]);
+check('...with, under Log in, a link for a school or work account its admin has blocked, to the page for IT admins, which is there',
+  [await js(`$('#home .admin-help a').map(function() { return $(this).is(':visible') + ' ' + $(this).attr('href'); }).get()`),
+    await js(`fetch('it-admins/').then(function(r) { return r.text().then(function(page) { return r.status + ' ' + (page.indexOf('<h1>For IT admins</h1>') >= 0); }); })`)],
+  [['true it-admins/'], '200 true']);
 check('...its video loaded only now: the light one, in light mode', await js(`$('#home video').filter(':visible').map(function() { return $(this).attr('src') + ' ' + $(this).attr('poster'); }).get()`),
   ['img/demo-light.mp4 img/demo-light-poster.png']);
 await js(`window.sharedFor = []; window.realStart = shared.start; window.realInCloud = shared.inCloud;
@@ -3429,6 +3433,8 @@ await js(`var realFetch = window.fetch;
   tasksLoaded = false; checkAuth(); true`);
 await wait(500);
 const ext = () => js(`({ lists: $('#lists .name').map(function() { return this.textContent; }).get().join(), me: $('#account-email').text(), others: $('#other-accounts .other-account').map(function() { return $(this).attr('data-email'); }).get() })`);
+check('the sign-in screen the extension shows (#welcome) links to the page for IT admins too, in a new tab', await js(`$('#welcome .admin-help a').map(function() { return this.href + ' ' + this.target; }).get()`),
+  ['https://tabandtick.com/it-admins/ _blank']);
 check('the extension signs in with Chrome’s account, without asking', [await ext(), await js('chromeCalls.every(function(c) { return c.indexOf("silent") === 0; })')], [{ lists: 'main’s list', me: 'main@example.com', others: [] }, true]);
 check('and offers to add another, and to share', await js(`[$('body').hasClass('can-switch'), $('body').hasClass('can-share')]`), [true, true]);
 check('it asks Google, quietly, who it is, for a session with Tab & Tick’s server', await js(`idFlows.map(function(f) { return [f.how, f.scope, f.client === CLIENT_ID]; })`), [['none main@example.com', 'openid email profile', true]]);

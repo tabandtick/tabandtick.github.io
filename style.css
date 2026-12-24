@@ -1014,6 +1014,16 @@ main {
   color: var(--muted);
 }
 
+/* For a school or work account its admin has blocked: see it-admins/ */
+#welcome .admin-help {
+  margin-top: 16px;
+  font-size: 14px;
+}
+
+#welcome .admin-help a {
+  color: inherit;
+}
+
 @media (max-width: 600px) {
   #welcome {
     padding: 22vh 16px;

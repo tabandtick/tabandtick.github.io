@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>For IT admins: Tab &amp; Tick</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="How a school or work Google Workspace admin can allow Tab &amp; Tick for their users.">
+    <!-- How a shared link looks in chats and on social sites -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Tab &amp; Tick">
+    <meta property="og:title" content="For IT admins: Tab &amp; Tick">
+    <meta property="og:description" content="How a school or work Google Workspace admin can allow Tab &amp; Tick for their users.">
+    <meta property="og:url" content="https://tabandtick.com/it-admins/">
+    <meta property="og:image" content="https://tabandtick.com/img/og.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Tab &amp; Tick: a to-do list as fast as you can type, beside a picture of the app.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="/icons/icon-32.png" type="image/png">
+    <link rel="stylesheet" href="/site.css">
+  </head>
+  <body class="site">
+    <header>
+      <a class="home" href="/"><img src="/icons/logo.svg" width="32" height="32" alt=""> <span>Tab &amp; Tick</span></a>
+    </header>
+
+    <main class="text">
+      <h1>For IT admins</h1>
+      <p><strong>If your school or work account shows &ldquo;Access blocked&rdquo;</strong> when you log in to Tab &amp; Tick (it may say <em>Error 400: admin_policy_enforced</em>), your organisation&rsquo;s IT admin needs to allow it. Send them this page: <a href="https://tabandtick.com/it-admins/">tabandtick.com/it-admins</a>. If Google&rsquo;s page offers to request access, do that too.</p>
+
+      <h2>What Tab &amp; Tick is</h2>
+      <p>A to-do list for Google Tasks: a website (<a href="/">tabandtick.com</a>), a Chrome extension, and an iPhone, iPad and Android app. It&rsquo;s made by Startbook Ltd, in the UK. It has passed Google&rsquo;s OAuth app verification (its branding and data access, on 2 December 2026), so it shows as verified in the Admin console.</p>
+
+      <h2>What it asks for</h2>
+      <ul class="plain">
+        <li><strong>Google Tasks</strong> (<code>https://www.googleapis.com/auth/tasks</code>): to see and change the person&rsquo;s task lists and tasks.</li>
+        <li><strong>Sign-in</strong> (<code>openid</code>, <code>https://www.googleapis.com/auth/userinfo.email</code> and <code>https://www.googleapis.com/auth/userinfo.profile</code>, also called <code>email</code> and <code>profile</code>): their name, email address and picture, to show which account is logged in.</li>
+      </ul>
+      <p>Nothing else: it can&rsquo;t see email, Drive, Calendar, Contacts or Classroom.</p>
+      <p>A person&rsquo;s own tasks go straight between their device and Google Tasks. Tab &amp; Tick&rsquo;s own server, hosted by Supabase in London, keeps people logged in on the website and in the app, and runs shared lists, reminders, the Siri shortcut and the phone app&rsquo;s widget; for that, it keeps an encrypted Google sign-in token, limited to Tab &amp; Tick&rsquo;s own access. The <a href="/privacy/">privacy policy</a> has the details.</p>
+
+      <h2>Its OAuth client IDs</h2>
+      <p><strong>The website and the phone apps</strong>, which sign in through the phone&rsquo;s browser:<br>
+        <code class="client-id">719894949389-8mfcps2du7nup1g0a14nfniul2fp812j.apps.googleusercontent.com</code></p>
+      <p><strong>The Chrome extension</strong>, for the account signed in to Chrome:<br>
+        <code class="client-id">719894949389-d5vjqvhj7iv0du78j9ml0cf8s783niso.apps.googleusercontent.com</code></p>
+      <p>The extension also uses the website&rsquo;s client ID, for shared lists, the Siri shortcut and any other accounts added to it, so to allow the extension, allow both.</p>
+
+      <h2>Allowing it in the Google Admin console</h2>
+      <p>These are the steps in Google&rsquo;s help page <a href="https://knowledge.workspace.google.com/admin/apps/control-which-apps-access-google-workspace-data">Control which apps access Google Workspace data</a>, under <em>Configure a new app</em>. You need the Service Settings administrator privilege.</p>
+      <ol>
+        <li>In the <a href="https://admin.google.com/">Google Admin console</a>, go to <em>Menu</em> &gt; <em>Security</em> &gt; <em>Access and data control</em> &gt; <a href="https://admin.google.com/ac/owl"><em>API controls</em></a>.</li>
+        <li>Click <em>Manage App Access</em>.</li>
+        <li>Under <em>Configured apps</em>, click <em>Configure new app</em>.</li>
+        <li>Paste the website&rsquo;s client ID (above), click <em>Search</em>, and click Tab &amp; Tick in the results.</li>
+        <li>Under <em>Scope</em>, leave the top organisational unit selected to allow it for everyone. Or, to allow it for only some people, such as one year group, click <em>Select org units</em>, then <em>Include organizations</em>, tick their units, and click <em>Select</em>. Click <em>Continue</em>.</li>
+        <li>Under <em>Access to Google data</em>, choose <em>Trusted</em>, or <em>Specific Google data</em> to allow only what Tab &amp; Tick asks for (above). For <em>Specific Google data</em>, Google says to include the sign-in scopes, or people can&rsquo;t log in. The list may also show <code>drive.file</code>, which an older version used for shared lists, before December 2026; it isn&rsquo;t needed now. (<em>Limited</em> works too, unless you&rsquo;ve restricted the Google services it uses, under <em>Manage Google Services</em>.) Click <em>Continue</em>.</li>
+        <li>Check the settings, and click <em>Finish</em>.</li>
+        <li>For the Chrome extension, do the same again with the extension&rsquo;s client ID.</li>
+      </ol>
+      <p>Google says changes can take up to 24 hours, though they usually take effect sooner.</p>
+
+      <h2>Schools: users designated as under 18</h2>
+      <p>In Google Workspace for Education, users designated as under 18 can&rsquo;t use a third-party app until it&rsquo;s configured with an access setting (or, if you allow apps that ask only for basic sign-in information, one that asks for more, as Tab &amp; Tick does). So configure it as above, for their organisational units. If a student has already asked for it, it&rsquo;s also on the Admin console&rsquo;s home page, under <em>App access control</em> &gt; <em>Review apps</em>, where you can click <em>Configure access</em> instead. Google notes that, for users under 18, your organisation is responsible for getting parental consent, if the law requires it, before allowing third-party apps. See Google&rsquo;s <a href="https://knowledge.workspace.google.com/admin/getting-started/editions/manage-access-to-unconfigured-third-party-apps-for-users-designated-as-under-18">Manage access to unconfigured third-party apps for users designated as under 18</a>.</p>
+      <p>For other users, it depends on the <em>Unconfigured third-party apps</em> setting, under <em>API controls</em> &gt; <em>Settings</em>. As Tab &amp; Tick asks for more than basic sign-in information, it&rsquo;s blocked if that setting allows only apps that ask for basic information, or no third-party apps, until you configure it as above. It&rsquo;s also blocked if the Google service it uses is set to <em>Restricted</em> under <em>Manage Google Services</em>, or if Tab &amp; Tick has already been configured as <em>Blocked</em>. Either way, configuring it as <em>Trusted</em> or <em>Specific Google data</em>, as above, allows it.</p>
+      <p>If you&rsquo;ve let users request access to unconfigured apps (the options depend on your edition), their requests are under <em>Apps pending review</em>: see Google&rsquo;s <a href="https://knowledge.workspace.google.com/admin/apps/review-and-manage-third-party-app-access-requests">Review &amp; manage third-party app access requests</a>. That page isn&rsquo;t for Education editions: for those, see the under-18 section above, and Google&rsquo;s page linked there.</p>
+
+      <h2>If you manage Chrome extensions too</h2>
+      <p>If your organisation controls which Chrome extensions people can install, allow Tab &amp; Tick&rsquo;s, whose ID is <code>amidicalcieolbecimlogomhnokopigp</code>. See Google&rsquo;s <a href="https://support.google.com/chrome/a/answer/6177431">Allow or block apps and extensions</a>.</p>
+
+      <h2>Questions</h2>
+      <p>Write to <a href="mailto:support@tabandtick.com">support@tabandtick.com</a>. These steps were checked against Google&rsquo;s help pages on 23 December 2026. Google changes the Admin console from time to time, so if a step doesn&rsquo;t match, Google&rsquo;s pages linked above are the guide.</p>
+    </main>
+
+    <footer>
+      <p>Not made or endorsed by Google. Google Tasks is a trademark of Google LLC.</p>
+      <p>Tab &amp; Tick is a trading name of STARTBOOK LTD, registered in England and Wales, company number 12743199. Registered office: 124 City Road, London EC1V 2NX.</p>
+    </footer>
+  </body>
+</html>
