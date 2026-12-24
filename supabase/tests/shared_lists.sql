@@ -278,6 +278,7 @@ create temp table told as select * from public.claim_assign_notices();
 select pg_temp.check((select count(*) from told) = 1 and (select address || ' ' || title || ' ' || list_title || ' ' || by_name || ' ' || list || ' ' || task from told)
   = 'tok-sam Wash up Chores Alex cloud:c0000000-0000-0000-0000-000000000001 a1', 'on his phone: the task, the list, by Alex, opening it as Sam''s page knows it');
 select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'once');
+select pg_temp.check(not exists (select 1 from public.assign_notices), '...as its notice is gone');
 
 select pg_temp.be('eve');
 select pg_temp.refused($$update public.tasks set assignee = null where id = 'a1'$$, 'Eve can''t take it off him');
@@ -335,6 +336,7 @@ select pg_temp.check((select count(*) from public.assign_notices where user_id =
   and (select count(*) from pg_temp.woken) = 1, 'Alex gives Sam five chores in one go: five notices, and the function is woken once');
 create temp table together as select * from public.claim_assign_notices();
 select pg_temp.check((select count(*) from together) = 1 and (select tasks from together) = 5 and (select title from together) like 'Chore _'
+  and (select 'Chore ' || substr(task_id, 2) from together) = (select title from together)
   and (select address || ' ' || by_name || ' ' || list from together) = 'tok-sam Alex gl-sam-chores', '...but one push on Sam''s phone, for all five');
 
 select pg_temp.be('alex');

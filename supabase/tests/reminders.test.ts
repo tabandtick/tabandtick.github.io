@@ -162,6 +162,10 @@ Deno.test('tasks given together go as one push, naming the newest and how many m
   assertEquals([later.title, later.tag], ['Bread and 2 more', messages[0].tag]);
   assert(messages[2].tag !== messages[0].tag);
   assert(noticeMessage(group(12, 'phone', { tasks: 1 })).tag !== messages[0].tag);
+  // A single task's tag is the server's id for it, which stays the same once the person's
+  // Google list has it (and so task changes to Google's id)
+  const one = noticeMessage(group(12, 'phone', { tasks: 1, task: null, task_id: 'a12' }));
+  assertEquals(noticeMessage(group(13, 'phone', { tasks: 1, list: 'gl-food', task: 'g-a12', task_id: 'a12' })).tag, one.tag);
   assertEquals(noticeMessage(group(12, 'phone', { title: 'x'.repeat(300) })).title.length, 150 + ' and 11 more'.length);
   // As the claim was before (no tasks or by_user): one push for each task
   const old = noticeMessage({ ...group(12, 'phone'), tasks: undefined, by_user: undefined });

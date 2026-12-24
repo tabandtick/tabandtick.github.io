@@ -17,11 +17,12 @@ export type DueTask = { list: string; listTitle: string; task: string; title: st
 export type ClaimedTask = Device & { id: string; reminder: string; google_sub: string | null; tasklist: string; task: string; at_minute: number; day: string };
 
 // Shared tasks given to someone, to tell them of on a device of theirs: see assign_notices.
-// tasks is how many the same person gave them in that list together (title is the newest's);
-// before …_assign_notice_limits.sql there was one for each task, and no by_user or tasks.
+// tasks is how many the same person gave them in that list together (title is the newest's,
+// and task_id its id on the server); before …_assign_notice_limits.sql there was one for
+// each task, and no by_user, tasks or task_id.
 export type ClaimedNotice = Device & {
   notice: number; device: string; title: string; list_title: string; by_name: string; list: string; task: string | null;
-  by_user?: string | null; tasks?: number;
+  by_user?: string | null; tasks?: number; task_id?: string;
 };
 
 export type Deps = {
@@ -220,7 +221,7 @@ export function noticeMessage(c: ClaimedNotice): Message {
   return {
     title: more ? cut(title, 150) + ' and ' + more + ' more' : cut(title, 200),
     body: 'Assigned to you' + (by ? ' by ' + cut(by, 60) : '') + (c.list_title ? ' · ' + cut(c.list_title, 100) : ''),
-    tag: 'assigned-' + short(c.list + (more ? ' by ' + (c.by_user || c.by_name || '') : ' ' + (c.task || c.notice))),
+    tag: 'assigned-' + short(more ? c.list + ' by ' + (c.by_user || c.by_name || '') : 'task ' + (c.task_id || c.task || c.notice)),
     list: c.list, task: more ? undefined : c.task || undefined,
   };
 }

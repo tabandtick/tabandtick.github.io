@@ -9,6 +9,12 @@
 -- Also: someone can't leave a list just as a task in it is given to them and keep it, and
 -- in case they did before, nobody who has left is told, nor holds back others' reminders.
 
+-- The old trigger goes first, as dropping it takes tasks to itself: a task being given
+-- meanwhile finishes before this starts, rather than the two waiting on each other. Not
+-- for long: if tasks is busy, this stops, and can be run again.
+set local lock_timeout = '10s';
+drop trigger tell_assignee on public.tasks;
+
 -- ---- One notice for each task, found by its task (deleting a task deletes its notice)
 
 delete from public.assign_notices a using public.assign_notices b
@@ -39,11 +45,15 @@ begin
 end;
 $$;
 
+-- Tasks left with someone who had left the list, as could happen before: nobody's, as
+-- unassign_leaver would have made them
+update public.tasks t set assignee = null
+where t.assignee is not null
+  and not exists (select 1 from public.list_members m where m.list_id = t.list_id and m.user_id = t.assignee);
+
 -- ---- A notice for each task given to someone by someone else, made once for each change
 -- (for the statement, not each row). The reminders function is woken at once, unless the
 -- person was told in the last minute: then the next minute's run tells them of it all.
-
-drop trigger tell_assignee on public.tasks;
 
 create or replace function public.tell_assignee() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -52,6 +62,11 @@ declare
   given uuid[];
 begin
   if tg_op = 'UPDATE' then
+    -- Most changes aren't to who a task is for
+    if not exists (select 1 from new_rows n join old_rows o on o.list_id = n.list_id and o.id = n.id
+                   where n.assignee is distinct from o.assignee) then
+      return null;
+    end if;
     -- Given to someone else, or nobody, before its notice went: that notice goes
     delete from public.assign_notices a
     using new_rows n join old_rows o on o.list_id = n.list_id and o.id = n.id
@@ -91,7 +106,8 @@ create trigger tell_assignee_update after update on public.tasks
 
 -- ---- The notices to send: everything waiting for up to how_many people not told in the
 -- last minute (one run at a time, so nobody is told twice in it), one for each list and
--- person who gave them, naming the newest task and how many there are (tasks). For every
+-- person who gave them, naming the newest task and how many there are (tasks; task_id is
+-- the newest's id here, which stays the same once their Google list has it). For every
 -- device of the person's that takes reminders, as before: none if they've turned reminders
 -- off, and one is dropped if its task has since been given to someone else, done or
 -- deleted, if it's more than ten minutes old, or if the person has left the list. Notices
@@ -103,7 +119,7 @@ drop function public.claim_assign_notices(integer);
 
 create function public.claim_assign_notices(how_many integer default 20)
 returns table (notice bigint, device uuid, kind text, address text, keys jsonb, title text, list_title text, by_name text, list text, task text,
-               by_user uuid, tasks integer)
+               by_user uuid, tasks integer, task_id text)
 language plpgsql volatile security definer set search_path = '' as $$
 #variable_conflict use_column
 declare taken bigint[];
@@ -142,7 +158,7 @@ begin
            coalesce(u.raw_user_meta_data->>'full_name', u.raw_user_meta_data->>'name', ''),
            case when gc.tasklist is not null and gc.wanted and gc.state = 'on' then gc.tasklist else 'cloud:' || g.list_id::text end,
            case when gc.tasklist is not null and gc.wanted and gc.state = 'on' then ct.google_id else s.task_id end,
-           g.by_user, g.many
+           g.by_user, g.many, s.task_id
     from together g
     join still s on s.id = g.newest
     join public.lists l on l.id = g.list_id
