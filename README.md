@@ -143,7 +143,7 @@ to delete anything once that time is up, or when the page closes.
 | File | What it does |
 | --- | --- |
 | `index.html`, `style.css` | The page. On the website it starts as Tab & Tick's home page (`#home`) until you log in |
-| `site.css`, `privacy/`, `terms/`, `support/`, `img/` | The website's own pages, and the home page's styles and video; not in the extension |
+| `site.css`, `privacy/`, `terms/`, `support/`, `it-admins/`, `img/` | The website's own pages, and the home page's styles and video; not in the extension |
 | `siri/` | The Siri shortcut, and how to set it up. `tools/make-shortcut.py` makes and signs the shortcut, on a Mac signed in to iCloud; its signature lasts until December 2027, so make it again before then |
 | `auth.js` | Signing in, as a website or as an extension |
 | `tasks.js` | Lists, tasks, and everything that talks to Google Tasks |
@@ -216,9 +216,9 @@ dashboard, before tagging.
 
 Pushes to `main` are published by GitHub Pages at https://tabandtick.com (the `CNAME`
 file; DNS is at Squarespace). This repo is the organisation's Pages site, so
-tabandtick.github.io also redirects there. The home page, privacy, terms and support
-pages are here too: `tabandtick.com` is the home page until you log in, then the app,
-and the parts marked `<!-- site -->` in `index.html` are left out of the extension.
+tabandtick.github.io also redirects there. The home page, privacy, terms, support and
+IT admins' pages are here too: `tabandtick.com` is the home page until you log in, then
+the app, and the parts marked `<!-- site -->` in `index.html` are left out of the extension.
 `app/` only sends the app's old address (`/app/`, which old share links use) on to `/`.
 Links to shared lists are `tabandtick.com/join/#list=<id>`. On a phone with the iPhone
 or Android app, they open the app: `.well-known/` says the app may (Apple's
