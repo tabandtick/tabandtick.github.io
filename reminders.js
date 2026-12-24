@@ -1,6 +1,10 @@
 // ---- Reminders: on the day a task is due, at 9:00 unless you choose another time, as
 // Google's own apps do. They're on to start with, and can be turned off or moved in
-// Reminders, in the account menu; the choice is the account's, on every device.
+// Reminders, in the account menu; the choice is the account's, on every device. Being told
+// when someone assigns you a task in a shared list has a switch of its own there, on to
+// start with: either can be on without the other. Both come to the same phones and
+// browsers, so this device says it takes them whichever is on, and nothing here stops it
+// taking them but logging out (forget).
 //
 // Tab & Tick's server sends them (supabase/functions/_shared/reminders.ts), reading what's
 // due from Google Tasks then, to each phone and browser that's said it takes them, at
@@ -18,11 +22,13 @@
 //                           (cloud.signOut), and it takes no more for that account
 //   reminders.forget(email, last)  logging out of that account here (last: of the last one)
 //   reminders.show()        the Reminders dialog
+//   reminders.choice()      the account's choice, as last known here (see choice)
 //   reminders.saw(copy)     (in the extension) the account's tasks as kept (see kept)
 var reminders = (function() {
   // The server's public key, which browsers' push services check its messages against
   var VAPID = 'BLfZfgHI-4pZ6tHJ-Eej1XBQiQ6QainiXVaSRRpfkSzmNGZ2QmlusMpYtm-MXKngVO3xmU5uHrIBVdecB-SA-Qo';
   var ASK = 'Get a reminder on the day a task is due?';
+  var ASK_TOLD = 'Get a notification when someone assigns you a task?';
   var app = null;      // the phone app's { kind, token }
   var here = null;     // { kind, address }, as last said to the server
   var allowed = true;  // whether the server may read the account's tasks, as it last said
@@ -30,10 +36,18 @@ var reminders = (function() {
 
   function choiceKey(email) { return 'tabandtick-reminders:' + (email || currentAccount()); }
 
-  // The account's choice, as last known here: { on, at } (minutes after midnight)
+  // The account's choice, as last known here: { on, at, assigned } (at: minutes after
+  // midnight; assigned: whether to be told when someone assigns you a task, there only once
+  // the server has said, as one from before …_assign_notices_switch.sql doesn't know it)
   function choice(value) {
     var c = stored(choiceKey(), value);
     return c && typeof c.at === 'number' ? c : { on: true, at: 540 };
+  }
+
+  // Whether being told when someone assigns you a task is on, and shows (see showChoice):
+  // if it's hidden, only reminders count here
+  function toldHere(c) {
+    return !extension && c.assigned === true && inShared();
   }
 
   function zone() {
@@ -51,7 +65,7 @@ var reminders = (function() {
     if (body.device) here = { kind: body.device.kind, address: body.device.address };
     cloud.reminders(email, body, function(answer) {
       if (answer && email === currentAccount()) {
-        choice({ on: answer.on, at: answer.at });
+        choice({ on: answer.on, at: answer.at, assigned: answer.assigned });
         allowed = answer.allowed !== false;
         showChoice();
       }
@@ -99,14 +113,21 @@ var reminders = (function() {
   }
 
   // Once, in a browser that's never been asked: a message to turn them on, as a browser
-  // only asks for permission when you click something
+  // only asks for permission when you click something. With reminders off, it's asked for
+  // being told of tasks given to you, if that's on and you're in a shared list (not in the
+  // extension, which isn't told: only phones and browsers are).
   function askOnce() {
-    if (!choice().on || stored('tabandtick-reminders-asked')) return;
+    var c = choice();
+    if (!(c.on || toldHere(c)) || stored('tabandtick-reminders-asked')) return;
     if (extension ? !chrome.permissions : !(canPush() && Notification.permission === 'default')) return;
     if (extension && notificationsAllowed === true) return;
     if (extension && notificationsAllowed === null) return checkExtension(askOnce);
     stored('tabandtick-reminders-asked', true);
-    showMessage(ASK, 'Turn on', turnOnHere, 30000);
+    showMessage(c.on ? ASK : ASK_TOLD, 'Turn on', turnOnHere, 30000);
+  }
+
+  function inShared() {
+    return !!(window.anyShared && anyShared());
   }
 
   // The extension may show notifications only once you've said so (optional_permissions)
@@ -119,7 +140,8 @@ var reminders = (function() {
     });
   }
 
-  // From a click: lets this browser show them, and says so to the server
+  // From a click: lets this browser show them, and says so to the server. If neither
+  // switch is on (as shown), that's taken to mean reminders.
   function turnOnHere(then) {
     if (extension) {
       return chrome.permissions.request({ permissions: ['notifications'] }, function(yes) {
@@ -132,7 +154,7 @@ var reminders = (function() {
     if (!canPush()) return;
     Notification.requestPermission().then(function(answer) {
       if (answer !== 'granted') return showHere();
-      if (!choice().on) setChoice(true, choice().at);
+      if (!choice().on && !toldHere(choice())) setChoice(true, choice().at);
       browserDevice(function(device) {
         if (device) tell({ device: $.extend(device, { zone: zone() }) }, afterTold);
         showHere();
@@ -154,10 +176,18 @@ var reminders = (function() {
   }
 
   function setChoice(on, at) {
-    choice({ on: on, at: at });
+    choice($.extend(choice(), { on: on, at: at }));
     showChoice();
     if (extension) return saveForExtension();
     tell({ on: on, at: at });
+  }
+
+  // Being told when someone assigns you a task: the server's to know (the extension isn't
+  // told, and doesn't show the switch)
+  function setTold(assigned) {
+    choice($.extend(choice(), { assigned: assigned }));
+    showChoice();
+    tell({ assigned: assigned });
   }
 
   // The server's told by logging out (here()). In the extension, that account's tasks go;
@@ -183,12 +213,16 @@ var reminders = (function() {
     return ('0' + Math.floor(at / 60)).slice(-2) + ':' + ('0' + at % 60).slice(-2);
   }
 
+  // The switch for being told of tasks given to you shows once the server has said it has
+  // one, and while you're in a shared list
   function showChoice() {
     var c = choice(), dialog = $('#reminders');
     dialog.find('.reminders-on').prop('checked', c.on);
     var time = dialog.find('.reminders-at');
     if (!time.is(':focus')) time.val(hhmm(c.at));
     time.prop('disabled', !c.on);
+    dialog.find('.reminders-assigned').prop('checked', c.assigned === true);
+    dialog.find('.reminders-told').prop('hidden', extension || typeof c.assigned !== 'boolean' || !inShared());
     $('#reminders-button .reminders-when').text(c.on ? hhmm(c.at) : 'Off');
   }
 
@@ -199,7 +233,7 @@ var reminders = (function() {
       say.text(text);
       if (label) button.text(label).show().on('click', action);
     }
-    if (!allowed && !extension) return offer('Tab & Tick needs your permission to see which tasks are due.', auth.allowServer ? 'Allow' : '', allowNow);
+    if (!allowed && !extension && choice().on) return offer('Tab & Tick needs your permission to see which tasks are due.', auth.allowServer ? 'Allow' : '', allowNow);
     if (inApp) {
       return offer(app ? 'This device gets them.' : inApp.reminds ? 'To get them on this phone, allow notifications for Tab & Tick in its settings.'
         : 'To get them on this phone, update Tab & Tick’s app.');
@@ -224,6 +258,7 @@ var reminders = (function() {
     showChoice();
     showHere();
     dialog.find('.reminders-on').off('change').on('change', function() { setChoice(this.checked, choice().at); });
+    dialog.find('.reminders-assigned').off('change').on('change', function() { setTold(this.checked); });
     dialog.find('.reminders-at').off('change').on('change', function() {
       var m = /^(\d\d):(\d\d)/.exec(this.value);
       if (m) setChoice(choice().on, +m[1] * 60 + +m[2]);
@@ -259,7 +294,7 @@ var reminders = (function() {
       chrome.storage.local.get('reminderTasks', function(got) {
         var all = (got && got.reminderTasks) || {};
         if (savedFor) all[savedFor.email] = savedFor.due;
-        chrome.storage.local.set({ reminderTasks: all, reminderChoice: choice() });
+        chrome.storage.local.set({ reminderTasks: all, reminderChoice: { on: choice().on, at: choice().at } }); // reminders only
       });
     } catch (e) { /* not there */ }
   }

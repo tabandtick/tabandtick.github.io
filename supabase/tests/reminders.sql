@@ -23,11 +23,13 @@ insert into auth.identities (provider_id, user_id, identity_data, provider, last
   ('g-rem1', 'b0000000-0000-0000-0000-000000000001', '{"sub":"g-rem1"}', 'google', now(), now(), now());
 
 -- One: due now in Tokyo, and in a zone that doesn't exist. Two: turned off. Three: due in
--- an hour, unless it's near midnight there, when an hour ago (too late is two hours)
-insert into public.reminder_settings (user_id, turned_on, at_minute) values
-  ('b0000000-0000-0000-0000-000000000001', true, pg_temp.now_in('Asia/Tokyo')),
-  ('b0000000-0000-0000-0000-000000000002', false, pg_temp.now_in('Europe/London')),
-  ('b0000000-0000-0000-0000-000000000003', true, case when pg_temp.now_in('Europe/London') < 1380 then pg_temp.now_in('Europe/London') + 60 else 0 end);
+-- an hour, unless it's near midnight there, when an hour ago (too late is two hours).
+-- Being told of tasks given to you has a switch of its own (…_assign_notices_switch.sql),
+-- which reminders don't follow: One has turned it off, Two hasn't.
+insert into public.reminder_settings (user_id, turned_on, at_minute, tell_assigned) values
+  ('b0000000-0000-0000-0000-000000000001', true, pg_temp.now_in('Asia/Tokyo'), false),
+  ('b0000000-0000-0000-0000-000000000002', false, pg_temp.now_in('Europe/London'), true),
+  ('b0000000-0000-0000-0000-000000000003', true, case when pg_temp.now_in('Europe/London') < 1380 then pg_temp.now_in('Europe/London') + 60 else 0 end, true);
 insert into public.reminder_devices (user_id, kind, address, time_zone) values
   ('b0000000-0000-0000-0000-000000000001', 'ios', 'phone-tokyo', 'Asia/Tokyo'),
   ('b0000000-0000-0000-0000-000000000001', 'web', 'https://fcm.googleapis.com/x', 'Not/AZone'),
@@ -37,6 +39,9 @@ insert into public.reminder_devices (user_id, kind, address, time_zone) values
 create temp table got as select * from public.claim_reminders(50);
 select pg_temp.check((select array_agg(address) from got) = array['phone-tokyo'], 'only the device whose time has come, there, and is turned on');
 select pg_temp.check((select day from got) = (now() at time zone 'Asia/Tokyo')::date and (select google_sub from got) = 'g-rem1', '...with its day there, and its Google account');
+select pg_temp.check(not exists (select 1 from got where address = 'phone-off')
+  and exists (select 1 from public.reminder_settings where user_id = 'b0000000-0000-0000-0000-000000000001' and not tell_assigned),
+  'reminders follow their own switch alone: on with being told of given tasks off, and off with it on');
 select pg_temp.check(not exists (select 1 from public.claim_reminders(50)), 'once a day: the next run takes none');
 
 update public.reminder_devices set sent_on = null where address = 'phone-tokyo';
@@ -72,6 +77,7 @@ end $$;
 reset role;
 create temp table timed as select * from public.claim_task_reminders(50);
 select pg_temp.check((select array_agg(task || ' ' || address) from timed) = array['task-now phone-tokyo'], 'only the task whose time has come, on the device where it has (not in a zone that isn''t one)');
+select pg_temp.check((select not tell_assigned from public.reminder_settings where user_id = 'b0000000-0000-0000-0000-000000000001'), '...whether or not being told of given tasks is on');
 select pg_temp.check((select day from timed) = (now() at time zone 'Asia/Tokyo')::date and (select google_sub from timed) = 'g-rem1' and (select tasklist from timed) = 'gl-1', '...with its day there, its list, and its Google account');
 select pg_temp.check(not exists (select 1 from public.claim_task_reminders(50)), 'once a day on each device');
 select pg_temp.check((select array_agg(t order by t) from public.timed_tasks('g-rem1') t) = array['task-later', 'task-now'], 'the account''s tasks with a time of their own, to leave out of the rest');

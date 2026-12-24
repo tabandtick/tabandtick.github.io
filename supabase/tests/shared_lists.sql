@@ -294,7 +294,8 @@ update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where 
 reset role;
 select pg_temp.minute_later();
 select pg_temp.check((select list || ' ' || task from public.claim_assign_notices()) = 'gl-sam-chores g-a1', 'with his Google list made, it opens there');
--- Given back before it's sent: not sent. Turned off reminders: not sent.
+-- Given back before it's sent: not sent. Turned off being told: not sent; turned off
+-- reminders alone: sent (…_assign_notices_switch.sql: each has a switch of its own).
 select pg_temp.minute_later();
 select pg_temp.be('alex');
 update public.tasks set assignee = null where id = 'a1';
@@ -303,12 +304,27 @@ update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000001' where 
 reset role;
 select pg_temp.check(not exists (select 1 from public.assign_notices), 'given to Alex himself before it''s sent: Sam''s notice goes at once');
 select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, '...and nobody is told');
-insert into public.reminder_settings (user_id, turned_on) values ('a0000000-0000-0000-0000-000000000002', false);
+insert into public.reminder_settings (user_id, turned_on, tell_assigned) values ('a0000000-0000-0000-0000-000000000002', true, false);
 select pg_temp.be('alex');
 update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
 reset role;
-select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'Sam has turned reminders off: not told');
+select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'Sam has turned off being told when he''s given a task: not told, though his reminders are on');
 select pg_temp.check((select count(*) from public.assign_notices) = 0, 'and the notice is gone');
+update public.reminder_settings set turned_on = false, tell_assigned = true where user_id = 'a0000000-0000-0000-0000-000000000002';
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = null where id = 'a1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+reset role;
+select pg_temp.check((select address || ' ' || title from public.claim_assign_notices()) = 'tok-sam Wash up', 'Sam has turned reminders off but not being told: told, on his phone');
+update public.reminder_settings set turned_on = false, tell_assigned = false where user_id = 'a0000000-0000-0000-0000-000000000002';
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = null where id = 'a1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
+reset role;
+select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'both off: not told');
+select pg_temp.check((select count(*) from public.reminder_devices where user_id = 'a0000000-0000-0000-0000-000000000002') = 1, '...and his phone is still kept, for when either is on again');
 -- Sam takes one himself, and isn't told of his own doing
 select pg_temp.be('alex');
 update public.tasks set assignee = null where id = 'a1';

@@ -700,7 +700,8 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   width: min(440px, calc(100vw - 32px));
 }
 
-/* Reminders: on or off, and when, for the account; and what this device does */
+/* Reminders: on or off, and when, for the account; being told of tasks given to you; and
+   what this device does */
 #reminders-button {
   display: flex;
   justify-content: space-between;
@@ -718,13 +719,15 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   gap: 8px 16px;
 }
 
-.reminders-choice label {
+.reminders-choice label,
+.reminders-told label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
-.reminders-on {
+.reminders-on,
+.reminders-assigned {
   width: 18px;
   height: 18px;
   margin: 0;
