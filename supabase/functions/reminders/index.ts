@@ -1,8 +1,8 @@
 // Reminders on the day a task is due: see _shared/reminders.ts.
 //
-// POST with x-reminders-key (the cron, every minute, and at once when a shared task is
-//   given to someone): tells people of tasks given to them, and sends what's due to every
-//   device whose time has come. Answers at once (202).
+// POST with x-reminders-key (the cron, every minute, and at once when shared tasks are
+//   given to someone not told in the last minute): tells people of tasks given to them,
+//   and sends what's due to every device whose time has come. Answers at once (202).
 // POST with a Tab & Tick session: this device takes reminders, or no longer does, and
 //   the account's choice (on or off, and when): { on, at }.
 //
@@ -16,6 +16,7 @@ import { type Device, type Message, sendAndroid, sendApple, sendWeb } from '../_
 import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 
 let key: string | null = null;
+const NOTICES_TIME = 20000; // ms: see sendNotices below
 
 function send(device: Device, message: Message) {
   const get = (name: string) => Deno.env.get(name) || '';
@@ -78,7 +79,9 @@ Deno.serve(async (req) => {
         send,
         until: Date.now() + 100000,
       };
-      later(sendNotices(deps).catch((error) => { console.error('notices', error); return { sent: 0, devices: 0 }; }).then((told) => {
+      // Telling people of tasks given to them has a time of its own, so reminders on their
+      // day are never kept waiting by it
+      later(sendNotices({ ...deps, until: Date.now() + NOTICES_TIME }).catch((error) => { console.error('notices', error); return { sent: 0, devices: 0 }; }).then((told) => {
         if (told.devices) console.log('assigned', told);
         return sendDue(deps);
       }).then(async (done) => {
