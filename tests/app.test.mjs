@@ -3181,7 +3181,7 @@ await js(`var realFetch = window.fetch;
   tasksLoaded = false; checkAuth(); true`);
 await wait(500);
 const ext = () => js(`({ lists: $('#lists .name').map(function() { return this.textContent; }).get().join(), me: $('#account-email').text(), others: $('#other-accounts .other-account').map(function() { return $(this).attr('data-email'); }).get() })`);
-check('the extension’s sign-in screen (#welcome, which it keeps) links to the page for IT admins too, in a new tab', await js(`$('#welcome .admin-help a').map(function() { return this.href + ' ' + this.target; }).get()`),
+check('the sign-in screen the extension shows (#welcome) links to the page for IT admins too, in a new tab', await js(`$('#welcome .admin-help a').map(function() { return this.href + ' ' + this.target; }).get()`),
   ['https://tabandtick.com/it-admins/ _blank']);
 check('the extension signs in with Chrome’s account, without asking', [await ext(), await js('chromeCalls.every(function(c) { return c.indexOf("silent") === 0; })')], [{ lists: 'main’s list', me: 'main@example.com', others: [] }, true]);
 check('and offers to add another, and to share', await js(`[$('body').hasClass('can-switch'), $('body').hasClass('can-share')]`), [true, true]);
