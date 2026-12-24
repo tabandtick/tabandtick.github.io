@@ -746,6 +746,7 @@ function settleSwipe(s, go) {
 		if (!go) return;
 		var id = s.lists[s.by], card = cardFor(id)[0];
 		if (!card) return; // gone meanwhile
+		if ($('#list-tabs .tab.on').attr('data-list') !== s.from) return; // another one chosen meanwhile
 		chooseTab(id);
 		var top = card.getBoundingClientRect().top;
 		if (top < 0) window.scrollBy(0, top - 8);
@@ -1511,7 +1512,11 @@ $(document).ready(function() {
 	var cards = document.getElementById('cards');
 	cards.addEventListener('touchstart', function(event) {
 		if (settling) settling(); // the last one, at once
-		var t = event.touches[0], typing = $(event.target).closest('input, textarea').is(document.activeElement);
+		if (swipe && swipe.cur) { // one under way: back, for a second finger, or if its end never came
+			settleSwipe(swipe, false);
+			if (event.touches.length === 1 && settling) settling(); // a new one: at once
+		}
+		var t = event.touches[0], typing = $(event.target).closest('input:not([type=checkbox]), textarea').is(document.activeElement);
 		swipe = event.touches.length === 1 && phone.matches && !typing && !taskPage.shown() ? { x: t.clientX, y: t.clientY, at: event.timeStamp, v: 0 } : null;
 	}, { passive: true });
 	cards.addEventListener('touchmove', function(event) {
@@ -1542,6 +1547,10 @@ $(document).ready(function() {
 	}
 	cards.addEventListener('touchend', letGoSwipe, { passive: true });
 	cards.addEventListener('touchcancel', letGoSwipe, { passive: true });
+	// A tap or key while one settles (+, Create, a tab) ends it at once, to act on the list it ends on
+	['pointerdown', 'keydown'].forEach(function(type) {
+		document.addEventListener(type, function() { if (settling) settling(); }, true);
+	});
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
 	}, true);
