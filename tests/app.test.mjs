@@ -2338,15 +2338,18 @@ check('...and with its top just under the top of the screen, it comes in 8px dow
 // Scrolled far down a long list, to a short one: the page can't stay scrolled that far once
 // it's chosen. So as it settles, the page scrolls up with the list, the tabs coming back into
 // sight, to where they'll be, rather than the list and the tabs jumping there at the end.
-await js(`cardFor('L2').css('padding-bottom', ''); chooseTab('L1'); window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY + 1200); true`);
+// (Its completed tasks are put aside, so it's shorter than the screen.)
+await js(`window.keptDone2 = cardFor('L2').find('.done-list').children().detach(); refreshRows(); cardFor('L2').css('padding-bottom', ''); chooseTab('L1');
+  window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY + 1200); true`);
 await wait(100);
 {
   const tops = await swipeFrames(-200, `[Math.round(cardFor('L2')[0].getBoundingClientRect().top), Math.round($('#list-tabs')[0].getBoundingClientRect().top)]`, { at: 400 });
-  check('scrolled far down, to a short list: it comes in at the top of the screen, and ends lower, with the tabs in sight', [tops.moved[0], tops.letGo[0], await onTab(),
-    tops.settled[0] > 8 && tops.settled[1] >= 0], [8, 8, ['L2', 'L2'], true]);
+  check('scrolled far down, to a short list: it comes in at the top of the screen, and ends lower, with the tabs in sight, the page scrolled as far as it goes', [tops.moved[0], tops.letGo[0], await onTab(),
+    tops.settled[0] > 8 && tops.settled[1] >= 0, await js(`Math.round(scrollY) >= document.documentElement.scrollHeight - innerHeight - 1`)], [8, 8, ['L2', 'L2'], true, true]);
   const smooth = stillAtEnd(tops, 0) && stillAtEnd(tops, 1) && tops.frames.length > 3
     && tops.frames.every((t, i, all) => i === 0 || (t[0] >= all[i - 1][0] - 1 && t[1] >= all[i - 1][1])); // (the page scrolls by whole pixels)
   check('...getting there as it settles, the tabs coming down with it: nothing jumps at the end', smooth || { letGo: tops.letGo, frames: tops.frames, settled: tops.settled }, true);
+  await js(`cardFor('L2').find('.done-list').append(keptDone2); refreshRows(); true`);
 }
 await js(`cardFor('L1').add(cardFor('L2')).css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
