@@ -1168,20 +1168,39 @@ var shared = (function() {
   function assign(listId, taskId, user, done, failed) {
     var hub = hubOf(listId), f = hub && known[hub];
     if (!f || !f.tasks || !client()) return later(failed, 401);
-    var cloud = isCloud(listId), id = cloud ? taskId : f.hubIds && f.hubIds[taskId], task = id && f.tasks[id];
-    if (!task) return later(failed, 409);
-    var was = task.assignee;
-    if (user) task.assignee = user;
-    else delete task.assignee;
-    if (cloud) { // in order with the rest
-      save(f, { task: id, update: { assignee: user || null } });
+    if (isCloud(listId)) {
+      if (!f.tasks[taskId]) return later(failed, 409);
+      setAssignee(f, taskId, user);
+      save(f, { task: taskId, update: { assignee: user || null } }); // in order with the rest
       return later(done);
     }
+    if (!f.hubIds) return later(failed, 409);
+    if (f.hubIds[taskId]) return assignOnServer(f, f.hubIds[taskId], user, done, failed);
+    // Not known when the list was shown: one someone else added since, which the sync
+    // may well have brought to your Google list by now (see annotate)
+    answer(db.from('google_copy_tasks').select('task_id,google_id').eq('list_id', f.id).eq('user_id', me).eq('google_id', taskId), function(rows) {
+      var r = rows && rows[0];
+      if (!r || !r.task_id) return failed(409);
+      f.hubIds[r.google_id] = r.task_id;
+      if (f.googleIds) f.googleIds[r.task_id] = r.google_id;
+      assignOnServer(f, r.task_id, user, done, failed);
+    }, failed);
+  }
+
+  function assignOnServer(f, id, user, done, failed) {
+    var task = f.tasks[id], was = task && task.assignee;
+    setAssignee(f, id, user);
     answer(db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id), function() { done(); }, function(status) {
-      if (was) task.assignee = was;
-      else delete task.assignee;
+      setAssignee(f, id, was);
       failed(status);
     });
+  }
+
+  function setAssignee(f, id, user) {
+    var task = f.tasks[id];
+    if (!task) return; // not heard of yet: it comes with who it's for
+    if (user) task.assignee = user;
+    else delete task.assignee;
   }
 
   // The person with that user id in a list, if known.
