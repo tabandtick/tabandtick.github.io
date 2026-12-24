@@ -993,15 +993,28 @@ function showTabs() {
   showTabCounts();
   showAssigned();
   var on = $('#list-tabs .tab.on')[0];
-  if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (on) scrollToTab(on);
   shared.showing(); // a shared list on screen, or no longer
 }
+
+// Brings a tab into sight along the tabs, as scrollIntoView would, but only by scrolling
+// them sideways: scrollIntoView also scrolls the page to them, which jumps when it's
+// scrolled down a list. One wider than the tabs shows its start.
+function scrollToTab(tab) {
+  var strip = tab.parentNode, box = strip.getBoundingClientRect(), at = tab.getBoundingClientRect();
+  if (at.left < box.left || at.width > box.width) strip.scrollLeft += at.left - box.left;
+  else if (at.right > box.right) strip.scrollLeft += at.right - box.right;
+}
+
+// While a swipe to another list settles, that list: the counts are as if it's chosen
+// already (see settleSwipe)
+var tabComing = null;
 
 // On a phone, each other list's tab says how many open tasks it has, as in Google's app
 // (see updateToDoCount); not the one shown, nor one with none.
 function showTabCounts() {
   $('#list-tabs .tab[data-list]').each(function() {
-    var tab = $(this), list = findList(tab.attr('data-list')), n = !tab.hasClass('on') && list && list.count;
+    var tab = $(this), id = tab.attr('data-list'), list = findList(id), n = !(tabComing ? id === tabComing : tab.hasClass('on')) && list && list.count;
     tab.find('.tab-count').toggle(!!n).empty().append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
   });
 }
