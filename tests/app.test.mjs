@@ -2231,8 +2231,42 @@ const scrolled = await js('scrollY > 0');
 const peekTop = await swipeAcross(-200, 0, { at: 400, during: `Math.round(cardFor('L2')[0].getBoundingClientRect().top)` });
 check('scrolled down, the next list comes in from its top, at the top of the screen, and stays in sight', [scrolled, peekTop, await onTab(),
   await js(`(function(t) { return t >= 0 && t < 200; })(cardFor('L2')[0].getBoundingClientRect().top)`)], [true, 8, ['L2', 'L2'], true]);
-await js(`cardFor('L1').css('padding-bottom', ''); window.scrollTo(0, 0); true`);
+// Swiped to a list as long, it stays where it came in: the page doesn't jump up to the tabs
+// above it (see scrollToTab), nor move at all with the list's top in sight
+await js(`cardFor('L2').css('padding-bottom', '1500px'); chooseTab('L1'); window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY + 100); true`);
+await wait(100);
+const deepTop = await swipeAcross(-200, 0, { at: 400, during: `Math.round(cardFor('L2')[0].getBoundingClientRect().top)` });
+check('scrolled down, to a list as long, it stays where it came in, at the top of the screen: the page doesn’t jump up to the tabs', [deepTop, await onTab(),
+  await js(`[Math.round(cardFor('L2')[0].getBoundingClientRect().top), Math.round($('#list-tabs')[0].getBoundingClientRect().bottom) <= 0]`)], [8, ['L2', 'L2'], [8, true]]);
+await js(`chooseTab('L1'); window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY - 20); true`);
+await wait(100);
+const nearTop = await js(`[Math.round(scrollY), $('#list-tabs')[0].getBoundingClientRect().top < 0]`);
+await swipeAcross(-200, 0, { at: 400 });
+check('...and with the list’s top in sight but the tabs not quite, the page doesn’t move', [nearTop[1], await onTab(),
+  await js(`[Math.round(scrollY), Math.round(cardFor('L2')[0].getBoundingClientRect().top)]`)], [true, ['L2', 'L2'], [nearTop[0], 20]]);
+await js(`cardFor('L1').add(cardFor('L2')).css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
+// Choosing a list changes the tabs' counts: its own goes, and the one left gets one, so its
+// tab moves along and is narrower. The line still ends on that tab's own line, not where
+// the tab was before.
+await js(`cardFor('L1').find('.claire').append(taskRow({ id: 'q1', title: 'Quinces', status: 'needsAction' })); refreshRows();
+  window.lineEnds = []; window.lineWatch = new MutationObserver(function(seen) { seen.forEach(function(m) { $(m.removedNodes).filter('.tab-line').each(function() {
+    lineEnds.push([new DOMMatrix(this.style.transform).m41, parseFloat(this.style.width)]); }); }); });
+  lineWatch.observe($('#list-tabs')[0], { childList: true }); true`);
+const lineEnded = async () => { // true, or where the line ended and the tab's own line is, along the tabs
+  const [end, own] = await js(`[lineEnds.pop() || null, (function() {
+    var tab = $('#list-tabs .tab.on')[0], strip = $('#list-tabs')[0], at = tab.getBoundingClientRect(), line = getComputedStyle(tab, '::after');
+    return [at.left - strip.getBoundingClientRect().left + strip.scrollLeft + parseFloat(line.left), at.width - parseFloat(line.left) - parseFloat(line.right)];
+  })()]`);
+  return (!!end && Math.abs(end[0] - own[0]) <= 1 && Math.abs(end[1] - own[1]) <= 1) || [end, own];
+};
+const countsFirst = await tabCounts();
+await swipeAcross(-200);
+const endsThere = [await tabCounts(), await lineEnded()];
+await swipeAcross(200);
+const endsBack = [await tabCounts(), await lineEnded()];
+check('the line ends on its tab’s own line, though the tabs’ counts change as it’s chosen, both ways', [countsFirst, ...endsThere, ...endsBack], ['L1:- L2:2', 'L1:1 L2:-', true, 'L1:- L2:2', true]);
+await js(`lineWatch.disconnect(); $('#q1').parent().remove(); refreshRows(); true`);
 const leftovers = () => js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping'),
   $('#list-tabs .tab-line, #list-tabs .going, #list-tabs .coming').length, $('#list-tabs').hasClass('sliding')]`);
 const swipeSettled = async () => { for (let i = 0; i < 30 && await js(`$('body').hasClass('swiping')`); i++) await wait(50); await wait(50); };
