@@ -33,6 +33,12 @@ begin
   raise notice 'ok: % (nothing changed)', what;
 end $$;
 
+-- A minute on, for claim_assign_notices, which tells each person at most once a minute (the
+-- test is one transaction, so now() doesn't move)
+create function pg_temp.minute_later() returns void language sql as $$
+  update public.assign_notices_sent set sent_at = sent_at - interval '1 minute';
+$$;
+
 grant execute on all functions in schema pg_temp to authenticated;
 
 insert into auth.users (id, email, raw_user_meta_data, aud, role) values
@@ -283,14 +289,17 @@ select pg_temp.be('alex');
 update public.tasks set assignee = null where id = 'a1';
 update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
 reset role;
+select pg_temp.minute_later();
 select pg_temp.check((select list || ' ' || task from public.claim_assign_notices()) = 'gl-sam-chores g-a1', 'with his Google list made, it opens there');
 -- Given back before it's sent: not sent. Turned off reminders: not sent.
+select pg_temp.minute_later();
 select pg_temp.be('alex');
 update public.tasks set assignee = null where id = 'a1';
 update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
 update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000001' where id = 'a1';
 reset role;
-select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, 'given to Alex himself before it''s sent: nobody is told');
+select pg_temp.check(not exists (select 1 from public.assign_notices), 'given to Alex himself before it''s sent: Sam''s notice goes at once');
+select pg_temp.check((select count(*) from public.claim_assign_notices()) = 0, '...and nobody is told');
 insert into public.reminder_settings (user_id, turned_on) values ('a0000000-0000-0000-0000-000000000002', false);
 select pg_temp.be('alex');
 update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'a1';
@@ -307,6 +316,86 @@ update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where 
 select pg_temp.check((select count(*) from public.tasks where id = 'a1' and assignee = 'a0000000-0000-0000-0000-000000000002') = 1, 'Sam can see it''s his');
 reset role;
 select pg_temp.check((select count(*) from public.assign_notices) = 0, 'nobody is told of what they did themselves');
+
+-- ---- Not a flood (…_assign_notice_limits.sql): tasks given together go as one push, and
+-- wake the function once; nobody is told more than once a minute; a task given on before
+-- its notice went takes the notice with it; a notice that can't go anywhere doesn't stop
+-- the next; and someone can't leave just as they're given a task and keep it.
+-- (wake_reminders asks the function through pg_net: here the asking is counted instead)
+create temp table woken (at timestamptz);
+create or replace function public.wake_reminders() returns void language sql security definer set search_path = '' as $$
+  insert into pg_temp.woken values (now());
+$$;
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+insert into public.tasks (list_id, id, title) select 'c0000000-0000-0000-0000-000000000001', 'm' || i, 'Chore ' || i from generate_series(1, 5) i;
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where list_id = 'c0000000-0000-0000-0000-000000000001' and id like 'm_';
+reset role;
+select pg_temp.check((select count(*) from public.assign_notices where user_id = 'a0000000-0000-0000-0000-000000000002') = 5
+  and (select count(*) from pg_temp.woken) = 1, 'Alex gives Sam five chores in one go: five notices, and the function is woken once');
+create temp table together as select * from public.claim_assign_notices();
+select pg_temp.check((select count(*) from together) = 1 and (select tasks from together) = 5 and (select title from together) like 'Chore _'
+  and (select address || ' ' || by_name || ' ' || list from together) = 'tok-sam Alex gl-sam-chores', '...but one push on Sam''s phone, for all five');
+
+select pg_temp.be('alex');
+update public.tasks set assignee = null where id = 'm1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'm1';
+update public.tasks set assignee = null where id = 'm1';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'm1';
+reset role;
+select pg_temp.check((select count(*) from public.assign_notices) = 1 and (select count(*) from pg_temp.woken) = 1,
+  'Chore 1 given back and forth: one notice, and the function isn''t woken again, as Sam was told just now');
+select pg_temp.check(not exists (select 1 from public.claim_assign_notices()), '...nor is Sam told again within the minute');
+select pg_temp.minute_later();
+select pg_temp.check((select tasks || ' ' || title from public.claim_assign_notices()) = '1 Chore 1', 'a minute on, he''s told of it, once');
+
+-- Kit joins Chores, with no phone or browser that takes reminders
+insert into auth.users (id, email, raw_user_meta_data, aud, role) values
+  ('a0000000-0000-0000-0000-000000000006', 'kit@example.com', '{"full_name":"Kit"}', 'authenticated', 'authenticated');
+insert into public.list_members (list_id, email, user_id) values ('c0000000-0000-0000-0000-000000000001', 'kit@example.com', 'a0000000-0000-0000-0000-000000000006');
+select pg_temp.check((select xmax::text from public.list_members where list_id = 'c0000000-0000-0000-0000-000000000001'
+  and user_id = 'a0000000-0000-0000-0000-000000000006') = '0', 'Kit joins Chores');
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000006' where id = 'm2';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'm2';
+reset role;
+select pg_temp.check((select array_agg(user_id) from public.assign_notices) = array['a0000000-0000-0000-0000-000000000002'::uuid],
+  'Chore 2 given to Kit, then on to Sam before Kit was told: only Sam''s notice is left');
+-- Giving a task locks its person's place in the list till that's saved, so they can't leave
+-- meanwhile and keep it: another session's leaving waits. Here, the lock shows on the row.
+select pg_temp.check((select xmax::text from public.list_members where list_id = 'c0000000-0000-0000-0000-000000000001'
+  and user_id = 'a0000000-0000-0000-0000-000000000006') = (pg_current_xact_id()::text::bigint % 4294967296)::text,
+  'giving Kit Chore 2 locked Kit''s place in Chores till it was saved');
+select pg_temp.check((select title from public.claim_assign_notices()) = 'Chore 2', 'Sam is told of Chore 2');
+
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000006' where id = 'm3';
+update public.tasks set assignee = null where id = 'm4';
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'm4';
+reset role;
+select pg_temp.check((select title from public.claim_assign_notices(1)) = 'Chore 4' and not exists (select 1 from public.assign_notices),
+  'one person at a time: Kit''s notice, which can''t go anywhere, is dropped, and Sam''s, after it, goes in the same claim');
+
+-- As could happen before: Kit leaves just as Chore 5 is given, and keeps it (here, by
+-- leaving without unassign_leaver). Kit isn't told, and Sam is reminded of it again.
+insert into public.reminder_devices (user_id, kind, address, time_zone) values ('a0000000-0000-0000-0000-000000000006', 'ios', 'phone-kit', 'Europe/London');
+insert into public.google_copy_tasks (list_id, user_id, task_id, google_id, base) values ('c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000002', 'm5', 'g-m5', '{}');
+select pg_temp.minute_later();
+select pg_temp.be('alex');
+update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000006' where id = 'm5';
+reset role;
+select pg_temp.check((select array_agg(x) from public.assigned_elsewhere('g-sam') x) = array['g-m5'], 'Sam isn''t reminded of Kit''s Chore 5');
+alter table public.list_members disable trigger unassign_leaver;
+delete from public.list_members where list_id = 'c0000000-0000-0000-0000-000000000001' and user_id = 'a0000000-0000-0000-0000-000000000006';
+alter table public.list_members enable trigger unassign_leaver;
+select pg_temp.check((select assignee from public.tasks where id = 'm5') = 'a0000000-0000-0000-0000-000000000006', '(Kit left, and Chore 5 is still Kit''s)');
+select pg_temp.check(not exists (select 1 from public.claim_assign_notices()) and not exists (select 1 from public.assign_notices), 'Kit, no longer in Chores, isn''t told of it');
+select pg_temp.check((select count(*) from public.assigned_elsewhere('g-sam')) = 0, '...and Sam is reminded of it again, as it''s nobody''s in the list');
+delete from public.google_copy_tasks where task_id = 'm5';
+delete from public.tasks where list_id = 'c0000000-0000-0000-0000-000000000001' and id like 'm_';
+delete from public.reminder_devices where user_id = 'a0000000-0000-0000-0000-000000000006';
 
 -- Reminders: Sam's copy of a task given to Alex is left out of Sam's
 select pg_temp.be('sam');

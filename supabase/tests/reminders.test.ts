@@ -5,7 +5,7 @@
 
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import { FakeGoogle } from './fake_google.ts';
-import { type Claimed, type ClaimedNotice, type ClaimedTask, type Deps, dueTasks, messagesFor, reminderRequest, sendDue, sendNotices, sendTimed } from '../functions/_shared/reminders.ts';
+import { type Claimed, type ClaimedNotice, type ClaimedTask, type Deps, dueTasks, messagesFor, noticeMessage, reminderRequest, sendDue, sendNotices, sendTimed } from '../functions/_shared/reminders.ts';
 import { b64url, type Device, encrypt, forgetPushTokens, fromB64url, type Message, sendAndroid, sendApple, sendWeb } from '../functions/_shared/push.ts';
 import { allLists } from '../functions/_shared/keys.ts';
 import { signOut } from '../functions/_shared/sign_out.ts';
@@ -133,9 +133,55 @@ Deno.test('someone given a task is told on each of their devices, once, by whom 
   d.send = (dev, message) => { messages.push(message); return send(dev, message); };
   assertEquals(await sendNotices(d), { sent: 2, devices: 3 });
   assertEquals(sent, ['phone: Wash up', 'old: Wash up', 'phone: A task']);
-  assertEquals(messages[0], { title: 'Wash up', body: 'Assigned to you by Alex · Chores', tag: 'assigned-1', list: 'gl-chores', task: 'g-a1' });
+  assertEquals({ ...messages[0], tag: '' }, { title: 'Wash up', body: 'Assigned to you by Alex · Chores', tag: '', list: 'gl-chores', task: 'g-a1' });
   assertEquals([messages[2].body, messages[2].list, messages[2].task], ['Assigned to you · Chores', 'cloud:c1', 'a2']);
   assertEquals(forgotten, ['dev-old']);
+  // Tagged by its task, so the same task told of again replaces it, and another doesn't
+  assert(/^assigned-[0-9a-f]{8}$/.test(messages[0].tag), messages[0].tag);
+  assertEquals(messages[1].tag, messages[0].tag);
+  assert(messages[2].tag !== messages[0].tag);
+  assertEquals(noticeMessage(notice(9, 'phone')).tag, messages[0].tag);
+});
+
+Deno.test('tasks given together go as one push, naming the newest and how many more, opening the list', async () => {
+  const { fake } = await account();
+  const { d, sent } = server(fake, []);
+  const group = (n: number, address: string, extra: Partial<ClaimedNotice> = {}): ClaimedNotice =>
+    ({ notice: n, device: 'dev-' + address, kind: 'ios', address, keys: null, title: 'Wash up', list_title: 'Food shop', by_name: 'Alex Morgan',
+      list: 'cloud:f1', task: 'a12', by_user: 'u-alex', tasks: 12, ...extra });
+  const claims = [[group(12, 'phone'), group(12, 'laptop'), group(15, 'phone', { list: 'cloud:f2', list_title: 'Chores', tasks: 2, title: 'Hoover' })]];
+  d.claimNotices = () => Promise.resolve(claims.shift() || []);
+  const messages: Message[] = [];
+  const send = d.send;
+  d.send = (dev, message) => { messages.push(message); return send(dev, message); };
+  assertEquals(await sendNotices(d), { sent: 3, devices: 3 });
+  assertEquals(sent, ['phone: Wash up and 11 more', 'laptop: Wash up and 11 more', 'phone: Hoover and 1 more']);
+  assertEquals({ ...messages[0], tag: '' }, { title: 'Wash up and 11 more', body: 'Assigned to you by Alex · Food shop', tag: '', list: 'cloud:f1', task: undefined });
+  // A later lot from Alex in Food shop replaces this one; Chores', or a single task's, doesn't
+  const later = noticeMessage(group(40, 'phone', { tasks: 3, title: 'Bread', task: 'a40' }));
+  assertEquals([later.title, later.tag], ['Bread and 2 more', messages[0].tag]);
+  assert(messages[2].tag !== messages[0].tag);
+  assert(noticeMessage(group(12, 'phone', { tasks: 1 })).tag !== messages[0].tag);
+  assertEquals(noticeMessage(group(12, 'phone', { title: 'x'.repeat(300) })).title.length, 150 + ' and 11 more'.length);
+  // As the claim was before (no tasks or by_user): one push for each task
+  const old = noticeMessage({ ...group(12, 'phone'), tasks: undefined, by_user: undefined });
+  assertEquals([old.title, old.task], ['Wash up', 'a12']);
+});
+
+Deno.test('notices are claimed until none are left, and not after their time is up', async () => {
+  const { fake } = await account();
+  const { d, sent } = server(fake, []);
+  const one = (n: number): ClaimedNotice =>
+    ({ notice: n, device: 'dev-' + n, kind: 'web', address: 'p' + n, keys: null, title: 'Task ' + n, list_title: '', by_name: '', list: 'cloud:c', task: 't' + n });
+  const asked: number[] = [];
+  const claims = [[one(1)], [one(2)], [], [one(3)]];
+  d.claimNotices = (n) => { asked.push(n); return Promise.resolve(claims.shift() || []); };
+  assertEquals(await sendNotices(d), { sent: 2, devices: 2 });
+  assertEquals([sent, asked], [['p1: Task 1', 'p2: Task 2'], [20, 20, 20]]); // an empty claim means nothing more to send
+  sent.length = 0;
+  d.until = Date.now() - 1;
+  assertEquals(await sendNotices(d), { sent: 0, devices: 0 });
+  assertEquals([sent, claims.length], [[], 1]);
 });
 
 Deno.test('a device that no longer takes them is forgotten; one that couldn’t be reached is tried again', async () => {

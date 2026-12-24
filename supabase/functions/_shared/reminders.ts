@@ -16,8 +16,13 @@ export type DueTask = { list: string; listTitle: string; task: string; title: st
 // A task with a time of its own, due on a device now: see task_reminders
 export type ClaimedTask = Device & { id: string; reminder: string; google_sub: string | null; tasklist: string; task: string; at_minute: number; day: string };
 
-// A shared task given to someone, to tell them of on a device of theirs: see assign_notices
-export type ClaimedNotice = Device & { notice: number; device: string; title: string; list_title: string; by_name: string; list: string; task: string | null };
+// Shared tasks given to someone, to tell them of on a device of theirs: see assign_notices.
+// tasks is how many the same person gave them in that list together (title is the newest's);
+// before …_assign_notice_limits.sql there was one for each task, and no by_user or tasks.
+export type ClaimedNotice = Device & {
+  notice: number; device: string; title: string; list_title: string; by_name: string; list: string; task: string | null;
+  by_user?: string | null; tasks?: number;
+};
 
 export type Deps = {
   claimTimed?: (howMany: number) => Promise<ClaimedTask[]>;
@@ -196,31 +201,50 @@ export async function sendTimed(d: Deps): Promise<{ sent: number; devices: numbe
   return { sent, devices };
 }
 
-// Tells each person given a task in a shared list, on each of their devices, once:
-// "Wash up", "Assigned to you by Alex · Chores". Not tried again: the task shows as theirs.
+// The same short name for the same thing (FNV-1a), for a push's tag: push services keep
+// tags short (a browser's Topic is at most 32 letters)
+function short(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, '0');
+}
+
+// What to send for a claimed notice: "Wash up", "Assigned to you by Alex · Chores"; for
+// several given together, "Wash up and 11 more", opening the list. Its tag is the task's,
+// or for several, the list's and the giver's, so a repeat replaces it rather than piling up.
+export function noticeMessage(c: ClaimedNotice): Message {
+  const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+  const title = (c.title || '').trim() || 'A task';
+  const by = (c.by_name || '').trim().split(/\s+/)[0];
+  const more = Math.max((c.tasks || 1) - 1, 0);
+  return {
+    title: more ? cut(title, 150) + ' and ' + more + ' more' : cut(title, 200),
+    body: 'Assigned to you' + (by ? ' by ' + cut(by, 60) : '') + (c.list_title ? ' · ' + cut(c.list_title, 100) : ''),
+    tag: 'assigned-' + short(c.list + (more ? ' by ' + (c.by_user || c.by_name || '') : ' ' + (c.task || c.notice))),
+    list: c.list, task: more ? undefined : c.task || undefined,
+  };
+}
+
+// Tells each person given tasks in a shared list, on each of their devices. The database
+// tells each person at most once a minute, and puts tasks given together as one
+// (claim_assign_notices). One that couldn't be sent is dropped, not tried again, as was
+// decided: the task shows as theirs in Tab & Tick all the same.
 export async function sendNotices(d: Deps): Promise<{ sent: number; devices: number }> {
   let sent = 0, devices = 0;
   if (!d.claimNotices) return { sent, devices };
-  const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   for (;;) {
     if (d.until && Date.now() > d.until) break;
-    const claimed = await d.claimNotices(50);
-    if (!claimed.length) break;
+    const claimed = await d.claimNotices(20);
+    if (!claimed.length) break; // nothing more to send: the claim goes on past any it can't
     devices += claimed.length;
-    const gone: string[] = [];
+    const gone = new Set<string>();
     for (const c of claimed) {
-      const title = (c.title || '').trim() || 'A task';
-      const by = (c.by_name || '').trim().split(/\s+/)[0];
-      const message: Message = {
-        title: cut(title, 200),
-        body: 'Assigned to you' + (by ? ' by ' + cut(by, 60) : '') + (c.list_title ? ' · ' + cut(c.list_title, 100) : ''),
-        tag: 'assigned-' + c.notice, list: c.list, task: c.task || undefined,
-      };
-      const outcome = await d.send({ kind: c.kind, address: c.address, keys: c.keys }, message).catch((error) => { console.error('notices send', error); return 'failed' as const; });
-      if (outcome === 'gone') gone.push(c.device);
+      if (gone.has(c.device)) continue;
+      const outcome = await d.send({ kind: c.kind, address: c.address, keys: c.keys }, noticeMessage(c)).catch((error) => { console.error('notices send', error); return 'failed' as const; });
+      if (outcome === 'gone') gone.add(c.device);
       if (outcome === 'sent') sent++;
     }
-    if (gone.length) await d.forget(gone);
+    if (gone.size) await d.forget([...gone]);
   }
   return { sent, devices };
 }
