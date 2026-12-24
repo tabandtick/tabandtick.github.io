@@ -32,7 +32,7 @@ var taskPage = (function() {
   function shown() { return trail.length > 0; }
   function adding() { return shown() && trail[trail.length - 1].added ? trail[trail.length - 1] : null; }
   function wasAdded(el) { return !!el && !!adding() && adding().added.some(function(a) { return a === el || (a.id && a.id === el.id); }); }
-  function has(el) { return trail.some(function(t) { return t.el === el; }); }
+  function has(el) { return trail.some(function(t) { return t.el === el || (!!el && !!el.id && t.el.id === el.id); }); } // (or its row made again: see sync)
   function push() {
     history.pushState({ taskPage: trail.length }, '');
     if (window.inApp && inApp.moved) inApp.moved();

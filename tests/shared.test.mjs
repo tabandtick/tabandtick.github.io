@@ -524,6 +524,13 @@ check('...Alex’s page says Sam, though it didn’t know Flour', await whoOf(al
 await eventually('...and Sam’s says You at once, and tells Sam', async () => [await whoOf(sam, 'Flour (plain)'), await sam.js(`$('#message').is(':visible') ? $('#message span').text() : ''`)], ['You', 'Alex assigned you “Flour (plain)”.'], 6000);
 check('Sam is to be told on his phone', sql(`select count(*) from public.assign_notices where user_id = '${ids.sam}'`), '1');
 check('only Sam is reminded of it on its day', [sql(`select count(*) from public.assigned_elsewhere('g-alex')`), sql(`select count(*) from public.assigned_elsewhere('g-sam')`)], ['1', '0']);
+// A task given to you as you make it (in Assigned to me) is asked for only if it's still no
+// one's: asked for now, the server keeps it Sam's, and says so
+check('Alex’s page asking for Flour only if it’s free: the server keeps it Sam’s, and says whose', await alex.js(`new Promise(function(resolve) {
+  var r = ${row('Food shop', 'Flour (plain)')};
+  shared.assign(r[0].card[0].list, r.attr('id'), shared.me(), function() { resolve('given'); }, function(status, theirs) { resolve([status, theirs === '${ids.sam}']); }, true);
+})`), [412, true]);
+check('...and it is', [sql(`select count(*) from public.tasks where title = 'Flour (plain)' and assignee = '${ids.sam}'`), await whoOf(alex, 'Flour (plain)')], ['1', 'Sam']);
 await sam.js(`hideMessage(); $('#assigned-view').click(); true`);
 check('Sam’s Assigned to me has it, and nothing else', await sam.js(`[$('#assigned-view').attr('aria-pressed'), $('#cards .claire > li:visible .todo').map(function() { return this.value; }).get()]`), ['true', ['Flour (plain)']]);
 await sam.js(`$('#assigned-view').click(); ${row('Food shop', 'Flour (plain)')}.parent().find('.clear-person').click(); true`);
