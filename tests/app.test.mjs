@@ -2402,6 +2402,15 @@ await js(`window.titlesWere = [findList('L1').title, findList('L2').title]; find
   const back = await swipeFrames(240, look);
   check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), back.letGo[3] - back.moved[3], await onTab(), await middle(),
     stillAtEnd(back, 2) || back], [true, 0, ['L1', 'L1'], true, true]);
+  // A tab wider than the tabs: they go to its start, as when it's chosen (see scrollToTab)
+  await js(`findList('L2').title = 'Presents to wrap before Christmas, and the cards to write for everyone'; chooseTab('L1'); $('#list-tabs')[0].scrollLeft = 0; true`);
+  const wideFirst = await js(`tabOf('L2')[0].getBoundingClientRect().width > $('#list-tabs')[0].getBoundingClientRect().width`);
+  const wide = await swipeFrames(-240, look);
+  check('(a tab wider than the tabs)', wideFirst, true);
+  check('...swiping to it, the tabs end at its start, and nothing moves once it’s chosen', [await onTab(), await js(`(function() {
+    var strip = $('#list-tabs')[0];
+    return Math.abs(tabOf('L2')[0].getBoundingClientRect().left - strip.getBoundingClientRect().left) <= 1 || strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 1;
+  })()`), stillAtEnd(wide, 2) || wide], [['L2', 'L2'], true, true]);
 }
 await js(`findList('L1').title = titlesWere[0]; findList('L2').title = titlesWere[1]; $('#q2').parent().remove(); chooseTab('L1'); refreshRows(); true`);
 const leftovers = () => js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping'),
@@ -2518,6 +2527,11 @@ check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFo
   check('from the first list, swiping right goes to Assigned to me, and says so', [await view(), await js(`$('#announce').text()`)], [[true, ['L2'], ['Pears', 'Plums'], 'Assigned to me'], 'Assigned to me']);
   check('...which comes in showing your tasks, under their list, its tab taking the colour', intoIt, [[['Pears', 'Plums'], [await js(`findList('L2').title`)], tasksThen], true]);
   check('...and the copy’s gone once it’s there, with nothing left moved', await js(`[$('#cards .page-copy').length, $('body').hasClass('swiping'), $('#cards .card, #none-assigned').filter(function() { return this.style.transform; }).length]`), [0, false, 0]);
+  check('...where a list with none of yours, hidden between two with some, doesn’t take away the room between them, as it can’t in the copy', await js(`(function() {
+    var made = $('<div class="card in-view"></div><div class="card"></div><div class="card in-view"></div>').appendTo('#cards'), room = getComputedStyle(made[2]).marginTop;
+    made.remove();
+    return room;
+  })()`), '16px');
   check('...and the counts are as when it’s chosen: Assigned to me’s goes, the list left gets one', await js(`$('#list-tabs .tab').filter('.assigned-tab, [data-list]').map(function() { var c = $(this).find('.tab-count'); return c.is(':visible') ? c.children().first().text() : '-'; }).get()`),
     ['-', ...await js(`[findList('L1').count, findList('L2').count].map(function(n) { return n ? String(n) : '-'; })`)]);
   await swipeAcross(200);
@@ -2526,6 +2540,19 @@ check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFo
   check('from Assigned to me, swiping left goes to the first list, which comes in as it will be', [outOf, await view()],
     [[[l1[1], [l1[0]], tasksThen], true], [false, ['L1'], l1[1], l1[0]]]);
   check('...and nothing’s left of the copy', await js(`[$('#cards .page-copy').length, $('body').hasClass('swiping')]`), [0, false]);
+  // + tapped as it settles on Assigned to me, which has none: the tap goes with it, rather
+  // than on to whatever was under it
+  const fab = await box(`$('#fab')[0]`);
+  await js(`window.downs = []; window.clicks = 0; window.noteDown = function() { downs.push($('body').hasClass('swiping')); }; window.noteClick = function() { clicks++; };
+    addEventListener('pointerdown', noteDown, true); addEventListener('click', noteClick); true`);
+  const [x, y] = await box(`$('#cards .card.current')[0]`);
+  await touch('touchStart', x - 100, y);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', x - 100 + 50 * i, y);
+  await touch('touchEnd');
+  await tap(fab[0], fab[1]); // as it settles
+  check('+ tapped as a swipe settles on Assigned to me, which hasn’t one, does nothing there', [await js(`[downs, clicks, taskPage.shown(), $('#fab').is(':visible')]`), (await view())[0]],
+    [[[false, true], 0, false, false], true]);
+  await js(`removeEventListener('pointerdown', noteDown, true); removeEventListener('click', noteClick); chooseTab('L1'); true`);
   await js(`$('#a1').parent().remove(); refreshRows(); true`);
 }
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });

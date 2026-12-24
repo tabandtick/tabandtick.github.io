@@ -2462,7 +2462,8 @@ dialog input:focus {
     display: block;
   }
 
-  .signed-in.assigned-view #cards .card.in-view + .card.in-view {
+  /* ~, not +: a list with none of yours, hidden, can be between them */
+  .signed-in.assigned-view #cards .card.in-view ~ .card.in-view {
     margin-top: 16px;
   }
 

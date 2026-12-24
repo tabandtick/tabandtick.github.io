@@ -803,9 +803,11 @@ function slideLine(s, part) {
 	var left = from.offsetLeft + (to.offsetLeft - from.offsetLeft) * part, width = from.offsetWidth + (to.offsetWidth - from.offsetWidth) * part;
 	s.line.css({ width: Math.max(0, width - 28) + 'px', transform: 'translateX(' + (left + 14) + 'px)' });
 	// The tabs scroll along with it, as Android's do (TabLayout): from where they were
-	// towards having the next tab in the middle, as far as they go. So the line stays in
-	// sight, and once that tab's chosen, nothing moves (see scrollToTab).
-	var middle = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, to.offsetLeft + (to.offsetWidth - strip.clientWidth) / 2));
+	// towards having the next tab in the middle, as far as they go; or its start, if it's
+	// wider than they are. So the line stays in sight, and once that tab's chosen, nothing
+	// moves (see scrollToTab, which does the same).
+	var wide = to.getBoundingClientRect().width > strip.getBoundingClientRect().width;
+	var middle = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, to.offsetLeft + (wide ? 0 : (to.offsetWidth - strip.clientWidth) / 2)));
 	strip.scrollLeft = s.scrolled + (middle - s.scrolled) * part;
 	$(from).toggleClass('going', part > 0.5);
 	$('#list-tabs .tab.coming').not(to).removeClass('coming');
@@ -866,8 +868,18 @@ function settleSwipe(s, go) {
 		showTabCounts();
 		coming = countOf(tabOf(s.from).find('.tab-count').filter(':visible')[0]);
 	}
+	// The tabs made again meanwhile (by a sync, say): the counts are found again, and the
+	// one going put back to shrink away
+	function counts() {
+		if (coming && !$.contains(document, coming.el)) coming = countOf(tabOf(s.from).find('.tab-count').filter(':visible')[0]);
+		if (going && !$.contains(document, going.el)) {
+			var el = tabOf(id).find('.tab-count')[0];
+			going = el ? countOf($(el).addClass('leaving').empty().append($(going.el).contents()).show()[0]) : null;
+		}
+	}
 	function frame(k) { // how far it's gone, 0 to 1
 		var x = dx + (end - dx) * k;
+		counts();
 		growCount(coming, k);
 		growCount(going, 1 - k);
 		s.cur.css('transform', 'translateX(' + x + 'px)');
@@ -911,7 +923,7 @@ function settleSwipe(s, go) {
 		frame(easeOut(t));
 		requestAnimationFrame(next);
 	});
-	timer = setTimeout(done, ms + 100); // if the frames stop, as in a page that's hidden
+	timer = setTimeout(done, ms + 1000); // if the frames stop, as in a page that's hidden
 }
 
 function askNewList() {
@@ -1701,11 +1713,30 @@ $(document).ready(function() {
 	cards.addEventListener('touchcancel', letGoSwipe, { passive: true });
 	// A tap or key while one settles (+, Create, a tab) ends it at once, to act on the list it ends on.
 	// Not a key on a tab, as that would make the tabs again under it (settleSwipe leaves a tab chosen meanwhile).
+	// If what was tapped goes as it ends (+, on Assigned to me), the tap's click is let go:
+	// it would land on whatever was under it, a task, say.
 	['pointerdown', 'keydown'].forEach(function(type) {
 		document.addEventListener(type, function(event) {
-			if (settling && !(type === 'keydown' && $(event.target).closest('#list-tabs').length)) settling();
+			if (!settling || (type === 'keydown' && $(event.target).closest('#list-tabs').length)) return;
+			settling();
+			if (type === 'pointerdown' && !$(event.target).is(':visible')) noClick();
 		}, true);
 	});
+	function noClick() { // this tap's: not one after it
+		var timer = setTimeout(off, 1000);
+		function stop(event) {
+			event.preventDefault();
+			event.stopPropagation();
+			off();
+		}
+		function off() {
+			clearTimeout(timer);
+			document.removeEventListener('click', stop, true);
+			document.removeEventListener('pointerdown', off, true);
+		}
+		document.addEventListener('click', stop, true);
+		document.addEventListener('pointerdown', off, true);
+	}
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
 	}, true);
