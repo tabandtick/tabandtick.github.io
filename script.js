@@ -1547,9 +1547,12 @@ $(document).ready(function() {
 	}
 	cards.addEventListener('touchend', letGoSwipe, { passive: true });
 	cards.addEventListener('touchcancel', letGoSwipe, { passive: true });
-	// A tap or key while one settles (+, Create, a tab) ends it at once, to act on the list it ends on
+	// A tap or key while one settles (+, Create, a tab) ends it at once, to act on the list it ends on.
+	// Not a key on a tab, as that would make the tabs again under it (settleSwipe leaves a tab chosen meanwhile).
 	['pointerdown', 'keydown'].forEach(function(type) {
-		document.addEventListener(type, function() { if (settling) settling(); }, true);
+		document.addEventListener(type, function(event) {
+			if (settling && !(type === 'keydown' && $(event.target).closest('#list-tabs').length)) settling();
+		}, true);
 	});
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
