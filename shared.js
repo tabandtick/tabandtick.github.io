@@ -1190,8 +1190,14 @@ var shared = (function() {
   function assignOnServer(f, id, user, done, failed) {
     var task = f.tasks[id], was = task && task.assignee;
     setAssignee(f, id, user);
-    answer(db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id), function() { done(); }, function(status) {
-      setAssignee(f, id, was);
+    var undo = function() { if (task && f.tasks[id] === task) setAssignee(f, id, was); }; // not one heard since
+    // Not a task deleted meanwhile: nothing would show it
+    answer(db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id).is('deleted_at', null).select('id'), function(rows) {
+      if (rows && rows.length) return done();
+      undo();
+      failed(409);
+    }, function(status) {
+      undo();
       failed(status);
     });
   }
