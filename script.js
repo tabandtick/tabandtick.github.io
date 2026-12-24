@@ -173,7 +173,7 @@ function keydown(event) {
 	// Tab indents and Shift+Tab moves out, wherever the caret is. If that can't be
 	// done, or the row was reached by Tab, they move focus as usual.
 	if (code === 9) {
-		if (command || event.altKey || el.tabbedTo) return;
+		if (command || event.altKey || el.tabbedTo || viewing) return; // nothing's indented in Assigned to me (see moveRow), so it only moves focus there
 		var pressed = tabbing;
 		tabbing = false; // moving the row focuses it again, which isn't reaching it by Tab
 		var sub = row.hasClass('subtask');
@@ -395,7 +395,7 @@ function isPicked(row) {
 // Tick all of them, or reopen them if they are all ticked already
 function tickPicked() {
 	var rows = pickedRows(), todos = pickedTops();
-	var after = rows.last().nextAll('li').not(rows).first();
+	var after = rows.last().nextAll('li:not(.no-match, .out-of-view)').not(rows).first();
 	var done = !todos.toArray().every(function(el) { return $(el).hasClass('checked'); });
 	stopPicking(after.length ? after : null, 'end');
 	tickAll(todos, done);
@@ -580,7 +580,7 @@ function fillPrint() {
 	function add(ul, row) {
 		var todo = row.children('.todo'), values = current(todo);
 		if (!$.trim(values.title)) return;
-		if (row.attr('data-group')) ul.append($('<li class="print-group"></li>').text(row.attr('data-group')));
+		if (row.attr('data-group') && !$('body').is('.searching, .assigned-view')) ul.append($('<li class="print-group"></li>').text(row.attr('data-group'))); // as on screen
 		var item = $('<li></li>').toggleClass('print-sub', row.hasClass('subtask')).toggleClass('print-ticked', todo.hasClass('checked'))
 			.append($('<span class="print-title"></span>').text(values.title));
 		var when = row.find('.when').text();

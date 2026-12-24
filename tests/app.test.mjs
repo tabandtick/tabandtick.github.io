@@ -2300,7 +2300,7 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
 // search hides, and nothing joins or moves past them unseen (see showAssigned)
 {
   const titles = () => js(`cardFor('L2').find('.claire > li > .todo').map(function() { return this.value; }).get()`);
-  const said = () => js(`$('#message span').text()`);
+  const said = () => js(`$('#message').is(':visible') ? $('#message span').text() : ''`);
   const soon = async expr => { for (let i = 0; i < 60; i++) { if (await js(`!!(${expr})`)) return true; await wait(50); } return false; };
   await js(`hideMessage(); [['Dates', 'p4', 'u2'], ['Limes', 'p5', 'me']].forEach(function(t) {
     cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', assignee: t[2], due: '${dayIso(0)}' }, cardFor('L2')));
@@ -2319,7 +2319,10 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
   check('...nor Delete at the end one below', [await titles(), await said()], [['Pears', 'Plums', 'Figs', 'Dates', 'Limes'], 'Leave Assigned to me to join tasks.']);
   await js(`hideMessage(); $('#p5').setCursorPosition(0); true`);
   await key('Tab');
-  check('Tab doesn’t indent one under a hidden task', [await js(`$('#p5').parent().hasClass('subtask')`), await said()], [false, 'Leave Assigned to me to move or indent tasks.']);
+  check('Tab doesn’t indent one under a hidden task: it moves on, as nothing can be indented there', [await js(`$('#p5').parent().hasClass('subtask')`), await said(), await js(`document.activeElement !== $('#p5')[0]`)], [false, '', true]);
+  await js(`$('#p5').setCursorPosition(0); true`);
+  await key('ArrowUp', ['alt']);
+  check('...and Alt+Up doesn’t move one past a hidden task, and says why', [await titles(), await said()], [['Pears', 'Plums', 'Figs', 'Dates', 'Limes'], 'Leave Assigned to me to move or indent tasks.']);
   await js(`hideMessage(); $('#p5').setCursorPosition(5); true`);
   await key('Enter');
   check('Enter makes a task under it, shown while it’s there', await js(`[document.activeElement.value, $(document.activeElement).parent().is(':visible'), $(document.activeElement).parent().prev().children('.todo').val()]`), ['', true, 'Limes']);
@@ -2359,6 +2362,24 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
     [true, true, true, 'No longer assigned to you']);
   await js(`taskPage.close(); true`);
   check('...until it’s closed', [await soon(`!$('li.on-page').length && !$('body').hasClass('task-open')`), (await view())[2]], [true, ['Pears']]);
+  // ...even when the list's loaded again meanwhile, and it's the only one shown there
+  await js(`window.fetchWas = fetchAll; window.tokenWas = auth.token; auth.token = function() { return 'fake'; };
+    window.l2Tasks = [['Pears', 'p1'], ['Plums', 'p2'], ['Figs', 'p3'], ['Dates', 'p4', 'u2'], ['Limes', 'p5', 'u2']].map(function(t, i) { return { id: t[1], title: t[0], status: 'needsAction', assignee: t[2] || null, position: String(i + 1) }; });
+    fetchAll = function(list, query, done) { setTimeout(function() { done(list === 'L2' && /showCompleted=false/.test(query) ? l2Tasks : []); }, 0); };
+    $('#p1').setCursorPosition(5); $('#p1').parent().find('.clear-person').click(); true`);
+  await wait(150);
+  await js(`reload(cardFor('L2')); true`);
+  await wait(150);
+  check('...and if the list’s loaded again meanwhile, with nothing else of yours in it, it stays, with the caret', await js(`[document.activeElement === $('#p1')[0], $('#p1').parent().is(':visible'), (showAssigned(), $('#p1').parent().is(':visible'))]`), [true, true, true]);
+  await js(`document.activeElement.blur(); taskPage.open($('#p1').parent()); true`);
+  await soon(`$('li.on-page').length`);
+  await js(`reload(cardFor('L2')); true`);
+  await wait(150);
+  check('...and so does its page', await js(`[$('#p1').parent().hasClass('on-page'), $('#p1').parent().is(':visible')]`), [true, true]);
+  await js(`taskPage.close(); true`);
+  await soon(`!$('li.on-page').length && !$('body').hasClass('task-open')`);
+  await js(`fetchAll = fetchWas; auth.token = tokenWas; showAssignee('L2', 'p1', 'me'); true`);
+  check('(Pears is yours again)', [(await view())[2], await titles()], [['Pears'], ['Pears', 'Plums', 'Figs', 'Dates', 'Limes']]);
 
   // A ticked task of yours goes, and so does the one it's under, if that isn't yours
   await js(`$('#p3').parent().after(taskRow({ id: 'p6', title: 'Seeds', parent: 'p3', status: 'needsAction', assignee: 'me' }, cardFor('L2'))); refreshRows(); true`);
@@ -2368,19 +2389,19 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
   await js(`$('#p6').parent().remove(); refreshRows(); true`);
 
   // None of yours: said once it's known
-  await js(`window.startedWas = sharedStarted; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);
+  await js(`window.startedWas = shared.started; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);
   await wait(100);
   check('someone else taking one of yours says so', [await js(`$('#announce').text()`), (await view())[2]], ['“Pears” is no longer assigned to you', []]);
   const none = () => js(`[$('#none-assigned').is(':visible'), $('#none-assigned').text()]`);
-  await js(`sharedStarted = false; cardFor('L2')[0].assigneesKnown = false; showAssigned(); true`);
+  await js(`shared.started = function() { return false; }; cardFor('L2')[0].assigneesKnown = false; showAssigned(); true`);
   check('with none of yours, nothing’s said before the server’s said who the tasks are for', await none(), [false, '']);
-  await js(`sharedStarted = true; showAssigned(); true`);
+  await js(`shared.started = function() { return true; }; showAssigned(); true`);
   check('...nor before a shared list is shown with them', await none(), [false, '']);
   await js(`cardFor('L2')[0].assigneesKnown = true; showAssigned(); true`);
   check('...and then it says there are none', await none(), [true, 'No tasks in your shared lists are assigned to you.']);
   await js(`keptShown = Date.now(); showAssigned(); true`);
   check('without a connection, it says it needs one', await none(), [true, 'Assigned to me needs a connection.']);
-  await js(`keptShown = 0; sharedStarted = startedWas; cardFor('L2')[0].assigneesKnown = knownWas; $('#p4, #p5').parent().remove(); viewAssigned(false); true`);
+  await js(`keptShown = 0; shared.started = startedWas; cardFor('L2')[0].assigneesKnown = knownWas; $('#p4, #p5').parent().remove(); viewAssigned(false); true`);
 
   // The copy kept for want of a connection keeps who each task is for: Google doesn't say
   const keptWho = await js(`(function() {

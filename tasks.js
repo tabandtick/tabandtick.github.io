@@ -464,7 +464,7 @@ var kept = (function() {
     tasks: function(list, tasks) {
       var c = mine();
       if (!c || shared.isCloud(list)) return;
-      var was = sharedStarted && !shared.isShared(list) ? {} : assignees(c.tasks[list]);
+      var was = shared.started() && !shared.isShared(list) ? {} : assignees(c.tasks[list]);
       c.tasks[list] = $.map($.grep(tasks, open), function(task) {
         var now = slim(task);
         if (task.assignee === undefined && was[task.id]) now.assignee = was[task.id];
@@ -846,7 +846,6 @@ function retrySoon() {
 }
 
 var keptShown = 0; // when the copy shown was kept, while it's shown instead of Google's
-var sharedStarted = false; // shared.start() has answered: from then on, lists' tasks come with who they're for (see annotate)
 
 // Couldn't log in: if that's for want of a connection, the kept copy, or else(). The
 // server says so; Google is asked as well, as a sign-in that's been away a while may
@@ -900,7 +899,6 @@ function startShared() {
   var started = session;
   shared.start(function() {
     if (started !== session) return;
-    sharedStarted = true;
     lists = withShared(lists);
     showLists();
     syncListOrder();
@@ -1132,25 +1130,28 @@ function viewAssigned(on) {
 // edited there, or open on its page, until it's left. The others are .out-of-view: the
 // keys pass over them (see keydown), and they can't be joined or moved past meanwhile.
 function showAssigned() {
-  var on = assignedView(), n = 0, known = sharedStarted;
+  var on = assignedView(), n = 0, known = shared.started(), active = document.activeElement;
   $('body').toggleClass('assigned-view', on);
   $('#cards .card').each(function() {
-    var card = $(this), rows = card.find('.claire > li'), shown = $(), inShared = shared.isShared(this.list);
-    var mine = rows.filter('.mine').filter(function() { return !$(this).children('.todo').hasClass('checked'); });
-    if (on && inShared) {
-      shown = mine.add(mine.filter('.subtask').map(function() { return byKey($(this).children('.todo')[0].parentTask).parent()[0]; }))
-        .add(rows.filter(function() {
-          var el = $(this).children('.todo')[0];
-          return (!el.id && !el.arriving) || taskPage.has(el) || $.contains(this, document.activeElement); // (not someone else's new one: see heardNew)
-        }));
-    }
-    shown.removeClass('out-of-view');
-    rows.not(shown).toggleClass('out-of-view', on);
-    card.toggleClass('in-view', shown.length > 0);
+    var card = $(this), rows = card.find('.claire > li'), inShared = shared.isShared(this.list), under = {}, any = false;
+    function yours(row) { return row.hasClass('mine') && !row.children('.todo').hasClass('checked'); }
+    rows.each(function() {
+      if (!yours($(this))) return;
+      var parent = $(this).children('.todo')[0].parentTask;
+      if (parent) under[parent] = true;
+      n++;
+    });
+    rows.each(function() {
+      var row = $(this), el = row.children('.todo')[0];
+      var shown = on && inShared && (yours(row) || under[taskKey(el)] || (!el.id && !el.arriving) || taskPage.has(el) || $.contains(this, active)); // (not someone else's new one: see heardNew)
+      row.toggleClass('out-of-view', on && !shown);
+      any = any || shown;
+    });
+    card.find('.done-list > li.out-of-view').removeClass('out-of-view'); // ticked while it was on
+    card.toggleClass('in-view', any);
     if (inShared && !this.assigneesKnown) known = false;
-    n += mine.length;
   });
-  // None of yours: once that's known (see sharedStarted). Without a connection, who's
+  // None of yours: once that's known (see shared.started). Without a connection, who's
   // in the lists isn't, so neither is who their tasks are for.
   var none = on && tasksLoaded && !n ? (keptShown ? 'Assigned to me needs a connection.' : known ? 'No tasks in your shared lists are assigned to you.' : '') : '';
   $('#none-assigned').text(none).css('display', none ? 'block' : 'none');
@@ -1976,7 +1977,6 @@ function resetSession() {
   shared.reset();
   tasksLoaded = false;
   keptShown = 0;
-  sharedStarted = false;
   clearInterval(retryTimer);
   retryTimer = null;
   selected = $();
@@ -2183,7 +2183,7 @@ function rows(card, tasks) {
 
 function showTasks(card, tasks) {
   var open = card.find('.claire'), active = document.activeElement;
-  card[0].assigneesKnown = sharedStarted; // who its tasks are for, if they're in a shared list (see showAssigned)
+  card[0].assigneesKnown = shared.started(); // who its tasks are for, if they're in a shared list: from then on (see annotate, showAssigned)
   var arriving = open.children('.arriving').each(function() { // added by someone else: see heardNew
     var above = $(this).prev().children('.todo')[0];
     $(this).children('.todo')[0].after = above ? taskKey(above) : null;
@@ -2371,7 +2371,7 @@ function reload(card) {
     open.find('.todo').each(function() {
       var row = $(this).parent();
       if (!id || this.id !== id) return;
-      row.removeClass('out-of-view'); // still being edited, so Assigned to me shows it until it's left (see showAssigned)
+      row.removeClass('out-of-view').closest('.card').addClass('in-view'); // still being edited, so Assigned to me shows it until it's left (see showAssigned)
       row.find(field).setCursorPosition(start || 0);
       if (field === '.todo' && this.value === title) this.titleWas = titleWas; // (someone else's new one isn't yours)
     });

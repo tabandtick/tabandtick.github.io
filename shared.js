@@ -48,6 +48,7 @@ var shared = (function() {
     request: request,
     lists: sharedLists,
     start: start,
+    started: function() { return started; }, // which lists are shared is known: see setCopies
     remove: remove,
     move: move,
     unsaved: unsaved,
