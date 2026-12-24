@@ -3822,12 +3822,13 @@ function nowMade(todo, result) {
   if (box.prop('checked')) setCompleted(box);
 }
 
-// Save shortly after typing stops, so closing the tab loses nothing.
+// Save shortly after typing stops, so closing the tab loses nothing. Not a phone's panel's
+// field, while its task is only there: that's saved once it's left (see splitInPanel).
 function saveSoon(todo) {
   var el = todo[0];
   if (!el) return;
   clearTimeout(el.timer);
-  el.timer = setTimeout(function() { saveTask(todo); }, 800);
+  el.timer = setTimeout(function() { if (!taskPage.writing(el)) saveTask(todo); }, 800);
 }
 
 function saveAll() {

@@ -12,6 +12,7 @@
 //
 // The + button's panel, above the keyboard with Save, as in Google's app too, is the same
 // thing by another look (.on-panel): the new task's own row, and an entry in the history.
+// Enter there leaves the focus in its field, which goes on as the next one: see splitInPanel.
 var taskPage = (function() {
   var phone = window.matchMedia('(max-width: 600px) and (pointer: coarse)');
   // The tasks open, { el, at }: el its .todo, at how far it's scrolled. The last is on show.
@@ -311,6 +312,12 @@ var taskPage = (function() {
     if (shown() && event.target === row()[0]) trail[trail.length - 1].at = event.target.scrollTop;
   }, true);
 
+  // The panel's task, which is saved once it's left (see writing), is saved too if the app goes
+  // into the background, where the phone may close it without a word
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden && adding()) saveTask($(top()));
+  });
+
   $(document).ready(function() {
     // What in a row isn't for opening its task
     var OTHER = 'input, button, a, select, .menu, .handle, .details';
@@ -367,6 +374,18 @@ var taskPage = (function() {
     add: function(li) { open(li, true); },
     adding: function() { return !!adding(); },
     added: wasAdded,
+    // A task written in the panel and now just above it, as its field goes on as the next
+    // one (see splitInPanel): that one's details and dates start closed
+    wrote: function(el) {
+      var t = adding();
+      if (!t) return;
+      t.added.push(el);
+      t.open = {};
+      refresh();
+    },
+    // Its field, while its task is only here: saved once it's left, as Google's panel does,
+    // so that Enter can leave the focus in it (see saveSoon)
+    writing: function(el) { return !!el && !el.id && !!adding() && top() === el; },
     shown: shown, has: has, open: open, back: back, close: function() { close(); }, sync: sync, refresh: refresh, remove: remove,
     // Whether the page is of this row, or of one in this list
     on: function(li) { return shown() && li[0] === row()[0]; },
