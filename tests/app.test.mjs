@@ -2244,6 +2244,11 @@ const nearTop = await js(`[Math.round(scrollY), $('#list-tabs')[0].getBoundingCl
 await swipeAcross(-200, 0, { at: 400 });
 check('...and with the list’s top in sight but the tabs not quite, the page doesn’t move', [nearTop[1], await onTab(),
   await js(`[Math.round(scrollY), Math.round(cardFor('L2')[0].getBoundingClientRect().top)]`)], [true, ['L2', 'L2'], [nearTop[0], 20]]);
+await js(`chooseTab('L1'); window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY - 4); true`);
+await wait(100);
+const justUnder = await swipeAcross(-200, 0, { at: 400, during: `Math.round(cardFor('L2')[0].getBoundingClientRect().top)` });
+check('...and with its top just under the top of the screen, it comes in 8px down, and stays there', [justUnder, await onTab(),
+  await js(`Math.round(cardFor('L2')[0].getBoundingClientRect().top)`)], [8, ['L2', 'L2'], 8]);
 await js(`cardFor('L1').add(cardFor('L2')).css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
 // Choosing a list changes the tabs' counts: its own goes, and the one left gets one, so its

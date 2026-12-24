@@ -741,6 +741,7 @@ function settleSwipe(s, go) {
 		if (over) return;
 		over = true;
 		settling = null;
+		tabComing = null;
 		clearTimeout(timer);
 		both.css({ transition: '', transform: '', top: '', left: '', width: '' });
 		if (s.next) s.next.removeClass('peek');
@@ -761,7 +762,10 @@ function settleSwipe(s, go) {
 	// Going on, the tabs' counts change now, as they will once it's chosen: its own goes, and
 	// this one gets one, which can make the tabs wider or narrower. So the line goes to where
 	// its tab will be, and nothing moves once it's there.
-	if (go) showTabCounts(s.lists[s.by]);
+	if (go) {
+		tabComing = s.lists[s.by];
+		showTabCounts();
+	}
 	if (!ms) return done();
 	var curve = ms + 'ms cubic-bezier(0.25, 0.46, 0.45, 0.94)'; // quick at first, as the finger was
 	both.css('transition', 'transform ' + curve);
