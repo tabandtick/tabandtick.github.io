@@ -123,6 +123,7 @@ function pasteLines(todo, text) {
 
 // Split a row in two. If the task has subtasks, the new one is the first of them.
 function splitRow(todo) {
+	if (taskPage.adding() && taskPage.on(todo.parent()) && splitInPanel(todo)) return;
 	var position = todo[0].selectionStart, title = todo.val();
 	var parent = subtaskRows(todo).length ? taskKey(todo[0]) : todo[0].parentTask;
 	var row = taskRow({ parent: parent }, todo[0].card);
@@ -135,6 +136,42 @@ function splitRow(todo) {
 	saveSoon(todo);
 	saveSoon(added);
 	canUndo(function() { return live(todo).length && live(added).length; }, function() { mergeRows(live(todo), live(added)); });
+}
+
+// In a phone's panel for new tasks (see taskpage.js), Enter leaves the focus where it is:
+// what's before the caret becomes a task of its own, just above, with the details and dates
+// written for it, and the field goes on as the next new task. Were the focus to move to
+// another field, an iPhone's keyboard would start again for that one, and what's typed
+// straight after Enter would be lost meanwhile. Only while Google hasn't been sent the
+// field's task, which would be this row's: then it's split as anywhere else. Says whether
+// it's done.
+function splitInPanel(todo) {
+	var el = todo[0], position = el.selectionStart, values = current(todo), row = todo.parent();
+	if (el.id || el.saving || el.waitKey) return false;
+	var head = $.extend({}, values, { title: values.title.slice(0, position) }), rest = values.title.slice(position);
+	if (!head.title && !head.notes && !head.due && !head.deadline) return true; // nothing to make: as if a blank one went
+	var made = taskRow({ parent: el.parentTask }, el.card).children('.todo');
+	row.before(made.parent());
+	setValues(made, head);
+	madeForYou(made); // in Assigned to me, yours
+	row.find('.notes, .due, .deadline').val('');
+	if (position) { // deleted as if by hand: were it set, an iPhone would lose what's typed fast after that too (see taskPage.add)
+		el.setSelectionRange(0, position);
+		document.execCommand('delete');
+		if (todo.val() !== rest) { // (a browser that can't)
+			todo.val(rest).trigger('input');
+			el.setSelectionRange(0, 0);
+		}
+	}
+	el.titleWas = todo.val(); // a new task's from here (see takeDate)
+	renderMeta(row);
+	taskPage.wrote(made[0]);
+	refreshRows();
+	takeDate(made); // "Pay rent fri", as leaving it does
+	saveTask(made);
+	saveSoon(todo);
+	canUndo(function() { return live(made).length && live(todo).length; }, function() { mergeRows(live(made), live(todo)); });
+	return true;
 }
 
 function keydown(event) {

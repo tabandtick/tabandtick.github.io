@@ -367,6 +367,15 @@ var taskPage = (function() {
     add: function(li) { open(li, true); },
     adding: function() { return !!adding(); },
     added: wasAdded,
+    // A task written in the panel and now just above it, as its field goes on as the next
+    // one (see splitInPanel): that one's details and dates start closed
+    wrote: function(el) {
+      var t = adding();
+      if (!t) return;
+      t.added.push(el);
+      t.open = {};
+      refresh();
+    },
     shown: shown, has: has, open: open, back: back, close: function() { close(); }, sync: sync, refresh: refresh, remove: remove,
     // Whether the page is of this row, or of one in this list
     on: function(li) { return shown() && li[0] === row()[0]; },
