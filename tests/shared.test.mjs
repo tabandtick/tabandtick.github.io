@@ -508,10 +508,17 @@ await eventually('(Alex’s page shows the list again, not knowing Flour)', () =
 sql(`update public.google_copy_tasks set google_id = '${flourLink[0]}' where user_id = '${ids.alex}' and task_id = '${flourLink[1]}';
   update public.google_copies set locked_until = null where user_id = '${ids.alex}' and list_id = '${listId}';`);
 await alex.js(`shared.annotate = annotateAsUsual; true`);
-await alex.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.parent().find('.pick-person').click(); true`);
-await eventually('Alex’s Assign lists both of them', () => alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu button .name').map(function() { return this.textContent; }).get()`), ['Alex (you)', 'Sam']);
 await sam.js(`hideMessage(); true`);
-await alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu [data-person="${ids.sam}"]').click(); true`);
+await alex.js(`hideMessage(); window.flourPicked = false; true`);
+// Showing the list again makes its rows again, closing a menu open in one (see showTasks), and
+// Alex's page may do so just now for Sam's changes before: then Assign is opened again. Sam
+// is chosen in the same step that finds him there, so the menu can't be made again between.
+await eventually('Alex’s Assign lists both of them', () => alex.js(`(function() {
+  var r = ${row('Food shop', 'Flour (plain)')}.parent(), names = r.find('.people-menu button .name').map(function() { return this.textContent; }).get();
+  if (names.length === 2 && !flourPicked) { flourPicked = true; r.find('.people-menu [data-person="${ids.sam}"]').click(); }
+  else if (!names.length && !r[0].opening) { r[0].opening = true; r.find('.pick-person').click(); }
+  return names;
+})()`), ['Alex (you)', 'Sam']);
 await eventually('Alex gives Flour to Sam: the server has it', () => sql(`select count(*) from public.tasks where title = 'Flour (plain)' and assignee = '${ids.sam}'`), '1');
 check('...Alex’s page says Sam, though it didn’t know Flour', await whoOf(alex, 'Flour (plain)'), 'Sam');
 await eventually('...and Sam’s says You at once, and tells Sam', async () => [await whoOf(sam, 'Flour (plain)'), await sam.js(`$('#message').is(':visible') ? $('#message span').text() : ''`)], ['You', 'Alex assigned you “Flour (plain)”.'], 6000);
