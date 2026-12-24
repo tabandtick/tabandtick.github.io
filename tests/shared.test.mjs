@@ -493,13 +493,35 @@ await eventually('(Sam’s page has it again)', () => seen(sam, 'Food shop'), 'F
 // Assigning (…_assignees.sql): Alex gives Flour to Sam. Both pages show it at once, Sam's
 // page says so, Sam is to be told on his phone, and only Sam is reminded of it on its day.
 const whoOf = (p, task) => p.js(`${row('Food shop', task)}.parent().find('.who > span:not(.face)').text()`); // the name, not the face's letter
-await alex.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.parent().find('.pick-person').click(); true`);
-await eventually('Alex’s Assign lists both of them', () => alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu button .name').map(function() { return this.textContent; }).get()`), ['Alex (you)', 'Sam']);
+// The page knows which of the server's tasks each of its Google tasks is from the list's
+// last showing. One the sync brought just after that isn't known to it yet: as if so,
+// Alex's page shows the list while the server has no record of Flour in Alex's Google list.
+// (The sync is held off Alex's copy meanwhile, or it would make Flour again in Google.)
+const flourLink = sql(`select google_id || ' ' || task_id from public.google_copy_tasks c join public.tasks t on t.list_id = c.list_id and t.id = c.task_id where t.title = 'Flour (plain)' and c.user_id = '${ids.alex}'`).split(' ');
+const alexFood = await alex.js(`${cardOf('Food shop')}[0].list`);
+sql(`update public.google_copies set locked_until = now() + interval '1 minute' where user_id = '${ids.alex}' and list_id = '${listId}';
+  update public.google_copy_tasks set google_id = null where user_id = '${ids.alex}' and task_id = '${flourLink[1]}';`); // as while it's being made in Google
+await alex.js(`window.annotated = 0; window.annotateAsUsual = shared.annotate;
+  shared.annotate = function(p, items, done) { annotateAsUsual(p, items, function() { if (p.indexOf('${alexFood}') >= 0) annotated++; done(); }); };
+  reloadAsUsual(${cardOf('Food shop')}); true`);
+await eventually('(Alex’s page shows the list again, not knowing Flour)', () => alex.js(`annotated > 0 && shared.googleIdOf('${alexFood}', '${flourLink[1]}') === null`), true);
+sql(`update public.google_copy_tasks set google_id = '${flourLink[0]}' where user_id = '${ids.alex}' and task_id = '${flourLink[1]}';
+  update public.google_copies set locked_until = null where user_id = '${ids.alex}' and list_id = '${listId}';`);
+await alex.js(`shared.annotate = annotateAsUsual; true`);
 await sam.js(`hideMessage(); true`);
-await alex.js(`${row('Food shop', 'Flour (plain)')}.parent().find('.people-menu [data-person="${ids.sam}"]').click(); true`);
+await alex.js(`hideMessage(); window.flourPicked = false; true`);
+// Showing the list again makes its rows again, closing a menu open in one (see showTasks), and
+// Alex's page may do so just now for Sam's changes before: then Assign is opened again. Sam
+// is chosen in the same step that finds him there, so the menu can't be made again between.
+await eventually('Alex’s Assign lists both of them', () => alex.js(`(function() {
+  var r = ${row('Food shop', 'Flour (plain)')}.parent(), names = r.find('.people-menu button .name').map(function() { return this.textContent; }).get();
+  if (names.length === 2 && !flourPicked) { flourPicked = true; r.find('.people-menu [data-person="${ids.sam}"]').click(); }
+  else if (!names.length && !r[0].opening) { r[0].opening = true; r.find('.pick-person').click(); }
+  return names;
+})()`), ['Alex (you)', 'Sam']);
 await eventually('Alex gives Flour to Sam: the server has it', () => sql(`select count(*) from public.tasks where title = 'Flour (plain)' and assignee = '${ids.sam}'`), '1');
-check('...Alex’s page says Sam', await whoOf(alex, 'Flour (plain)'), 'Sam');
-await eventually('...and Sam’s says You at once, and tells Sam', async () => [await whoOf(sam, 'Flour (plain)'), await sam.js(`$('#message span').text()`)], ['You', 'Alex assigned you “Flour (plain)”.'], 6000);
+check('...Alex’s page says Sam, though it didn’t know Flour', await whoOf(alex, 'Flour (plain)'), 'Sam');
+await eventually('...and Sam’s says You at once, and tells Sam', async () => [await whoOf(sam, 'Flour (plain)'), await sam.js(`$('#message').is(':visible') ? $('#message span').text() : ''`)], ['You', 'Alex assigned you “Flour (plain)”.'], 6000);
 check('Sam is to be told on his phone', sql(`select count(*) from public.assign_notices where user_id = '${ids.sam}'`), '1');
 check('only Sam is reminded of it on its day', [sql(`select count(*) from public.assigned_elsewhere('g-alex')`), sql(`select count(*) from public.assigned_elsewhere('g-sam')`)], ['1', '0']);
 await sam.js(`hideMessage(); $('#assigned-view').click(); true`);
