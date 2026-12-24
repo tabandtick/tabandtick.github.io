@@ -1,6 +1,9 @@
 {
   "name": "mobile",
   "version": "1.0.0",
+  "engines": {
+    "node": "24.x"
+  },
   "main": "index.ts",
   "dependencies": {
     "@bacons/apple-targets": "^5.0.0",
