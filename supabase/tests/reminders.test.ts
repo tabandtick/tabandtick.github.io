@@ -157,9 +157,13 @@ Deno.test('tasks given together go as one push, naming the newest and how many m
   assertEquals(await sendNotices(d), { sent: 3, devices: 3 });
   assertEquals(sent, ['phone: Wash up and 11 more', 'laptop: Wash up and 11 more', 'phone: Hoover and 1 more']);
   assertEquals({ ...messages[0], tag: '' }, { title: 'Wash up and 11 more', body: 'Assigned to you by Alex · Food shop', tag: '', list: 'cloud:f1', task: undefined });
-  // A later lot from Alex in Food shop replaces this one; Chores', or a single task's, doesn't
+  // A later lot from Alex in Food shop shows as well, rather than quietly replacing this one
+  // (it may not have been seen); so do Chores' and a single task's
   const later = noticeMessage(group(40, 'phone', { tasks: 3, title: 'Bread', task: 'a40' }));
-  assertEquals([later.title, later.tag], ['Bread and 2 more', messages[0].tag]);
+  assertEquals(later.title, 'Bread and 2 more');
+  assert(later.tag !== messages[0].tag);
+  // The same lot sent again (to another device, or claimed again) has the same tag
+  assertEquals(noticeMessage(group(12, 'laptop')).tag, messages[0].tag);
   assert(messages[2].tag !== messages[0].tag);
   assert(noticeMessage(group(12, 'phone', { tasks: 1 })).tag !== messages[0].tag);
   // A single task's tag is the server's id for it, which stays the same once the person's

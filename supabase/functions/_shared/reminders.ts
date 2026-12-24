@@ -212,7 +212,9 @@ function short(s: string): string {
 
 // What to send for a claimed notice: "Wash up", "Assigned to you by Alex · Chores"; for
 // several given together, "Wash up and 11 more", opening the list. Its tag is the task's,
-// or for several, the list's and the giver's, so a repeat replaces it rather than piling up.
+// so the same task given again replaces it rather than piling up; for several, the newest
+// task's with the list's and the giver's, so a later lot shows too rather than quietly
+// taking the place of one not yet seen (the database tells each person once a minute at most).
 export function noticeMessage(c: ClaimedNotice): Message {
   const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
   const title = (c.title || '').trim() || 'A task';
@@ -221,7 +223,7 @@ export function noticeMessage(c: ClaimedNotice): Message {
   return {
     title: more ? cut(title, 150) + ' and ' + more + ' more' : cut(title, 200),
     body: 'Assigned to you' + (by ? ' by ' + cut(by, 60) : '') + (c.list_title ? ' · ' + cut(c.list_title, 100) : ''),
-    tag: 'assigned-' + short(more ? c.list + ' by ' + (c.by_user || c.by_name || '') : 'task ' + (c.task_id || c.task || c.notice)),
+    tag: 'assigned-' + short((more ? c.list + ' by ' + (c.by_user || c.by_name || '') + ' ' : 'task ') + (c.task_id || c.task || c.notice)),
     list: c.list, task: more ? undefined : c.task || undefined,
   };
 }
