@@ -375,8 +375,10 @@ update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000006' where 
 update public.tasks set assignee = null where id = 'm4';
 update public.tasks set assignee = 'a0000000-0000-0000-0000-000000000002' where id = 'm4';
 reset role;
-select pg_temp.check((select title from public.claim_assign_notices(1)) = 'Chore 4' and not exists (select 1 from public.assign_notices),
-  'one person at a time: Kit''s notice, which can''t go anywhere, is dropped, and Sam''s, after it, goes in the same claim');
+-- (each check its own statement: a statement doesn't see what a function it calls deleted)
+select pg_temp.check((select title from public.claim_assign_notices(1)) = 'Chore 4',
+  'one person at a time: Kit''s notice, which can''t go anywhere, doesn''t stop Sam''s, after it, in the same claim');
+select pg_temp.check(not exists (select 1 from public.assign_notices), '...and is dropped');
 
 -- As could happen before: Kit leaves just as Chore 5 is given, and keeps it (here, by
 -- leaving without unassign_leaver). Kit isn't told, and Sam is reminded of it again.
@@ -391,7 +393,8 @@ alter table public.list_members disable trigger unassign_leaver;
 delete from public.list_members where list_id = 'c0000000-0000-0000-0000-000000000001' and user_id = 'a0000000-0000-0000-0000-000000000006';
 alter table public.list_members enable trigger unassign_leaver;
 select pg_temp.check((select assignee from public.tasks where id = 'm5') = 'a0000000-0000-0000-0000-000000000006', '(Kit left, and Chore 5 is still Kit''s)');
-select pg_temp.check(not exists (select 1 from public.claim_assign_notices()) and not exists (select 1 from public.assign_notices), 'Kit, no longer in Chores, isn''t told of it');
+select pg_temp.check(not exists (select 1 from public.claim_assign_notices()), 'Kit, no longer in Chores, isn''t told of it');
+select pg_temp.check(not exists (select 1 from public.assign_notices), '...and the notice is dropped');
 select pg_temp.check((select count(*) from public.assigned_elsewhere('g-sam')) = 0, '...and Sam is reminded of it again, as it''s nobody''s in the list');
 delete from public.google_copy_tasks where task_id = 'm5';
 delete from public.tasks where list_id = 'c0000000-0000-0000-0000-000000000001' and id like 'm_';
