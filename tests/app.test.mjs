@@ -2264,7 +2264,7 @@ async function swipeFrames(dx, look, { at } = {}) {
     document.removeEventListener('touchend', noteLetGo, true);
     for (var i = 0; i < 60 && framesAsked.length && $('body').hasClass('swiping'); i++) {
       t += 16;
-      framesAsked.splice(0).forEach(function(f) { f(t); });
+      framesAsked.splice(0).forEach(function(f) { try { f(t); } catch (e) { setTimeout(function() { throw e; }); } }); // a page error, as from a real frame
       if ($('body').hasClass('swiping')) seen.push(${look});
     }
     requestAnimationFrame = frameWas;

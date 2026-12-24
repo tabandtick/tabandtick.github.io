@@ -713,7 +713,7 @@ function startSwipe(s) {
 function moveSwipe(s, dx) {
 	var by = dx < 0 ? 1 : -1, id = s.lists[by];
 	if (id !== s.nextId || (s.next && !$.contains(document, s.next[0]))) {
-		if (s.next) putBack(s.next);
+		if (s.next) unpeek(s.next);
 		s.next = id ? beside(s, id) : null;
 		s.nextId = id;
 	}
@@ -740,7 +740,8 @@ function beside(s, id) {
 	return page;
 }
 
-function putBack(page) {
+// Back as it was: the list's own card, or a copy gone
+function unpeek(page) {
 	if (page.hasClass('page-copy')) page.remove();
 	else page.removeClass('peek').css({ transform: '', top: '', left: '', width: '' });
 }
@@ -883,7 +884,7 @@ function settleSwipe(s, go) {
 		var shown = go ? s.next[0].getBoundingClientRect().top : 0;
 		tabComing = null;
 		s.cur.css('transform', '');
-		if (s.next) putBack(s.next);
+		if (s.next) unpeek(s.next);
 		$('body').removeClass('swiping');
 		s.line.remove();
 		$('#list-tabs').removeClass('sliding').find('.going, .coming').removeClass('going coming');
