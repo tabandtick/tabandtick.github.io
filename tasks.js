@@ -1108,8 +1108,10 @@ function showAssignee(listId, ref, user) {
 // Starred view is starred: yours at once, and on the server once it can be. That's once
 // Google has made it (see nowMade) and the sync has copied it to the server, which can
 // take a while, so it's asked again and again for about half a minute (FOR_YOU_TRIES),
-// while the task's still there and no one's given it to anyone else. If that never works,
-// it says so, and the task stays in the view until that's left.
+// while the task's still there and no one's given it to anyone else. The server is asked
+// to give it to you only if it's still no one's, so a choice someone else made meanwhile
+// stays: then it shows as theirs. If it never works, it says so, and either way the task
+// stays in the view until that's left.
 
 var FOR_YOU_TRIES = [1000, 2000, 3000, 5000, 8000, 12000]; // the waits before each try, in ms
 var forYou = {}; // being given to you, by task id: { el, list }. Shown as yours meanwhile (see taskRow)
@@ -1138,8 +1140,17 @@ function giveToYou(id, tries, began) {
       if (forYou[id] === g) delete forYou[id];
       var now = document.getElementById(id);
       if (now && now.assignee === me) kept.assign(g.list, id, me);
-    }, function() {
+    }, function(status, theirs) {
       if (began !== session || forYou[id] !== g) return;
+      if (status === 412 && theirs) { // someone gave it to another meanwhile: theirs it stays
+        delete forYou[id];
+        var it = document.getElementById(id);
+        if (it && it.assignee === me) {
+          stayInView[id] = true;
+          showAssignee(g.list, id, theirs);
+        }
+        return;
+      }
       if (tries + 1 < FOR_YOU_TRIES.length) return giveToYou(id, tries + 1, began);
       delete forYou[id];
       var now = document.getElementById(id);
@@ -1151,7 +1162,7 @@ function giveToYou(id, tries, began) {
       var text = 'Couldn’t assign “' + $.trim(now.value) + '” to you.';
       if (undoShown || ($('#message').is(':visible') && $('#message button').is(':visible'))) announce(text); // not over Undo, Retry or Log in
       else showMessage(text, null, null, 5000);
-    });
+    }, true); // only if it's still no one's
   }, FOR_YOU_TRIES[tries]);
 }
 

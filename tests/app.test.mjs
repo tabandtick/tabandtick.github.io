@@ -2426,7 +2426,19 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
   await soon(`!Object.keys(forYou).length`);
   check('a task deleted while it’s being given to you, and the delete undone, is still given to you', await js(`[${made('Melons')}.parent().is(':visible'), ${made('Melons')}.parent().find('.who > span:not(.face)').text(), assigned.slice(-1)[0] === 'L2 ' + ${made('Melons')}.attr('id') + ' me', $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
     [true, 'You', true, false]);
-  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).parent().remove(); refreshRows(); true`);
+  // Given to someone else before the server had it: theirs it stays, and nobody's told it failed
+  await js(`hideMessage(); assigned = []; window.freeAsked = []; FOR_YOU_TRIES = [20, 20, 20, 20];
+    shared.assign = function(l, t, u, done, failed, ifFree) { assigned.push(l + ' ' + t + ' ' + u); freeAsked.push(!!ifFree); setTimeout(function() { if (assigned.length < 2) failed(409); else failed(412, 'u2'); }, 0); };
+    $('#p1').setCursorPosition(5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Plums' });
+  await js(`document.activeElement.blur(); true`);
+  await soon(`assigned.length >= 2 && !Object.keys(forYou).length`);
+  await wait(150); // no more tries come
+  check('a task given to someone else before the server had it stays theirs: it’s asked for only if it’s still no one’s', await js(`[assigned.length, freeAsked, ${made('Plums')}.parent().find('.who > span:not(.face)').text(), ${made('Plums')}.parent().hasClass('mine'), $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
+    [2, [true, true], 'Sam', false, false]);
+  check('...and it stays in the view until that’s left', await js(`(refreshRows(), ${made('Plums')}.parent().is(':visible'))`), true);
+  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).add(${made('Plums')}).parent().remove(); refreshRows(); true`);
 
   // None of yours: said once it's known
   await js(`window.startedWas = shared.started; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);

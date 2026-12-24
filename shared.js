@@ -350,9 +350,9 @@ var shared = (function() {
 
   var closing = false; // the page is closing, so there's no later: see flush()
 
-  function later(f, value) {
-    if (f && closing) f(value);
-    else if (f) setTimeout(function() { f(value); }, 0);
+  function later(f, value, more) {
+    if (f && closing) f(value, more);
+    else if (f) setTimeout(function() { f(value, more); }, 0);
   }
 
   // A Supabase answer as done(data) or failed(status): status is undefined when the
@@ -1165,18 +1165,22 @@ var shared = (function() {
   // (null). Kept only here, as Google Tasks can't be told: see …_assignees.sql, which
   // also tells them. taskId is as the list's shown: your Google list's, or the server's.
   // done(), or failed(status): 409 if the server doesn't know the task yet (a new one,
-  // until the sync has brought it).
-  function assign(listId, taskId, user, done, failed) {
+  // until the sync has brought it). ifFree: only if it's no one's, or already that person's
+  // (a task given to you as you make it, asked for again till the server has it): if
+  // someone has given it to another meanwhile, failed(412, theirs), and it stays theirs.
+  function assign(listId, taskId, user, done, failed, ifFree) {
     var hub = hubOf(listId), f = hub && known[hub];
     if (!f || !f.tasks || !client()) return later(failed, 401);
     if (isCloud(listId)) {
       if (!f.tasks[taskId]) return later(failed, 409);
+      var theirs = f.tasks[taskId].assignee; // (this page has every change to a list it shows, in order)
+      if (ifFree && theirs && theirs !== user) return later(failed, 412, theirs);
       setAssignee(f, taskId, user);
       save(f, { task: taskId, update: { assignee: user || null } }); // in order with the rest
       return later(done);
     }
     if (!f.hubIds) return later(failed, 409);
-    if (f.hubIds[taskId]) return assignOnServer(f, f.hubIds[taskId], user, done, failed);
+    if (f.hubIds[taskId]) return assignOnServer(f, f.hubIds[taskId], user, done, failed, ifFree);
     // Not known when the list was shown: one someone else added since, which the sync
     // may well have brought to your Google list by now (see annotate)
     answer(db.from('google_copy_tasks').select('task_id,google_id').eq('list_id', f.id).eq('user_id', me).eq('google_id', taskId), function(rows) {
@@ -1184,19 +1188,28 @@ var shared = (function() {
       if (!r || !r.task_id) return failed(409);
       f.hubIds[r.google_id] = r.task_id;
       if (f.googleIds) f.googleIds[r.task_id] = r.google_id;
-      assignOnServer(f, r.task_id, user, done, failed);
+      assignOnServer(f, r.task_id, user, done, failed, ifFree);
     }, failed);
   }
 
-  function assignOnServer(f, id, user, done, failed) {
+  function assignOnServer(f, id, user, done, failed, ifFree) {
     var task = f.tasks[id], was = task && task.assignee;
     setAssignee(f, id, user);
     var undo = function() { if (task && f.tasks[id] === task) setAssignee(f, id, was); }; // not one heard since
-    // Not a task deleted meanwhile: nothing would show it
-    answer(db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id).is('deleted_at', null).select('id'), function(rows) {
+    // Not a task deleted meanwhile: nothing would show it. If ifFree, the server decides,
+    // as only it knows for sure who has it now
+    var query = db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id).is('deleted_at', null);
+    if (ifFree) query = query.or('assignee.is.null,assignee.eq.' + user);
+    answer(query.select('id'), function(rows) {
       if (rows && rows.length) return done();
       undo();
-      failed(409);
+      if (!ifFree) return failed(409);
+      // Not there yet, or someone else's
+      answer(db.from('tasks').select('assignee').eq('list_id', f.id).eq('id', id).is('deleted_at', null), function(rows) {
+        var theirs = rows && rows[0] && rows[0].assignee;
+        if (theirs && theirs !== user) failed(412, theirs);
+        else failed(409);
+      }, failed);
     }, function(status) {
       undo();
       failed(status);
