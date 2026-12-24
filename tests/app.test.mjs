@@ -1139,6 +1139,18 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('...and Turn on says this browser takes them, with reminders left off',
     [await js('subscribed'), (await js('told')).map(t => Object.keys(t[1]).join()), (await js('reminders.choice()')).on],
     [['65 true'], ['', 'device'], false]);
+  // Out of shared lists, where that switch doesn't show, only reminders count: Turn on in the
+  // dialog turns them on, as before. And with them off, the server's permission to read the
+  // tasks, which only reminders need, isn't asked for in place of this browser's.
+  await reopen(`hideMessage(); anyShared = anySharedWas; serverSays = { on: false, at: 450, assigned: true, allowed: false }`);
+  check('with reminders off, the server without permission to read tasks isn’t asked for it', (await dialogNow())[4], 'This browser gets them too.');
+  await reopen(`permission = 'default'; serverSays = { on: false, at: 450, assigned: true, allowed: true }`);
+  check('...and out of shared lists, a browser not yet allowed can get them', [(await dialogNow())[4], (await toldNow())[0]], ['This browser can get them too.', false]);
+  await js(`told = []; subscribed = []; serverSays = { on: true, at: 450, assigned: true, allowed: true }; true`);
+  await click(...(await box(`$('#reminders .reminders-here button')[0]`)).slice(0, 2));
+  await wait(100);
+  check('...where Turn on turns reminders on, as being told isn’t shown', [(await js('told')).map(t => Object.keys(t[1]).join()), await js('subscribed'), (await dialogNow())[1]],
+    [['on,at', 'device'], ['65 true'], true]);
   await js(`anyShared = anySharedWas; hideMessage(); serverSays = { on: true, at: 450, allowed: true }; true`);
 
   await js(`permission = 'denied'; $('#reminders')[0].close(); reminders.show(); true`);
@@ -1148,7 +1160,7 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await wait(100);
   check('the server without permission to read the tasks: asked for it, once', await js(`[$('#message span').text(), $('#message button').text()]`),
     ['For reminders, Tab & Tick needs your permission to see which tasks are due.', 'Allow']);
-  await js(`hideMessage(); serverSays = { on: true, at: 540, allowed: true }; true`);
+  await js(`hideMessage(); serverSays = { on: true, at: 540, assigned: false, allowed: true }; true`); // (being told off: see the extension's below)
 
   // The phone app gives its own address, from Apple or Google
   await js(`told = []; reminders.fromApp({ kind: 'ios', token: '${'ab'.repeat(32)}' }); true`);
@@ -1179,7 +1191,7 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
     window.chrome = chromeWas;
     return [sets, day(0)];
   })()`);
-  check('in the extension, the open tasks due in the next few weeks are saved for it to remind from, each account’s', saved[0],
+  check('in the extension, the open tasks due in the next few weeks are saved for it to remind from, each account’s, with the reminders switch alone', saved[0],
     [{ reminderTasks: { 'other@example.com': [{ title: 'Theirs' }], [ME]: [{ list: 'L1', listTitle: 'Test', task: 'a', title: 'Dentist', day: saved[1] }] }, reminderChoice: { on: true, at: 540 } }]);
 
   await js(`cloud.reminders = cloudRemindersWas; Notification.requestPermission = requestWas; delete Notification.permission;

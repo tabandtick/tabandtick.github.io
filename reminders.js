@@ -44,10 +44,10 @@ var reminders = (function() {
     return c && typeof c.at === 'number' ? c : { on: true, at: 540 };
   }
 
-  // Whether this account is told when someone assigns it a task, as far as is known here:
-  // before the server had a switch for it, reminders turned off stopped that too
-  function toldOfAssigned(c) {
-    return typeof c.assigned === 'boolean' ? c.assigned : c.on;
+  // Whether being told when someone assigns you a task is on, and shows (see showChoice):
+  // if it's hidden, only reminders count here
+  function toldHere(c) {
+    return !extension && c.assigned === true && inShared();
   }
 
   function zone() {
@@ -117,8 +117,8 @@ var reminders = (function() {
   // being told of tasks given to you, if that's on and you're in a shared list (not in the
   // extension, which isn't told: only phones and browsers are).
   function askOnce() {
-    var c = choice(), told = !extension && c.assigned === true && inShared();
-    if (!(c.on || told) || stored('tabandtick-reminders-asked')) return;
+    var c = choice();
+    if (!(c.on || toldHere(c)) || stored('tabandtick-reminders-asked')) return;
     if (extension ? !chrome.permissions : !(canPush() && Notification.permission === 'default')) return;
     if (extension && notificationsAllowed === true) return;
     if (extension && notificationsAllowed === null) return checkExtension(askOnce);
@@ -141,7 +141,7 @@ var reminders = (function() {
   }
 
   // From a click: lets this browser show them, and says so to the server. If neither
-  // switch is on, that's taken to mean reminders.
+  // switch is on (as shown), that's taken to mean reminders.
   function turnOnHere(then) {
     if (extension) {
       return chrome.permissions.request({ permissions: ['notifications'] }, function(yes) {
@@ -154,7 +154,7 @@ var reminders = (function() {
     if (!canPush()) return;
     Notification.requestPermission().then(function(answer) {
       if (answer !== 'granted') return showHere();
-      if (!choice().on && !toldOfAssigned(choice())) setChoice(true, choice().at);
+      if (!choice().on && !toldHere(choice())) setChoice(true, choice().at);
       browserDevice(function(device) {
         if (device) tell({ device: $.extend(device, { zone: zone() }) }, afterTold);
         showHere();
@@ -233,7 +233,7 @@ var reminders = (function() {
       say.text(text);
       if (label) button.text(label).show().on('click', action);
     }
-    if (!allowed && !extension) return offer('Tab & Tick needs your permission to see which tasks are due.', auth.allowServer ? 'Allow' : '', allowNow);
+    if (!allowed && !extension && choice().on) return offer('Tab & Tick needs your permission to see which tasks are due.', auth.allowServer ? 'Allow' : '', allowNow);
     if (inApp) {
       return offer(app ? 'This device gets them.' : inApp.reminds ? 'To get them on this phone, allow notifications for Tab & Tick in its settings.'
         : 'To get them on this phone, update Tab & Tick’s app.');

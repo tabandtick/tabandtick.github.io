@@ -10,8 +10,9 @@
 -- A page or function from before this leaves tell_assigned as it is.
 
 -- Quick (a column with a fixed default changes no rows on disk), but it waits for the
--- table: if it's busy, this stops, and can be run again.
-set local lock_timeout = '10s';
+-- table, and what's after it waits too: if it's busy for long, this stops, and can be run
+-- again.
+set local lock_timeout = '3s';
 
 alter table public.reminder_settings add column tell_assigned boolean not null default true;
 
