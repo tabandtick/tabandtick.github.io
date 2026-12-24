@@ -1006,17 +1006,39 @@ function scrollToTab(tab) {
   else if (at.right > box.right) strip.scrollLeft += at.right - box.right;
 }
 
-// While a swipe to another list settles, that list: the counts are as if it's chosen
+// Assigned to me, where a page can be a list's or its: in place of a list's id (see
+// startSwipe). Not one Google would give a list.
+var ASSIGNED = '*';
+
+// The page a tab is for, and the one whose tab is on: a list's id, or ASSIGNED
+function tabPage(tab) {
+  return $(tab).hasClass('assigned-tab') ? ASSIGNED : $(tab).attr('data-list');
+}
+
+// While a swipe to another page settles, that page: the counts are as if it's chosen
 // already (see settleSwipe)
 var tabComing = null;
 
+function pageOn() {
+  return tabComing || tabPage($('#list-tabs .tab.on'));
+}
+
+// How many open tasks in shared lists are yours (see showAssigned)
+var yoursOpen = 0;
+
 // On a phone, each other list's tab says how many open tasks it has, as in Google's app
-// (see updateToDoCount); not the one shown, nor one with none.
+// (see updateToDoCount), and Assigned to me's how many are yours; not the one shown, nor
+// one with none. One going as a swipe settles is left as it is (see settleSwipe).
+function showTabCount(tab, on) {
+  var id = tabPage(tab), list = id !== ASSIGNED && findList(id), count = $(tab).find('.tab-count');
+  var n = id !== on && (id === ASSIGNED ? yoursOpen : list && list.count);
+  if (count.hasClass('leaving')) return;
+  count.toggle(!!n).empty().append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
+}
+
 function showTabCounts() {
-  $('#list-tabs .tab[data-list]').each(function() {
-    var tab = $(this), id = tab.attr('data-list'), list = findList(id), n = !(tabComing ? id === tabComing : tab.hasClass('on')) && list && list.count;
-    tab.find('.tab-count').toggle(!!n).empty().append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
-  });
+  var on = pageOn();
+  $('#list-tabs .tab').filter('.assigned-tab, [data-list]').each(function() { showTabCount(this, on); });
 }
 
 function chooseTab(id) {
@@ -1210,7 +1232,8 @@ function anyShared() {
   return lists.some(function(list) { return list.shared; });
 }
 
-function viewAssigned(on) {
+// Swiped to, the page stays where it is (see settleSwipe); otherwise it goes to the top
+function viewAssigned(on, swiped) {
   taskPage.close();
   closeMenu();
   var active = $(document.activeElement);
@@ -1218,20 +1241,18 @@ function viewAssigned(on) {
   assignedView(on);
   showTabs();
   refreshRows();
-  window.scrollTo(0, 0);
+  if (!swiped) window.scrollTo(0, 0);
   announce(on ? 'Assigned to me' : $('#list-tabs .tab.on').text() || 'All lists');
 }
 
-// Which tasks and lists it shows, and how many are yours: on its tab when it isn't chosen.
-// Your open tasks, and those they're under; and, as a search does, a task made or being
-// edited there, or open on its page, until it's left. The others are .out-of-view: the
-// keys pass over them (see keydown), and they can't be joined or moved past meanwhile.
-function showAssigned() {
-  var on = assignedView(), n = 0, known = shared.started(), active = document.activeElement;
-  $('body').toggleClass('assigned-view', on);
-  if (!on) stayInView = {}; // until it's left (see giveToYou)
+// What Assigned to me shows, whether it's on or not: for each card, its rows and whether
+// each is shown, and whether any is; how many open tasks are yours; and what it says if
+// none are. Your open tasks, and those they're under; and, as a search does, a task made
+// or being edited there, or open on its page, until it's left.
+function assignedPage() {
+  var n = 0, known = shared.started(), active = document.activeElement, cards = [];
   $('#cards .card').each(function() {
-    var card = $(this), rows = card.find('.claire > li'), inShared = shared.isShared(this.list), under = {}, any = false;
+    var card = $(this), rows = card.find('.claire > li'), inShared = shared.isShared(this.list), under = {};
     function yours(row) { return row.hasClass('mine') && !row.children('.todo').hasClass('checked'); }
     rows.each(function() {
       if (!yours($(this))) return;
@@ -1239,24 +1260,38 @@ function showAssigned() {
       if (parent) under[parent] = true;
       n++;
     });
-    rows.each(function() {
+    var shown = rows.map(function() {
       var row = $(this), el = row.children('.todo')[0];
-      var shown = on && inShared && (yours(row) || under[taskKey(el)] || (!el.id && !el.arriving) || stayInView[el.id] || taskPage.has(el) || $.contains(this, active)); // (not someone else's new one: see heardNew)
-      row.toggleClass('out-of-view', on && !shown);
-      any = any || shown;
-    });
-    card.find('.done-list > li.out-of-view').removeClass('out-of-view'); // ticked while it was on
-    card.toggleClass('in-view', any);
+      return inShared && !!(yours(row) || under[taskKey(el)] || (!el.id && !el.arriving) || stayInView[el.id] || taskPage.has(el) || $.contains(this, active)); // (not someone else's new one: see heardNew)
+    }).get();
+    cards.push({ card: card, rows: rows, shown: shown, any: shown.indexOf(true) >= 0 });
     if (inShared && !this.assigneesKnown) known = false;
   });
   // None of yours: once that's known (see shared.started). Without a connection, who's
   // in the lists isn't, so neither is who their tasks are for.
-  var none = on && tasksLoaded && !n ? (keptShown ? 'Assigned to me needs a connection.' : known ? 'No tasks in your shared lists are assigned to you.' : '') : '';
+  var none = tasksLoaded && !n ? (keptShown ? 'Assigned to me needs a connection.' : known ? 'No tasks in your shared lists are assigned to you.' : '') : '';
+  return { cards: cards, n: n, none: none };
+}
+
+// Which tasks and lists it shows (see assignedPage), and how many are yours: on its tab
+// when it isn't chosen. The others are .out-of-view: the keys pass over them (see
+// keydown), and they can't be joined or moved past meanwhile.
+function showAssigned() {
+  var on = assignedView();
+  $('body').toggleClass('assigned-view', on);
+  if (!on) stayInView = {}; // until it's left (see giveToYou)
+  var page = assignedPage(), n = page.n, none = on ? page.none : '';
+  $.each(page.cards, function(i, c) {
+    c.rows.each(function(j) { $(this).toggleClass('out-of-view', on && !c.shown[j]); });
+    c.card.find('.done-list > li.out-of-view').removeClass('out-of-view'); // ticked while it was on
+    c.card.toggleClass('in-view', on && c.any);
+  });
   $('#none-assigned').text(none).css('display', none ? 'block' : 'none');
   $('#assigned-view').prop('hidden', !anyShared()).attr('aria-pressed', String(on)).find('.count').empty()
     .append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
-  $('#list-tabs .assigned-tab .tab-count').toggle(!on && n > 0).empty()
-    .append(!on && n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
+  yoursOpen = n;
+  var tab = $('#list-tabs .assigned-tab')[0];
+  if (tab) showTabCount(tab, pageOn());
 }
 
 function newCard(list) {

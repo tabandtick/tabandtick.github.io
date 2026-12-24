@@ -673,40 +673,51 @@ function showShortcuts() {
 // ---- Swiping between lists on a phone, as in Google Tasks' app: the list follows the
 // finger, with the next one (or the one before) beside it, and goes the rest of the way
 // when let go far enough along or fast enough; otherwise it goes back. With no list on
-// that side it gives a little. The next list is shown from its top.
+// that side it gives a little. The next list is shown from its top. Assigned to me, when
+// it's shown, is the first page, as Google's app has Starred.
 
 var GAP = 16; // between the two lists as they move
 var settling = null; // ends the swipe let go of at once
 
+// The page shown: the list's card, or Assigned to me's cards, under what it says if none
+// of the tasks are yours
+function pageNow() {
+	return assignedView() ? $('#none-assigned').filter(':visible').add('#cards .card.in-view') : $('#cards .card.current');
+}
+
 function startSwipe(s) {
-	var tabs = $('#list-tabs .tab[data-list]'), at = tabs.index(tabs.filter('.on'));
-	s.cur = $('#cards .card.current');
-	if (at < 0 || !s.cur.length) return false;
-	s.lists = { '1': tabs.eq(at + 1).attr('data-list'), '-1': at > 0 ? tabs.eq(at - 1).attr('data-list') : null };
-	if ($.contains(s.cur[0], document.activeElement)) document.activeElement.blur();
+	var tabs = $('#list-tabs .tab').filter('.assigned-tab, [data-list]'), at = tabs.index(tabs.filter('.on'));
+	s.cur = pageNow();
+	if (at < 0 || (!s.cur.length && !assignedView())) return false;
+	s.from = tabPage(tabs[at]);
+	s.lists = { '1': at + 1 < tabs.length ? tabPage(tabs[at + 1]) : null, '-1': at > 0 ? tabPage(tabs[at - 1]) : null };
+	if (s.cur.is(function() { return $.contains(this, document.activeElement); })) document.activeElement.blur();
 	closeMenu();
 	$('body').addClass('swiping');
-	s.from = tabs.eq(at).attr('data-list');
 	$('#list-tabs').addClass('sliding');
 	s.line = $('<span class="tab-line" aria-hidden="true"></span>').appendTo('#list-tabs');
-	s.width = s.cur[0].offsetWidth;
-	// Where the next list's top goes: the list's own, or the top of the screen once that's scrolled past
-	s.top = Math.max(s.cur[0].offsetTop, s.cur[0].offsetTop - s.cur[0].getBoundingClientRect().top + 8);
+	s.scrolled = $('#list-tabs')[0].scrollLeft; // (see slideLine)
+	// Where this page is among the cards, and so where the next one goes beside it: from its
+	// top, or from 8px down the screen once that's scrolled past
+	var cards = $('#cards')[0].getBoundingClientRect(), page = s.cur.length ? s.cur : $('#cards');
+	var first = page[0].getBoundingClientRect(), last = page[page.length - 1].getBoundingClientRect();
+	s.left = first.left - cards.left;
+	s.width = first.width;
+	s.pageTop = first.top - cards.top;
+	s.top = s.pageTop + Math.max(0, 8 - first.top);
+	s.height = s.cur.length ? last.bottom - first.top : 0;
+	s.pageHeight = document.documentElement.scrollHeight; // (see settleSwipe)
 	return true;
 }
 
 function moveSwipe(s, dx) {
-	var by = dx < 0 ? 1 : -1, id = s.lists[by], next = id ? cardFor(id) : $();
-	if (s.next && s.next[0] !== next[0]) s.next.removeClass('peek').css({ transform: '', top: '', left: '', width: '' });
-	if (!next.length) dx /= 3;
-	else if (!s.next || s.next[0] !== next[0]) {
-		next.addClass('peek').css({ top: s.top, left: s.cur[0].offsetLeft, width: s.width });
-		var rows = next.find('.todo');
-		rows.css('height', 'auto');
-		var heights = rows.map(function() { return this.scrollHeight; }).get();
-		rows.each(function(i) { this.style.height = heights[i] + 'px'; });
+	var by = dx < 0 ? 1 : -1, id = s.lists[by];
+	if (id !== s.nextId || (s.next && !$.contains(document, s.next[0]))) {
+		if (s.next) unpeek(s.next);
+		s.next = id ? beside(s, id) : null;
+		s.nextId = id;
 	}
-	s.next = next.length ? next : null;
+	if (!s.next) dx /= 3;
 	s.by = by;
 	s.dx = dx;
 	s.cur.css('transform', 'translateX(' + dx + 'px)');
@@ -714,66 +725,205 @@ function moveSwipe(s, dx) {
 	slideLine(s, s.next ? Math.abs(dx) / (s.width + GAP) : 0);
 }
 
+// The page swiped towards, beside this one: the list's own card; or for Assigned to me, or
+// a list from there, a copy of how it will look (see pageCopy)
+function beside(s, id) {
+	var copy = id === ASSIGNED || s.from === ASSIGNED;
+	if (id === ASSIGNED ? !anyShared() : !cardFor(id).length) return null; // gone meanwhile
+	var page = copy ? pageCopy(id).appendTo('#cards') : cardFor(id).addClass('peek');
+	page.css({ top: s.top, left: s.left, width: s.width });
+	// Its tasks as tall as their titles: they're measured only when shown
+	var rows = (copy ? $(page[0].shadowRoot) : page).find('.todo');
+	rows.css('height', 'auto');
+	var heights = rows.map(function() { return this.scrollHeight; }).get();
+	rows.each(function(i) { this.style.height = heights[i] + 'px'; });
+	return page;
+}
+
+// Back as it was: the list's own card, or a copy gone
+function unpeek(page) {
+	if (page.hasClass('page-copy')) page.remove();
+	else page.removeClass('peek').css({ transform: '', top: '', left: '', width: '' });
+}
+
+// Assigned to me, or a list from there, as it will look once it's chosen. The cards can't
+// show it themselves: a shared list's can be on both pages, and how a page looks depends
+// on which it's on (body.assigned-view). So it's a copy of them, in a shadow root of its
+// own, where the app, which finds tasks by their class (as $('.todo')), never comes across
+// it; styled by the same stylesheet, under copies of what the cards are under, which make
+// no boxes.
+var copySheet = null; // style.css's rules, read once
+
+function pageCopy(id) {
+	var host = $('<div class="page-copy" aria-hidden="true"></div>'), root = host[0].attachShadow({ mode: 'open' });
+	host[0].inert = true;
+	if (!copySheet) {
+		var text = '';
+		$.each(document.styleSheets, function() {
+			if (/(^|\/)style\.css$/.test((this.href || '').replace(/[?#].*$/, ''))) {
+				try { text = $.map(this.cssRules, function(rule) { return rule.cssText; }).join('\n'); } catch (e) { /* not readable */ }
+			}
+		});
+		try {
+			copySheet = new CSSStyleSheet();
+			copySheet.replaceSync(text);
+		} catch (e) { copySheet = text; } // Safari before 16.4 can't make one: a <style> instead
+	}
+	if (typeof copySheet === 'string') root.appendChild($('<style></style>').text(copySheet)[0]);
+	else root.adoptedStyleSheets = [copySheet];
+	var html = $('<div></div>').attr('class', document.documentElement.className);
+	var body = $(document.createElement('body')).attr('class', document.body.className).toggleClass('assigned-view', id === ASSIGNED);
+	var main = $('<main></main>'), cards = $('<div id="cards"></div>').css('padding', 0);
+	function copy(card) { // as it is, not as it's moving: it can be on the page being swiped from
+		return $(card.cloneNode(true)).removeClass('peek').css({ transform: '', top: '', left: '', width: '' }).appendTo(cards);
+	}
+	if (id === ASSIGNED) {
+		var page = assignedPage();
+		if (page.none) main.append($('<p id="none-assigned"></p>').text(page.none).css('display', 'block'));
+		$.each(page.cards, function(i, c) {
+			if (c.any) copy(c.card[0]).addClass('in-view').find('.claire > li').each(function(j) { $(this).toggleClass('out-of-view', !c.shown[j]); });
+		});
+	} else copy(cardFor(id)[0]).addClass('current').removeClass('in-view').find('.out-of-view').removeClass('out-of-view');
+	html.add(body).add(main).css('display', 'contents');
+	root.appendChild(html.append(body.append(main.append(cards)))[0]);
+	return host;
+}
+
 // The line under the tabs goes from this list's tab towards the next one's as far as the
 // list has gone (0 to 1), and the next tab is the one in colour once it's over halfway,
 // as in Google's app.
 function tabOf(id) {
-	return $('#list-tabs .tab[data-list]').filter(function() { return $(this).attr('data-list') === id; });
+	return id === ASSIGNED ? $('#list-tabs .assigned-tab') : $('#list-tabs .tab[data-list]').filter(function() { return $(this).attr('data-list') === id; });
 }
 
 function slideLine(s, part) {
-	var from = tabOf(s.from)[0], to = s.next ? tabOf(s.lists[s.by])[0] : from;
+	var from = tabOf(s.from)[0], to = s.next ? tabOf(s.lists[s.by])[0] : from, strip = $('#list-tabs')[0];
 	if (!from || !to) return;
-	if (!$.contains(document, s.line[0])) s.line.appendTo('#list-tabs'); // the tabs were made again
+	if (!$.contains(document, s.line[0])) s.line.appendTo(strip); // the tabs were made again
 	var left = from.offsetLeft + (to.offsetLeft - from.offsetLeft) * part, width = from.offsetWidth + (to.offsetWidth - from.offsetWidth) * part;
 	s.line.css({ width: Math.max(0, width - 28) + 'px', transform: 'translateX(' + (left + 14) + 'px)' });
+	// The tabs scroll along with it, as Android's do (TabLayout): from where they were
+	// towards having the next tab in the middle, as far as they go; or its start, if it's
+	// wider than they are. So the line stays in sight, and once that tab's chosen, nothing
+	// moves (see scrollToTab, which does the same).
+	var wide = to.getBoundingClientRect().width > strip.getBoundingClientRect().width;
+	var middle = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, to.offsetLeft + (wide ? 0 : (to.offsetWidth - strip.clientWidth) / 2)));
+	strip.scrollLeft = s.scrolled + (middle - s.scrolled) * part;
 	$(from).toggleClass('going', part > 0.5);
 	$('#list-tabs .tab.coming').not(to).removeClass('coming');
 	if (to !== from) $(to).toggleClass('coming', part > 0.5);
 }
 
-// Let go: to the next list, or back.
+// A tab's count, and the room it takes beside the name (see growCount)
+function countOf(el) {
+	return el ? { el: el, room: el.offsetWidth + (parseFloat(getComputedStyle(el.parentNode).columnGap) || 0) } : null;
+}
+
+// A count coming (k from 0 to 1) or going (1 to 0) as a swipe settles: it grows out of the
+// end of its tab's name, taking more room as it does, so the tabs after it move along
+// rather than jump
+function growCount(count, k) {
+	if (count) $(count.el).css({ marginLeft: -count.room * (1 - k) + 'px', transform: 'scale(' + k + ')', transformOrigin: 'right center', opacity: k });
+}
+
+// CSS's cubic-bezier(0.25, 0.46, 0.45, 0.94): quick at first, as the finger was, and slowing.
+// t is how far through it is, 0 to 1.
+function easeOut(t) {
+	var u = t;
+	for (var i = 0; i < 8; i++) { // u for which the curve's x is t (Newton's method)
+		var x = 3 * (1 - u) * (1 - u) * u * 0.25 + 3 * (1 - u) * u * u * 0.45 + u * u * u - t;
+		var slope = 3 * (1 - u) * (1 - u) * 0.25 + 6 * (1 - u) * u * (0.45 - 0.25) + 3 * u * u * (1 - 0.45);
+		if (Math.abs(x) < 1e-6) break;
+		u = Math.max(0, Math.min(1, u - x / slope));
+	}
+	return 3 * (1 - u) * (1 - u) * u * 0.46 + 3 * (1 - u) * u * u * 0.94 + u * u * u;
+}
+
+// Let go: to the next page, or back. Each frame moves the pages, the line and the tabs
+// under it, and the page up or down if it's to scroll, all together (a CSS transition
+// can't scroll).
 function settleSwipe(s, go) {
-	var end = go ? -s.by * (s.width + GAP) : 0, both = s.cur.add(s.next || $());
-	var ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(200, Math.min(400, 480 * Math.abs(end - s.dx) / s.width));
-	var over = false, timer;
+	var dx = s.dx, end = go ? -s.by * (s.width + GAP) : 0, id = s.lists[s.by];
+	var ms = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : Math.max(200, Math.min(400, 480 * Math.abs(end - dx) / s.width));
+	var over = false, timer, started = performance.now();
+	// Going on: the next page's top stays where it is, and once this one's gone the page is
+	// scrolled to keep it there (see done). Unless the page will then be too short to: it
+	// goes where it will be now instead, the page scrolling with it and the tabs coming back
+	// into sight, so nothing jumps at the end.
+	var scrolled = window.scrollY, scroll = scrolled, rise = 0;
+	if (go) {
+		var stay = scrolled + s.pageTop - s.top, most = Math.max(0, s.pageHeight - s.height + s.next[0].offsetHeight - window.innerHeight);
+		if (stay > most) {
+			scroll = most;
+			rise = s.pageTop - s.top;
+		}
+	}
+	// Going on, the tabs' counts change now, as they will once it's chosen: its own goes, and
+	// this one gets one. Each grows or shrinks meanwhile (see growCount), and the line goes
+	// to where its tab will be.
+	var coming = null, going = null;
+	if (go) {
+		going = countOf(tabOf(id).find('.tab-count').filter(':visible').addClass('leaving')[0]);
+		tabComing = id;
+		showTabCounts();
+		coming = countOf(tabOf(s.from).find('.tab-count').filter(':visible')[0]);
+	}
+	// The tabs made again meanwhile (by a sync, say): the counts are found again, and the
+	// one going put back to shrink away
+	function counts() {
+		if (coming && !$.contains(document, coming.el)) coming = countOf(tabOf(s.from).find('.tab-count').filter(':visible')[0]);
+		if (going && !$.contains(document, going.el)) {
+			var el = tabOf(id).find('.tab-count')[0];
+			going = el ? countOf($(el).addClass('leaving').empty().append($(going.el).contents()).show()[0]) : null;
+		}
+	}
+	function frame(k) { // how far it's gone, 0 to 1
+		var x = dx + (end - dx) * k;
+		counts();
+		growCount(coming, k);
+		growCount(going, 1 - k);
+		s.cur.css('transform', 'translateX(' + x + 'px)');
+		if (s.next) s.next.css('transform', 'translate(' + (x + s.by * (s.width + GAP)) + 'px, ' + rise * k + 'px)');
+		slideLine(s, s.next ? Math.abs(x) / (s.width + GAP) : 0);
+		if (scroll !== scrolled) window.scrollTo(window.scrollX, scrolled + (scroll - scrolled) * k);
+	}
 	function done() {
 		if (over) return;
 		over = true;
 		settling = null;
-		tabComing = null;
 		clearTimeout(timer);
-		both.css({ transition: '', transform: '', top: '', left: '', width: '' });
-		if (s.next) s.next.removeClass('peek');
+		frame(1); // where it ends, if the last frame didn't come
+		var shown = go ? s.next[0].getBoundingClientRect().top : 0;
+		tabComing = null;
+		s.cur.css('transform', '');
+		if (s.next) unpeek(s.next);
 		$('body').removeClass('swiping');
 		s.line.remove();
 		$('#list-tabs').removeClass('sliding').find('.going, .coming').removeClass('going coming');
+		$('#list-tabs .tab-count').removeClass('leaving').css({ marginLeft: '', transform: '', transformOrigin: '', opacity: '' });
 		if (!go) return;
-		var id = s.lists[s.by], card = cardFor(id)[0];
 		// Gone meanwhile, or another one chosen: the counts as they are
-		if (!card || $('#list-tabs .tab.on').attr('data-list') !== s.from) return showTabCounts();
-		chooseTab(id);
-		// Its top stays where it came in (see startSwipe): on the screen, or 8px down it if that's scrolled past
-		var top = card.getBoundingClientRect().top;
-		if (top < 8) window.scrollBy(0, top - 8);
-		announce($('#list-tabs .tab.on').text());
+		if ((id === ASSIGNED ? !anyShared() : !cardFor(id).length) || pageOn() !== s.from) return showTabCounts();
+		if (id === ASSIGNED) viewAssigned(true, true); // which says so
+		else {
+			chooseTab(id);
+			announce($('#list-tabs .tab.on').text());
+		}
+		// Its top stays where it was last shown, the page scrolled under it
+		var page = pageNow();
+		window.scrollBy(0, (page[0] || $('#cards')[0]).getBoundingClientRect().top - shown);
 	}
 	settling = done;
-	// Going on, the tabs' counts change now, as they will once it's chosen: its own goes, and
-	// this one gets one, which can make the tabs wider or narrower. So the line goes to where
-	// its tab will be, and nothing moves once it's there.
-	if (go) {
-		tabComing = s.lists[s.by];
-		showTabCounts();
-	}
 	if (!ms) return done();
-	var curve = ms + 'ms cubic-bezier(0.25, 0.46, 0.45, 0.94)'; // quick at first, as the finger was
-	both.css('transition', 'transform ' + curve);
-	s.line.css('transition', 'transform ' + curve + ', width ' + curve);
-	s.cur.css('transform', 'translateX(' + end + 'px)');
-	if (s.next) s.next.css('transform', 'translateX(' + (end + s.by * (s.width + GAP)) + 'px)');
-	slideLine(s, go ? 1 : 0);
-	timer = setTimeout(done, ms + 20);
+	frame(0);
+	requestAnimationFrame(function next(now) {
+		if (over) return;
+		var t = Math.max(0, now - started) / ms;
+		if (t >= 1) return done();
+		frame(easeOut(t));
+		requestAnimationFrame(next);
+	});
+	timer = setTimeout(done, ms + 1000); // if the frames stop, as in a page that's hidden
 }
 
 function askNewList() {
@@ -1563,11 +1713,30 @@ $(document).ready(function() {
 	cards.addEventListener('touchcancel', letGoSwipe, { passive: true });
 	// A tap or key while one settles (+, Create, a tab) ends it at once, to act on the list it ends on.
 	// Not a key on a tab, as that would make the tabs again under it (settleSwipe leaves a tab chosen meanwhile).
+	// If what was tapped goes as it ends (+, on Assigned to me), the tap's click is let go:
+	// it would land on whatever was under it, a task, say.
 	['pointerdown', 'keydown'].forEach(function(type) {
 		document.addEventListener(type, function(event) {
-			if (settling && !(type === 'keydown' && $(event.target).closest('#list-tabs').length)) settling();
+			if (!settling || (type === 'keydown' && $(event.target).closest('#list-tabs').length)) return;
+			settling();
+			if (type === 'pointerdown' && !$(event.target).is(':visible')) noClick();
 		}, true);
 	});
+	function noClick() { // this tap's: not one after it
+		var timer = setTimeout(off, 1000);
+		function stop(event) {
+			event.preventDefault();
+			event.stopPropagation();
+			off();
+		}
+		function off() {
+			clearTimeout(timer);
+			document.removeEventListener('click', stop, true);
+			document.removeEventListener('pointerdown', off, true);
+		}
+		document.addEventListener('click', stop, true);
+		document.addEventListener('pointerdown', off, true);
+	}
 	document.addEventListener('contextmenu', function(event) { // the phone's own menu after holding
 		if (Date.now() < heldUntil) event.preventDefault();
 	}, true);
