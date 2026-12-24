@@ -1002,6 +1002,11 @@ main {
   text-wrap: balance;
 }
 
+/* Starting where a list's card would, as its copy does while it's swiped to (see pageCopy) */
+#none-assigned {
+  margin: 0;
+}
+
 #welcome {
   padding: 18vh 0;
   text-align: center;
@@ -2564,7 +2569,8 @@ dialog input:focus {
     position: relative;
   }
 
-  .signed-in #cards .card.peek {
+  .signed-in #cards .card.peek,
+  .signed-in #cards .page-copy {
     display: block;
     position: absolute;
   }

@@ -2235,7 +2235,7 @@ await js(`if (!cardFor('L2').length) $('#cards').append(newCard(findList('L2')))
 await wait(300);
 const onTab = () => js(`[$('#list-tabs .tab.on').attr('data-list'), $('#cards .card:visible').map(function() { return this.list; }).get().join(' ')]`);
 async function swipeAcross(dx, dy = 0, { pause = 0, during, at } = {}) {
-  const [x, mid] = await box(`$('#cards .card.current')[0]`), y = at || mid;
+  const [x, mid] = await box(`$('#cards .card:visible')[0]`), y = at || mid;
   const from = x - dx / 2;
   await touch('touchStart', from, y);
   for (let i = 1; i <= 4; i++) await touch('touchMove', from + dx * i / 4, y + dy * i / 4);
@@ -2246,6 +2246,40 @@ async function swipeAcross(dx, dy = 0, { pause = 0, during, at } = {}) {
   await wait(50);
   return seen;
 }
+const swipeSettled = async () => { for (let i = 0; i < 30 && await js(`$('body').hasClass('swiping')`); i++) await wait(50); await wait(50); };
+// A swipe whose settling is watched frame by frame: the page's frames are run by hand, 16ms
+// apart from when it's let go, so it's the same however slow the computer is. What look
+// gives as the finger last moves, just as it's let go, after each frame while it settles,
+// and once it has.
+async function swipeFrames(dx, look, { at } = {}) {
+  await js(`window.frameWas = requestAnimationFrame; window.framesAsked = []; requestAnimationFrame = function(f) { framesAsked.push(f); return framesAsked.length; };
+    window.noteLetGo = function() { window.letGoAt = performance.now(); }; document.addEventListener('touchend', noteLetGo, true); true`);
+  const [x, mid] = await box(`$('#cards .card:visible')[0]`), y = at || mid, from = x - dx / 2;
+  await touch('touchStart', from, y);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', from + dx * i / 4, y);
+  const moved = await js(look);
+  await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); // and straight on
+  const seen = await js(`(function() {
+    var seen = [${look}], t = window.letGoAt || performance.now();
+    document.removeEventListener('touchend', noteLetGo, true);
+    for (var i = 0; i < 60 && framesAsked.length && $('body').hasClass('swiping'); i++) {
+      t += 16;
+      framesAsked.splice(0).forEach(function(f) { f(t); });
+      if ($('body').hasClass('swiping')) seen.push(${look});
+    }
+    requestAnimationFrame = frameWas;
+    framesAsked.splice(0).forEach(function(f) { requestAnimationFrame(f); });
+    return seen;
+  })()`);
+  await swipeSettled();
+  return { moved, letGo: seen[0], frames: seen.slice(1), settled: await js(look) };
+}
+// Whether, once settled, what was seen (at i in each) hasn't moved since the last frame
+// before, more than the 1% or so of the way the frame times leave
+const stillAtEnd = (seen, i) => {
+  const last = seen.frames.length ? seen.frames[seen.frames.length - 1] : seen.letGo;
+  return Math.abs(seen.settled[i] - last[i]) <= 2 + 0.02 * Math.abs(seen.settled[i] - seen.letGo[i]);
+};
 check('(on a phone, the first list’s tab is on)', [await onTab(), await js(`$('#list-tabs .tab[data-list]').length`)], [['L1', 'L1'], 2]);
 const tabCounts = () => js(`$('#list-tabs .tab[data-list]').map(function() { var c = $(this).find('.tab-count'); return $(this).attr('data-list') + ':' + (c.is(':visible') ? c.children().first().text() : '-'); }).get().join(' ')`);
 await js(`window.keptL2 = cardFor('L2').find('.claire').children().detach(); cardFor('L2')[0].loaded = true; [['Pears', 'p1'], ['Plums', 'p2']].forEach(function(t) { cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction' })); }); refreshRows(); true`);
@@ -2301,6 +2335,19 @@ await wait(100);
 const justUnder = await swipeAcross(-200, 0, { at: 400, during: `Math.round(cardFor('L2')[0].getBoundingClientRect().top)` });
 check('...and with its top just under the top of the screen, it comes in 8px down, and stays there', [justUnder, await onTab(),
   await js(`Math.round(cardFor('L2')[0].getBoundingClientRect().top)`)], [8, ['L2', 'L2'], 8]);
+// Scrolled far down a long list, to a short one: the page can't stay scrolled that far once
+// it's chosen. So as it settles, the page scrolls up with the list, the tabs coming back into
+// sight, to where they'll be, rather than the list and the tabs jumping there at the end.
+await js(`cardFor('L2').css('padding-bottom', ''); chooseTab('L1'); window.scrollTo(0, cardFor('L1')[0].getBoundingClientRect().top + scrollY + 1200); true`);
+await wait(100);
+{
+  const tops = await swipeFrames(-200, `[Math.round(cardFor('L2')[0].getBoundingClientRect().top), Math.round($('#list-tabs')[0].getBoundingClientRect().top)]`, { at: 400 });
+  check('scrolled far down, to a short list: it comes in at the top of the screen, and ends lower, with the tabs in sight', [tops.moved[0], tops.letGo[0], await onTab(),
+    tops.settled[0] > 8 && tops.settled[1] >= 0], [8, 8, ['L2', 'L2'], true]);
+  const smooth = stillAtEnd(tops, 0) && stillAtEnd(tops, 1) && tops.frames.length > 3
+    && tops.frames.every((t, i, all) => i === 0 || (t[0] >= all[i - 1][0] - 1 && t[1] >= all[i - 1][1])); // (the page scrolls by whole pixels)
+  check('...getting there as it settles, the tabs coming down with it: nothing jumps at the end', smooth || { letGo: tops.letGo, frames: tops.frames, settled: tops.settled }, true);
+}
 await js(`cardFor('L1').add(cardFor('L2')).css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
 // Choosing a list changes the tabs' counts: its own goes, and the one left gets one, so its
@@ -2324,9 +2371,38 @@ await swipeAcross(200);
 const endsBack = [await tabCounts(), await lineEnded()];
 check('the line ends on its tab’s own line, though the tabs’ counts change as it’s chosen, both ways', [countsFirst, ...endsThere, ...endsBack], ['L1:- L2:2', 'L1:1 L2:-', true, 'L1:- L2:2', true]);
 await js(`lineWatch.disconnect(); $('#q1').parent().remove(); refreshRows(); true`);
+// With names too long for the tabs all to show, the tabs scroll along under the line as it
+// goes, as Android's do, so it stays in sight from the finger moving to it settling; the
+// counts that change as it's let go grow and shrink, rather than move the tabs at once; and
+// it ends with its tab in the middle, as Android's does, so nothing moves once it's chosen.
+await js(`window.titlesWere = [findList('L1').title, findList('L2').title]; findList('L1').title = 'Everything for the weekend away'; findList('L2').title = 'Presents to wrap before Christmas';
+  cardFor('L1').find('.claire').append(taskRow({ id: 'q2', title: 'Quinces', status: 'needsAction' })); chooseTab('L1'); $('#list-tabs')[0].scrollLeft = 0; true`);
+{
+  const inSight = seen => seen[0] >= -1 && seen[1] >= -1;
+  const look = `(function() { // the line's room either side in the tabs' box, how far they're scrolled, and where the second tab is along them
+    var strip = $('#list-tabs')[0], box = strip.getBoundingClientRect(), line = $('#list-tabs .tab-line')[0], at, second = tabOf('L2')[0].getBoundingClientRect();
+    if (line) at = line.getBoundingClientRect();
+    else { var on = $('#list-tabs .tab.on')[0], r = on.getBoundingClientRect(), own = getComputedStyle(on, '::after'); at = { left: r.left + parseFloat(own.left), right: r.right - parseFloat(own.right) }; }
+    return [Math.round(at.left - box.left), Math.round(box.right - at.right), Math.round(strip.scrollLeft), Math.round(second.left - box.left + strip.scrollLeft)];
+  })()`;
+  const middle = () => js(`(function() { // its tab's in the middle of the tabs, or they're scrolled as far as they go
+    var strip = $('#list-tabs')[0], box = strip.getBoundingClientRect(), at = $('#list-tabs .tab.on')[0].getBoundingClientRect(), off = at.left + at.width / 2 - box.left - strip.clientWidth / 2;
+    return Math.abs(off) <= 2 || (off < 0 && strip.scrollLeft <= 1) || (off > 0 && strip.scrollLeft >= strip.scrollWidth - strip.clientWidth - 1) || off;
+  })()`);
+  const before = await js(`[tabOf('L2')[0].getBoundingClientRect().right > $('#list-tabs')[0].getBoundingClientRect().right, $('#list-tabs')[0].scrollLeft]`);
+  const there = await swipeFrames(-240, look);
+  check('(the next tab goes past the end of the tabs, as they start)', before, [true, 0]);
+  check('...swiping to it, the tabs scroll along under the line, which stays in sight, from the finger moving to it settling', [inSight(there.moved), there.moved[2] > 0,
+    there.frames.length > 3 && [there.letGo, ...there.frames].every(inSight), inSight(there.settled), await onTab()], [true, true, true, true, ['L2', 'L2']]);
+  check('...the tabs don’t move along as it’s let go, though the counts change', there.letGo[3] - there.moved[3], 0);
+  check('...and it ends with its tab in the middle: nothing moves once it’s chosen', [await middle(), stillAtEnd(there, 2) || there], [true, true]);
+  const back = await swipeFrames(240, look);
+  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), back.letGo[3] - back.moved[3], await onTab(), await middle(),
+    stillAtEnd(back, 2) || back], [true, 0, ['L1', 'L1'], true, true]);
+}
+await js(`findList('L1').title = titlesWere[0]; findList('L2').title = titlesWere[1]; $('#q2').parent().remove(); chooseTab('L1'); refreshRows(); true`);
 const leftovers = () => js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping'),
   $('#list-tabs .tab-line, #list-tabs .going, #list-tabs .coming').length, $('#list-tabs').hasClass('sliding')]`);
-const swipeSettled = async () => { for (let i = 0; i < 30 && await js(`$('body').hasClass('swiping')`); i++) await wait(50); await wait(50); };
 {
   const [x, y] = await box(`$('#cards .card.current')[0]`);
   await touch('touchStart', x + 100, y);
@@ -2423,6 +2499,32 @@ check('...without adding or Completed', await js(`[cardFor('L2').find('.new-task
 await js(`$('#list-tabs .tab[data-list=L1]').click(); true`);
 await wait(100);
 check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFor('L1').find('.claire > li:visible .todo').map(function() { return this.value; }).get()`), await js(`findList('L1').title`)]);
+// Swiping: Assigned to me is the first page, before the lists, as Starred is in Google's app.
+// While it comes in, it shows what it will: a copy, which the page's own code doesn't find
+// among its tasks (see pageCopy).
+{
+  await js(`cardFor('L1').find('.claire').append(taskRow({ id: 'a1', title: 'Apples', status: 'needsAction' }, cardFor('L1'))); chooseTab('L1'); window.scrollTo(0, 0); true`);
+  const copied = `(function() {
+    var copy = $('#cards .page-copy')[0], root = copy && copy.shadowRoot;
+    if (!root) return 'no copy';
+    var shown = function(sel) { return $(root).find(sel).filter(function() { return this.getClientRects().length; }); };
+    return [shown('.claire > li > .todo').map(function() { return this.value; }).get(), shown('.list-title').map(function() { return this.value; }).get(), $('.todo').length];
+  })()`;
+  const tasksThen = await js(`$('.todo').length`), l1 = await js(`[findList('L1').title, cardFor('L1').find('.claire > li > .todo').map(function() { return this.value; }).get()]`);
+  const intoIt = await swipeAcross(200, 0, { during: `[${copied}, $('#list-tabs .assigned-tab').hasClass('coming')]` });
+  check('from the first list, swiping right goes to Assigned to me, and says so', [await view(), await js(`$('#announce').text()`)], [[true, ['L2'], ['Pears', 'Plums'], 'Assigned to me'], 'Assigned to me']);
+  check('...which comes in showing your tasks, under their list, its tab taking the colour', intoIt, [[['Pears', 'Plums'], [await js(`findList('L2').title`)], tasksThen], true]);
+  check('...and the copy’s gone once it’s there, with nothing left moved', await js(`[$('#cards .page-copy').length, $('body').hasClass('swiping'), $('#cards .card, #none-assigned').filter(function() { return this.style.transform; }).length]`), [0, false, 0]);
+  check('...and the counts are as when it’s chosen: Assigned to me’s goes, the list left gets one', await js(`$('#list-tabs .tab').filter('.assigned-tab, [data-list]').map(function() { var c = $(this).find('.tab-count'); return c.is(':visible') ? c.children().first().text() : '-'; }).get()`),
+    ['-', ...await js(`[findList('L1').count, findList('L2').count].map(function(n) { return n ? String(n) : '-'; })`)]);
+  await swipeAcross(200);
+  check('...and before it, there’s nothing', (await view())[0], true);
+  const outOf = await swipeAcross(-200, 0, { during: `[${copied}, tabOf('L1').hasClass('coming')]` });
+  check('from Assigned to me, swiping left goes to the first list, which comes in as it will be', [outOf, await view()],
+    [[[l1[1], [l1[0]], tasksThen], true], [false, ['L1'], l1[1], l1[0]]]);
+  check('...and nothing’s left of the copy', await js(`[$('#cards .page-copy').length, $('body').hasClass('swiping')]`), [0, false]);
+  await js(`$('#a1').parent().remove(); refreshRows(); true`);
+}
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 await cdp('Emulation.clearDeviceMetricsOverride');
 await wait(100);
