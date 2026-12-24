@@ -2414,7 +2414,19 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
   check('...but it stays in the view until that’s left', await js(`(refreshRows(), ${made('Grapes')}.parent().is(':visible'))`), true);
   await js(`viewAssigned(false); viewAssigned(true); true`);
   check('...and not after', (await view())[2], ['Pears', 'Kiwis']);
-  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).parent().remove(); refreshRows(); true`);
+  // Deleted while it's being given to you, and the delete undone: it's still given to you
+  await js(`hideMessage(); refusals = 99; assigned = []; FOR_YOU_TRIES = [150, 150, 150, 150, 150, 150]; $('#p1').setCursorPosition(5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Melons' });
+  await js(`document.activeElement.blur(); true`);
+  await soon(`${made('Melons')}.attr('id') && assigned.length >= 1`);
+  await js(`removeRow(${made('Melons')}); true`);
+  await wait(400); // tries come round meanwhile
+  await js(`refusals = 0; $('#message button').click(); true`);
+  await soon(`!Object.keys(forYou).length`);
+  check('a task deleted while it’s being given to you, and the delete undone, is still given to you', await js(`[${made('Melons')}.parent().is(':visible'), ${made('Melons')}.parent().find('.who > span:not(.face)').text(), assigned.slice(-1)[0] === 'L2 ' + ${made('Melons')}.attr('id') + ' me', $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
+    [true, 'You', true, false]);
+  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).parent().remove(); refreshRows(); true`);
 
   // None of yours: said once it's known
   await js(`window.startedWas = shared.started; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);
