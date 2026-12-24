@@ -1199,7 +1199,7 @@ var shared = (function() {
     // Not a task deleted meanwhile: nothing would show it. If ifFree, the server decides,
     // as only it knows for sure who has it now
     var query = db.from('tasks').update({ assignee: user || null }).eq('list_id', f.id).eq('id', id).is('deleted_at', null);
-    if (ifFree) query = query.or('assignee.is.null,assignee.eq.' + user);
+    if (ifFree && user) query = query.or('assignee.is.null,assignee.eq.' + user);
     answer(query.select('id'), function(rows) {
       if (rows && rows.length) return done();
       undo();
@@ -1209,7 +1209,7 @@ var shared = (function() {
         var theirs = rows && rows[0] && rows[0].assignee;
         if (theirs && theirs !== user) failed(412, theirs);
         else failed(409);
-      }, failed);
+      }, function(status) { failed(status); }); // (not its error code, which isn't whose)
     }, function(status) {
       undo();
       failed(status);

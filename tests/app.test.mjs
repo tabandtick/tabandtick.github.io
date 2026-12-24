@@ -2431,14 +2431,28 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
     shared.assign = function(l, t, u, done, failed, ifFree) { assigned.push(l + ' ' + t + ' ' + u); freeAsked.push(!!ifFree); setTimeout(function() { if (assigned.length < 2) failed(409); else failed(412, 'u2'); }, 0); };
     $('#p1').setCursorPosition(5); true`);
   await key('Enter');
-  await cdp('Input.insertText', { text: 'Plums' });
+  await cdp('Input.insertText', { text: 'Cherries' });
   await js(`document.activeElement.blur(); true`);
   await soon(`assigned.length >= 2 && !Object.keys(forYou).length`);
   await wait(150); // no more tries come
-  check('a task given to someone else before the server had it stays theirs: it’s asked for only if it’s still no one’s', await js(`[assigned.length, freeAsked, ${made('Plums')}.parent().find('.who > span:not(.face)').text(), ${made('Plums')}.parent().hasClass('mine'), $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
+  check('a task given to someone else before the server had it stays theirs: it’s asked for only if it’s still no one’s', await js(`[assigned.length, freeAsked, ${made('Cherries')}.parent().find('.who > span:not(.face)').text(), ${made('Cherries')}.parent().hasClass('mine'), $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
     [2, [true, true], 'Sam', false, false]);
-  check('...and it stays in the view until that’s left', await js(`(refreshRows(), ${made('Plums')}.parent().is(':visible'))`), true);
-  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).add(${made('Plums')}).parent().remove(); refreshRows(); true`);
+  check('...and it stays in the view until that’s left', await js(`(refreshRows(), ${made('Cherries')}.parent().is(':visible'))`), true);
+  // ...and so if the page hears of it another way first (Realtime, a reload)
+  await js(`hideMessage(); assigned = []; FOR_YOU_TRIES = [60, 60, 60, 60, 60, 60];
+    shared.assign = function(l, t, u, done, failed) { assigned.push(t); setTimeout(function() { failed(409); }, 0); };
+    $('#p1').setCursorPosition(5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Damsons' });
+  await js(`document.activeElement.blur(); true`);
+  await soon(`${made('Damsons')}.attr('id') && assigned.length >= 1`);
+  await js(`showAssignee('L2', ${made('Damsons')}.attr('id'), 'u2'); true`);
+  await soon(`!Object.keys(forYou).length`);
+  await js(`window.triedThen = assigned.length; true`);
+  await wait(200); // no more tries come
+  check('...and so it does if the page hears of it another way first: no more asking, and it stays in the view', await js(`[assigned.length === triedThen, ${made('Damsons')}.parent().find('.who > span:not(.face)').text(), (refreshRows(), ${made('Damsons')}.parent().is(':visible')), $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
+    [true, 'Sam', true, false]);
+  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).add(${made('Cherries')}).add(${made('Damsons')}).parent().remove(); refreshRows(); true`);
 
   // None of yours: said once it's known
   await js(`window.startedWas = shared.started; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);

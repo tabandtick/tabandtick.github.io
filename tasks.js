@@ -1133,6 +1133,10 @@ function giveToYou(id, tries, began) {
     if (el.deleted && !el.gone) return giveToYou(id, tries, began); // deleted or moved, which can still be undone: once that's settled
     if (el.gone || !$.contains(document, el) || !el.card || el.card[0].list !== g.list || el.assignee !== me) { // gone, or given to someone else meanwhile
       delete forYou[id];
+      if (!el.gone && el.assignee && el.assignee !== me && $.contains(document, el)) { // someone else's, heard of another way (a reload, Realtime): as for 412 below
+        stayInView[id] = true;
+        showAssigned();
+      }
       return;
     }
     g.el = el;
