@@ -12,6 +12,7 @@
 //
 // The + button's panel, above the keyboard with Save, as in Google's app too, is the same
 // thing by another look (.on-panel): the new task's own row, and an entry in the history.
+// Enter there leaves the focus in its field, which goes on as the next one: see splitInPanel.
 var taskPage = (function() {
   var phone = window.matchMedia('(max-width: 600px) and (pointer: coarse)');
   // The tasks open, { el, at }: el its .todo, at how far it's scrolled. The last is on show.

@@ -118,22 +118,5 @@ final class Taps: XCTestCase {
     step("new-task")
     spot("save").tap()
     step("new-saved")
-
-    // DIAGNOSTIC (temporary): more tries, and one with a pause after Enter
-    for i in 2...3 {
-      spot("plus").tap()
-      sleep(2)
-      app.typeText("Tea\nJam")
-      step("new-task-\(i)")
-      spot("save").tap()
-      step("new-saved-\(i)")
-    }
-    spot("plus").tap()
-    sleep(2)
-    app.typeText("Tea\n")
-    app.typeText("Jam")
-    step("new-task-4")
-    spot("save").tap()
-    step("new-saved-4")
   }
 }

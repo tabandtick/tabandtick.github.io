@@ -25,39 +25,6 @@ function tell(what, x) { navigator.sendBeacon('/test/' + what, x); }
 addEventListener('error', function(e) { tell('error', e.message); });
 document.addEventListener('touchstart', function() { tell('touched', ''); }, true);
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
-// DIAGNOSTIC (temporary): what happens to keys typed straight after Enter
-window.LOG = []; var T0 = performance.now();
-function D(el) {
-  if (!el || !el.nodeName) return String(el);
-  var c = typeof el.className === 'string' && el.className ? '.' + el.className.split(' ').join('.') : '';
-  return el.nodeName.toLowerCase() + c + (el.id ? '#' + el.id : el.localId ? '~' + el.localId : '') + (el.nodeName === 'TEXTAREA' || (el.nodeName === 'INPUT' && el.type === 'text') ? '=' + JSON.stringify(el.value) + '@' + el.selectionStart + '-' + el.selectionEnd : '');
-}
-function L(s) { LOG.push(Math.round(performance.now() - T0) + ' ' + s); }
-function ST() { return (new Error().stack || '').split('\\n').slice(2, 7).map(function(l) { return l.replace(/https?:\\/\\/[^/]+\\//, ''); }).join(' < '); }
-['keydown', 'keypress', 'keyup', 'beforeinput', 'input', 'focusin', 'focusout', 'compositionstart', 'compositionupdate', 'compositionend', 'selectionchange'].forEach(function(t) {
-  document.addEventListener(t, function(e) {
-    L(t + ' ' + (e.key !== undefined ? 'key=' + JSON.stringify(e.key) + ' code=' + e.keyCode + ' ' : '') + (e.inputType ? e.inputType + ' ' : '') + (e.data != null ? 'data=' + JSON.stringify(e.data) + ' ' : '') + (e.isComposing ? 'composing ' : '') + 'target=' + D(e.target) + (e.relatedTarget ? ' related=' + D(e.relatedTarget) : '') + ' active=' + D(document.activeElement));
-  }, true);
-});
-window.addEventListener('keydown', function(e) { L('keydown-done prevented=' + e.defaultPrevented + ' active=' + D(document.activeElement)); });
-window.addEventListener('scroll', function() { L('scroll y=' + Math.round(scrollY)); }, true);
-if (window.visualViewport) ['resize', 'scroll'].forEach(function(t) { visualViewport.addEventListener(t, function() { L('vv-' + t + ' top=' + Math.round(visualViewport.offsetTop) + ' h=' + Math.round(visualViewport.height)); }); });
-[HTMLTextAreaElement, HTMLInputElement].forEach(function(C) {
-  var v = Object.getOwnPropertyDescriptor(C.prototype, 'value');
-  Object.defineProperty(C.prototype, 'value', { configurable: true, enumerable: true, get: v.get, set: function(x) {
-    if (this === document.activeElement || (this.classList.contains('todo') && document.contains(this))) L('set-value ' + D(this) + ' to ' + JSON.stringify(x) + (this === document.activeElement ? ' FOCUSED' : '') + ' ' + ST());
-    v.set.call(this, x);
-  } });
-  var r = C.prototype.setSelectionRange;
-  C.prototype.setSelectionRange = function() { L('call-setSelectionRange ' + D(this) + ' ' + [].join.call(arguments, ',') + ' ' + ST()); return r.apply(this, arguments); };
-  var s = C.prototype.select;
-  C.prototype.select = function() { L('call-select ' + D(this) + ' ' + ST()); return s.apply(this, arguments); };
-});
-['focus', 'blur'].forEach(function(m) { var f = HTMLElement.prototype[m]; HTMLElement.prototype[m] = function() { L('call-' + m + ' ' + D(this) + ' ' + ST()); return f.apply(this, arguments); }; });
-var SIV = Element.prototype.scrollIntoView;
-Element.prototype.scrollIntoView = function() { L('call-scrollIntoView ' + D(this) + ' ' + ST()); return SIV.apply(this, arguments); };
-var EXC = document.execCommand;
-document.execCommand = function() { L('call-execCommand ' + [].join.call(arguments, ',') + ' active=' + D(document.activeElement)); return EXC.apply(this, arguments); };
 </script>`;
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
   var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
@@ -106,7 +73,6 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
     if (now !== said) tell('page', said = now);
-    if (LOG.length) tell('log', LOG.splice(0).join('\\n')); // DIAGNOSTIC (temporary)
   }, 100);
 }, 500); });</script>`;
 
