@@ -2452,7 +2452,18 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
   await wait(200); // no more tries come
   check('...and so it does if the page hears of it another way first: no more asking, and it stays in the view', await js(`[assigned.length === triedThen, ${made('Damsons')}.parent().find('.who > span:not(.face)').text(), (refreshRows(), ${made('Damsons')}.parent().is(':visible')), $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
     [true, 'Sam', true, false]);
-  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).add(${made('Cherries')}).add(${made('Damsons')}).parent().remove(); refreshRows(); true`);
+  // A try never answered (dropped, as the server's session was made again) counts as a no,
+  // so it doesn't stay "being given to you" for good
+  await js(`hideMessage(); assigned = []; window.waitWas = FOR_YOU_WAIT; FOR_YOU_TRIES = [20, 20, 20]; FOR_YOU_WAIT = 150;
+    shared.assign = function(l, t, u, done, failed) { assigned.push(t); if (assigned.length > 1) setTimeout(done, 0); }; // the first never answers
+    $('#p1').setCursorPosition(5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Quinces' });
+  await js(`document.activeElement.blur(); true`);
+  await soon(`assigned.length >= 2 && !Object.keys(forYou).length`);
+  check('a try that’s never answered counts as a no after a while, and the next gives it to you', await js(`[assigned.length, ${made('Quinces')}.parent().find('.who > span:not(.face)').text(), $('#message').is(':visible') && /Couldn/.test($('#message span').text())]`),
+    [2, 'You', false]);
+  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; FOR_YOU_WAIT = waitWas; ${made('Kiwis')}.add(${made('Grapes')}).add(${made('Melons')}).add(${made('Cherries')}).add(${made('Damsons')}).add(${made('Quinces')}).parent().remove(); refreshRows(); true`);
 
   // None of yours: said once it's known
   await js(`window.startedWas = shared.started; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);

@@ -1114,6 +1114,7 @@ function showAssignee(listId, ref, user) {
 // stays in the view until that's left.
 
 var FOR_YOU_TRIES = [1000, 2000, 3000, 5000, 8000, 12000]; // the waits before each try, in ms
+var FOR_YOU_WAIT = 15000; // a try not answered by then counts as a no, and the next comes: an answer is dropped if the server's session is made again meanwhile (see answer in shared.js)
 var forYou = {}; // being given to you, by task id: { el, list }. Shown as yours meanwhile (see taskRow)
 var stayInView = {}; // made in the view, but couldn't be given to you, by task id
 
@@ -1140,11 +1141,16 @@ function giveToYou(id, tries, began) {
       return;
     }
     g.el = el;
-    shared.assign(g.list, id, me, function() {
-      if (forYou[id] === g) delete forYou[id];
-      var now = document.getElementById(id);
-      if (now && now.assignee === me) kept.assign(g.list, id, me);
-    }, function(status, theirs) {
+    var answered = false, watch;
+    var once = function(f) { // the answer, or the wait running out, whichever comes first
+      return function(status, theirs) {
+        if (answered) return;
+        answered = true;
+        clearTimeout(watch);
+        f(status, theirs);
+      };
+    };
+    var failed = once(function(status, theirs) {
       if (began !== session || forYou[id] !== g) return;
       if (status === 412 && theirs) { // someone gave it to another meanwhile: theirs it stays
         delete forYou[id];
@@ -1166,7 +1172,13 @@ function giveToYou(id, tries, began) {
       var text = 'Couldn’t assign “' + $.trim(now.value) + '” to you.';
       if (undoShown || ($('#message').is(':visible') && $('#message button').is(':visible'))) announce(text); // not over Undo, Retry or Log in
       else showMessage(text, null, null, 5000);
-    }, true); // only if it's still no one's
+    });
+    watch = setTimeout(function() { failed(); }, FOR_YOU_WAIT); // (if it went through after all, the next try finds it yours already, and that's done)
+    shared.assign(g.list, id, me, once(function() {
+      if (forYou[id] === g) delete forYou[id];
+      var now = document.getElementById(id);
+      if (now && now.assignee === me) kept.assign(g.list, id, me);
+    }), failed, true); // only if it's still no one's
   }, FOR_YOU_TRIES[tries]);
 }
 
