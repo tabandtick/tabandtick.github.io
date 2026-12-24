@@ -104,6 +104,7 @@ function pasteLines(todo, text) {
 		var added = row.children('.todo').val(line + (i === lines.length - 2 ? rest : ''));
 		at.after(row);
 		at = row;
+		madeForYou(added); // in Assigned to me, yours
 		made.push(added[0]);
 	});
 	refreshRows();
@@ -128,6 +129,7 @@ function splitRow(todo) {
 	var added = row.children('.todo').val(title.slice(position));
 	todo.parent().after(row);
 	todo.val(title.slice(0, position));
+	madeForYou(added); // in Assigned to me, yours
 	refreshRows();
 	added.setCursorPosition(0);
 	saveSoon(todo);

@@ -2388,6 +2388,34 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
   check('...and once it’s ticked, neither does', (await view())[2], ['Pears']);
   await js(`$('#p6').parent().remove(); refreshRows(); true`);
 
+  // A task made there is yours, as one made in Google's Starred view is starred: at once,
+  // and on the server once it has the task, asked again until then (see giveToYou)
+  const made = title => `$('.claire .todo').filter(function() { return this.value === '${title}'; })`;
+  await js(`server.push({ id: 'p1' }, { id: 'p2' }, { id: 'p3' }, { id: 'p4' }, { id: 'p5' }); serverErrors = [];
+    window.assignAsBefore = shared.assign; window.triesWere = FOR_YOU_TRIES; FOR_YOU_TRIES = [20, 20, 20];
+    window.refusals = 2; assigned = [];
+    shared.assign = function(l, t, u, done, failed) { assigned.push(l + ' ' + t + ' ' + u); setTimeout(function() { if (refusals-- > 0) failed(409); else done(); }, 0); };
+    $('#p1').setCursorPosition(5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Kiwis' });
+  check('a task made in Assigned to me is yours at once, as one made in Google’s Starred view is starred', await js(`[document.activeElement.value, $(document.activeElement).parent().find('.who > span:not(.face)').text(), $(document.activeElement).parent().hasClass('mine')]`), ['Kiwis', 'You', true]);
+  await js(`document.activeElement.blur(); true`);
+  await soon(`assigned.length >= 3 && !Object.keys(forYou).length`);
+  check('...and once Google’s made it, it’s given to you on the server, asked again while the server doesn’t have it yet', await js(`(function() { var id = ${made('Kiwis')}.attr('id'); return [!!id, assigned.join(), ${made('Kiwis')}.parent().find('.who > span:not(.face)').text(), serverErrors]; })()`),
+    [true, await js(`['L2', ${made('Kiwis')}.attr('id'), 'me'].join(' ')`).then(a => [a, a, a].join()), 'You', []]);
+  check('...so it stays when it’s left', await js(`(refreshRows(), ${made('Kiwis')}.parent().is(':visible'))`), true);
+  await js(`refusals = 99; assigned = []; $('#p1').setCursorPosition(5); true`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Grapes' });
+  await js(`document.activeElement.blur(); true`);
+  await soon(`assigned.length >= 3 && !Object.keys(forYou).length`);
+  check('if the server never has it, it’s no longer yours, and it says so, quietly', await js(`[$('#message').is(':visible') ? $('#message span').text() : '', ${made('Grapes')}.parent().find('.who > span:not(.face)').text(), ${made('Grapes')}.parent().hasClass('mine'), assigned.length]`),
+    ['Couldn’t assign “Grapes” to you.', '', false, 3]);
+  check('...but it stays in the view until that’s left', await js(`(refreshRows(), ${made('Grapes')}.parent().is(':visible'))`), true);
+  await js(`viewAssigned(false); viewAssigned(true); true`);
+  check('...and not after', (await view())[2], ['Pears', 'Kiwis']);
+  await js(`hideMessage(); shared.assign = assignAsBefore; FOR_YOU_TRIES = triesWere; ${made('Kiwis')}.add(${made('Grapes')}).parent().remove(); refreshRows(); true`);
+
   // None of yours: said once it's known
   await js(`window.startedWas = shared.started; window.knownWas = cardFor('L2')[0].assigneesKnown; showAssignee('L2', 'p1', null); true`);
   await wait(100);

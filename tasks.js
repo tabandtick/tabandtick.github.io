@@ -1098,6 +1098,52 @@ function showAssignee(listId, ref, user) {
   if (assignedView() && was === shared.me() && user !== was) announce('“' + $.trim(todo.val()) + '” is no longer assigned to you');
 }
 
+// A task made in Assigned to me, in a shared list, is yours, as one made in Google's
+// Starred view is starred: yours at once, and on the server once it can be. That's once
+// Google has made it (see nowMade) and the sync has copied it to the server, which can
+// take a while, so it's asked again and again for about half a minute (FOR_YOU_TRIES),
+// while the task's still there and no one's given it to anyone else. If that never works,
+// it says so, and the task stays in the view until that's left.
+
+var FOR_YOU_TRIES = [1000, 2000, 3000, 5000, 8000, 12000]; // the waits before each try, in ms
+var forYou = {}; // being given to you, by task id: shown as yours meanwhile (see taskRow)
+var stayInView = {}; // made in the view, but couldn't be given to you, by task id
+
+function madeForYou(todo) {
+  var el = todo[0], list = el && el.card && el.card[0].list, me = shared.me();
+  if (!list || !assignedView() || !shared.isShared(list) || !me || el.assignee) return;
+  el.assignee = me;
+  el.forYou = true; // until Google's made it
+  renderMeta(todo.parent());
+}
+
+function giveToYou(id, tries, began) {
+  setTimeout(function() {
+    var el = document.getElementById(id), me = shared.me();
+    if (began !== session || !forYou[id]) return;
+    if (!el || el.deleted || el.gone || !el.card || el.assignee !== me) { // gone, or given to someone else meanwhile
+      delete forYou[id];
+      return;
+    }
+    var list = el.card[0].list;
+    shared.assign(list, id, me, function() {
+      delete forYou[id];
+      kept.assign(list, id, me);
+    }, function() {
+      if (began !== session || !forYou[id]) return;
+      if (tries + 1 < FOR_YOU_TRIES.length) return giveToYou(id, tries + 1, began);
+      delete forYou[id];
+      var now = document.getElementById(id);
+      if (!now || now.assignee !== me) return;
+      now.assignee = null;
+      stayInView[id] = true;
+      renderMeta($(now).parent());
+      showAssigned();
+      showMessage('Couldn’t assign “' + $.trim(now.value) + '” to you.', null, null, 5000);
+    });
+  }, FOR_YOU_TRIES[tries]);
+}
+
 // ---- Assigned to me: only your tasks, from every shared list, each under its list's
 // name, as Google's app has Starred. On a phone, a tab before the lists; on a computer,
 // above them. Chosen on this device.
@@ -1132,6 +1178,7 @@ function viewAssigned(on) {
 function showAssigned() {
   var on = assignedView(), n = 0, known = shared.started(), active = document.activeElement;
   $('body').toggleClass('assigned-view', on);
+  if (!on) stayInView = {}; // until it's left (see giveToYou)
   $('#cards .card').each(function() {
     var card = $(this), rows = card.find('.claire > li'), inShared = shared.isShared(this.list), under = {}, any = false;
     function yours(row) { return row.hasClass('mine') && !row.children('.todo').hasClass('checked'); }
@@ -1143,7 +1190,7 @@ function showAssigned() {
     });
     rows.each(function() {
       var row = $(this), el = row.children('.todo')[0];
-      var shown = on && inShared && (yours(row) || under[taskKey(el)] || (!el.id && !el.arriving) || taskPage.has(el) || $.contains(this, active)); // (not someone else's new one: see heardNew)
+      var shown = on && inShared && (yours(row) || under[taskKey(el)] || (!el.id && !el.arriving) || stayInView[el.id] || taskPage.has(el) || $.contains(this, active)); // (not someone else's new one: see heardNew)
       row.toggleClass('out-of-view', on && !shown);
       any = any || shown;
     });
@@ -1977,6 +2024,8 @@ function resetSession() {
   shared.reset();
   tasksLoaded = false;
   keptShown = 0;
+  forYou = {};
+  stayInView = {};
   clearInterval(retryTimer);
   retryTimer = null;
   selected = $();
@@ -3093,7 +3142,7 @@ function taskRow(task, card) {
   todo[0].changedBy = task.changedBy;
   todo[0].changedAt = task.updated;
   todo[0].assigned = assignedFrom(task);
-  todo[0].assignee = task.assignee || null; // in a shared list: Tab & Tick's own (see assignTask)
+  todo[0].assignee = task.assignee || (task.id && forYou[task.id] ? shared.me() : null) || null; // in a shared list: Tab & Tick's own (see assignTask, giveToYou)
   todo[0].saved = { title: todo.val(), notes: notes.val(), due: due.val(), deadline: deadline.val() };
   todo[0].lastTitle = todo.val();
   renderMeta(row);
@@ -3675,6 +3724,11 @@ function nowMade(todo, result) {
   var el = todo[0];
   todo.attr('id', result.id);
   el.googleParent = result.parent;
+  if (el.forYou) { // made in Assigned to me: see madeForYou
+    el.forYou = false;
+    forYou[result.id] = true;
+    giveToYou(result.id, 0, session);
+  }
   $('ul.list .todo').each(function() { if (this.parentTask === el.localId) this.parentTask = result.id; });
   if (el.gone) return deleteTask(todo);
   if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
@@ -4169,6 +4223,7 @@ function addSubtask(todo) {
   if (cantNest($(), id)) return;
   var row = taskRow({ parent: id }, todo[0].card);
   family(todo.parent()).last().after(row);
+  madeForYou(row.children('.todo'));
   refreshRows();
   row.children('.todo').focus();
 }
@@ -4180,6 +4235,7 @@ function addSubtaskCalled(todo, title) {
   var row = taskRow({ parent: id }, todo[0].card), added = row.children('.todo').val(title);
   family(todo.parent()).last().after(row);
   takeDate(added); // "Pay rent fri"
+  madeForYou(added);
   renderMeta(row);
   refreshRows();
   saveTask(added);
