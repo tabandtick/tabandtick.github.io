@@ -1101,6 +1101,46 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await wait(50);
   check('...on again, and at another time', [await js('told'), (await dialogNow()).slice(1, 3), await js(`$('#reminders-button .reminders-when').text()`)],
     [[[ME, { on: true, at: 540 }], [ME, { on: true, at: 450 }]], [true, '07:30'], '07:30']);
+
+  // Being told when someone assigns you a task: a switch of its own, for the account, shown
+  // once the server has one (…_assign_notices_switch.sql) and while you're in a shared list
+  const toldNow = () => js(`[$('#reminders .reminders-told').is(':visible'), $('#reminders .reminders-assigned').prop('checked')]`);
+  const reopen = (more = '') => js(`${more}; $('#reminders')[0].close(); reminders.show(); true`).then(() => wait(50));
+  await reopen(`window.anySharedWas = anyShared; anyShared = function() { return true; }`);
+  check('in a shared list, with a server from before that switch: none shown', (await toldNow())[0], false);
+  await reopen(`serverSays = { on: true, at: 450, assigned: true, allowed: true }`);
+  check('...with one: being told when someone assigns you a task, on to start', await toldNow(), [true, true]);
+  check('...with its own label', await js(`$('#reminders .reminders-assigned').closest('label').text().trim()`), 'Tell me when someone assigns me a task');
+  await reopen(`anyShared = anySharedWas`);
+  check('...not shown out of shared lists', (await toldNow())[0], false);
+  await reopen(`anyShared = function() { return true; }`);
+  await js(`told = []; serverSays = { on: true, at: 450, assigned: false, allowed: true }; true`);
+  await click(...(await box(`$('#reminders .reminders-assigned')[0]`)).slice(0, 2));
+  await wait(50);
+  check('turned off, for the account, and reminders stay as they were',
+    [await js('told'), await toldNow(), (await dialogNow()).slice(1, 4), await js(`$('#reminders-button .reminders-when').text()`)],
+    [[[ME, { assigned: false }]], [true, false], [true, '07:30', false], '07:30']);
+  await js(`told = []; serverSays = { on: false, at: 450, assigned: false, allowed: true }; true`);
+  await click(...(await box(`$('#reminders .reminders-on')[0]`)).slice(0, 2));
+  await wait(50);
+  check('...and reminders turned off leave it as it is', [await js('told'), await toldNow(), await js(`$('#reminders-button .reminders-when').text()`)],
+    [[[ME, { on: false, at: 450 }]], [true, false], 'Off']);
+  await js(`told = []; serverSays = { on: false, at: 450, assigned: true, allowed: true }; $('#reminders .reminders-assigned').prop('checked', true).trigger('change'); true`);
+  await wait(50);
+  check('being told turned on, with reminders off', [await js('told'), await toldNow(), (await dialogNow())[1]], [[[ME, { assigned: true }]], [true, true], false]);
+  // A browser that's never been asked, with only being told on: asked about that, and
+  // Turn on gives the server its address without turning reminders on
+  await js(`$('#reminders')[0].close(); permission = 'default'; subscribed = []; localStorage.removeItem('tabandtick-reminders-asked'); hideMessage(); told = []; reminders.start(); true`);
+  await wait(100);
+  check('...a browser never asked is asked about being told', await js(`[$('#message span').text(), $('#message button').text()]`),
+    ['Get a notification when someone assigns you a task?', 'Turn on']);
+  await click(...(await box(`$('#message button')[0]`)).slice(0, 2));
+  await wait(100);
+  check('...and Turn on says this browser takes them, with reminders left off',
+    [await js('subscribed'), (await js('told')).map(t => Object.keys(t[1]).join()), (await js('reminders.choice()')).on],
+    [['65 true'], ['', 'device'], false]);
+  await js(`anyShared = anySharedWas; hideMessage(); serverSays = { on: true, at: 450, allowed: true }; true`);
+
   await js(`permission = 'denied'; $('#reminders')[0].close(); reminders.show(); true`);
   await wait(50);
   check('a browser whose notifications are blocked says where to allow them', (await dialogNow())[4], 'This browser’s notifications are blocked for Tab & Tick. Allow them in its settings for this site.');

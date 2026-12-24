@@ -342,7 +342,7 @@ function fakeDb() {
         const keys = o.onConflict.split(',');
         const found = tables[table].find((r) => keys.every((k) => r[k] === row[k]));
         if (found) Object.assign(found, row);
-        else tables[table].push({ ...row });
+        else tables[table].push({ ...(table === 'reminder_settings' ? { turned_on: true, at_minute: 540, tell_assigned: true } : {}), ...row }); // the columns' defaults
         return Promise.resolve({ error: null });
       },
       maybeSingle: () => Promise.resolve({ data: matching()[0] || null, error: null }),
@@ -361,14 +361,31 @@ function fakeDb() {
 Deno.test('a page says this device takes reminders, and the account’s choice; on at 9:00 to start; and whether the server may read its tasks', async () => {
   const { tables, db } = fakeDb();
   const web = { kind: 'web', address: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'B'.repeat(87), auth: 'a'.repeat(22) }, zone: 'Europe/London' };
-  assertEquals(await reminderRequest(db, 'u1', { device: web }), { status: 200, body: { on: true, at: 540, allowed: false } });
+  assertEquals(await reminderRequest(db, 'u1', { device: web }), { status: 200, body: { on: true, at: 540, assigned: true, allowed: false } });
   tables.google_tokens.push({ google_sub: 'g-u1' });
-  assertEquals(await reminderRequest(db, 'u1', { device: { ...web, zone: 'America/New_York' } }), { status: 200, body: { on: true, at: 540, allowed: true } });
+  assertEquals(await reminderRequest(db, 'u1', { device: { ...web, zone: 'America/New_York' } }), { status: 200, body: { on: true, at: 540, assigned: true, allowed: true } });
   assertEquals(tables.reminder_devices.map((r) => [r.user_id, r.kind, r.time_zone]), [['u1', 'web', 'America/New_York']]); // the same browser, moved
-  assertEquals(await reminderRequest(db, 'u1', { on: false, at: 450 }), { status: 200, body: { on: false, at: 450, allowed: true } });
-  assertEquals(await reminderRequest(db, 'u1', { at: 480 }), { status: 200, body: { on: false, at: 480, allowed: true } });
+  assertEquals(await reminderRequest(db, 'u1', { on: false, at: 450 }), { status: 200, body: { on: false, at: 450, assigned: true, allowed: true } });
+  assertEquals(await reminderRequest(db, 'u1', { at: 480 }), { status: 200, body: { on: false, at: 480, assigned: true, allowed: true } });
   await reminderRequest(db, 'u1', { forget: { kind: 'web', address: web.address } });
   assertEquals(tables.reminder_devices.length, 0);
+});
+
+Deno.test('being told when someone assigns you a task has a switch of its own, on to start, apart from reminders', async () => {
+  const { tables, db } = fakeDb();
+  const answer = async (body: unknown) => ((await reminderRequest(db, 'u1', body)).body as { on: boolean; at: number; assigned: boolean });
+  const choice = (a: { on: boolean; at: number; assigned: boolean }) => [a.on, a.at, a.assigned];
+  assertEquals(choice(await answer({})), [true, 540, true]); // nobody's chosen: both on
+  assertEquals(choice(await answer({ assigned: false })), [true, 540, false]); // reminders stay on
+  assertEquals(tables.reminder_settings.map((r) => [r.turned_on, r.at_minute, r.tell_assigned]), [[true, 540, false]]);
+  assertEquals(choice(await answer({ on: false, at: 450 })), [false, 450, false]);
+  assertEquals(choice(await answer({ on: true })), [true, 450, false]); // a page from before the switch: not told still
+  assertEquals(choice(await answer({ assigned: true })), [true, 450, true]);
+  assertEquals(choice(await answer({ on: false })), [false, 450, true]); // reminders off: still told
+  assertEquals(choice(await answer({ on: true, at: 600, assigned: false })), [true, 600, false]); // all at once
+  assertEquals((await reminderRequest(db, 'u1', { assigned: 'no' })).status, 400);
+  assertEquals((await reminderRequest(db, 'u1', { assigned: null })).status, 400);
+  assertEquals(choice(await answer({})), [true, 600, false]); // the refused changed nothing
 });
 
 Deno.test('only real push addresses, phone tokens and time zones are taken', async () => {
@@ -399,7 +416,8 @@ Deno.test('logging out of one device: it takes no more reminders, and the server
   assertEquals(await signOut(db, 'u1', 'g-u1', { device: { kind: 'web', address: web.address } }), { kept: true });
   assertEquals([tables.reminder_devices.map((r) => r.kind), tables.google_tokens.length], [['ios'], 1]);
   await reminderRequest(db, 'u1', { on: false });
-  assertEquals(await signOut(db, 'u1', 'g-u1', {}), { kept: false }); // turned off: nothing needs it
+  // Turned off: nothing needs it (being told of tasks given to you, still on, doesn't read Google)
+  assertEquals(await signOut(db, 'u1', 'g-u1', {}), { kept: false });
   assertEquals(tables.google_tokens.length, 0);
   tables.google_tokens.push({ google_sub: 'g-u1' });
   await reminderRequest(db, 'u1', { on: true });

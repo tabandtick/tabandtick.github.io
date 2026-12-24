@@ -4,7 +4,8 @@
 //   given to someone not told in the last minute): tells people of tasks given to them,
 //   and sends what's due to every device whose time has come. Answers at once (202).
 // POST with a Tab & Tick session: this device takes reminders, or no longer does, and
-//   the account's choice (on or off, and when): { on, at }.
+//   the account's choice (on or off, and when), and whether to be told of tasks given to
+//   you, each with its own switch: { on, at, assigned }.
 //
 // Secrets, each kind sent only once set: VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY (browsers);
 // APNS_KEY_ID, APNS_TEAM_ID and APNS_KEY (iPhone: Apple's .p8); FIREBASE_SERVICE_ACCOUNT
