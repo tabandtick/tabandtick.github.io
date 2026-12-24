@@ -2233,6 +2233,50 @@ check('scrolled down, the next list comes in from its top, at the top of the scr
   await js(`(function(t) { return t >= 0 && t < 200; })(cardFor('L2')[0].getBoundingClientRect().top)`)], [true, 8, ['L2', 'L2'], true]);
 await js(`cardFor('L1').css('padding-bottom', ''); window.scrollTo(0, 0); true`);
 await js(`chooseTab('L1'); true`);
+const leftovers = () => js(`[$('#cards .card.peek').length, $('#cards .card').filter(function() { return this.style.transform; }).length, $('body').hasClass('swiping'),
+  $('#list-tabs .tab-line, #list-tabs .going, #list-tabs .coming').length, $('#list-tabs').hasClass('sliding')]`);
+const swipeSettled = async () => { for (let i = 0; i < 30 && await js(`$('body').hasClass('swiping')`); i++) await wait(50); await wait(50); };
+{
+  const [x, y] = await box(`$('#cards .card.current')[0]`);
+  await touch('touchStart', x + 100, y);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', x + 100 - 50 * i, y);
+  const swiping = await js(`$('body').hasClass('swiping')`);
+  await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x - 100, y }, { x: x - 150, y }] }); // a second finger, on the list moved along
+  await wait(30);
+  await touch('touchEnd');
+  await swipeSettled();
+  check('a second finger mid-swipe takes it back, leaving nothing moved, beside it or sliding', [swiping, await onTab(), await leftovers()], [true, ['L1', 'L1'], [0, 0, false, 0, false]]);
+}
+await swipeAcross(-200);
+check('...and the next swipe goes on as before', [await onTab(), await leftovers()], [['L2', 'L2'], [0, 0, false, 0, false]]);
+await js(`chooseTab('L1'); true`);
+{
+  const fab = await box(`$('#fab')[0]`), count = () => js(`[cardFor('L1').find('.claire > li').length, cardFor('L2').find('.claire > li').length]`), was = await count();
+  await js(`window.downs = []; window.noteDown = function() { downs.push($('body').hasClass('swiping')); }; addEventListener('pointerdown', noteDown, true); true`);
+  const [x, y] = await box(`$('#cards .card.current')[0]`);
+  await touch('touchStart', x + 100, y);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', x + 100 - 50 * i, y);
+  await touch('touchEnd');
+  await tap(fab[0], fab[1]); // as it settles
+  for (let i = 0; i < 40 && (await count())[1] === was[1]; i++) await wait(50);
+  check('+ tapped as a swipe settles adds the task to the list swiped to', [await js(`[downs, $('#fab').is(':visible')]`), await onTab(), await count()], [[[false, true], true], ['L2', 'L2'], [was[0], was[1] + 1]]);
+  await js(`removeEventListener('pointerdown', noteDown, true); taskPage.close(); true`);
+  for (let i = 0; i < 40 && await js('taskPage.shown()'); i++) await wait(50);
+  await swipeSettled();
+}
+{
+  await js(`chooseTab('L2'); window.scrollTo(0, 0); true`);
+  await wait(100);
+  const pears = `cardFor('L2').find('.claire > li').filter(function() { return $(this).children('.todo').val() === 'Pears'; }).children('input[type=checkbox]')[0]`;
+  await js(`(${pears}).focus(); true`);
+  const [x, y] = await box(pears);
+  const onIt = await js(`document.elementFromPoint(${x}, ${y}) === (${pears}) && document.activeElement === (${pears})`);
+  await touch('touchStart', x, y);
+  for (let i = 1; i <= 4; i++) await touch('touchMove', x + 50 * i, y);
+  await touch('touchEnd');
+  await swipeSettled();
+  check('a swipe that starts on a task’s tick box, focused, still goes to the other list', [onIt, await onTab(), await leftovers()], [true, ['L1', 'L1'], [0, 0, false, 0, false]]);
+}
 await js(`cardFor('L1').find('.done').show(); true`);
 check('on a phone, Completed is in a box of its own under the list, with its arrow on the right', await js(`(function() {
   var card = cardFor('L1'), top = card.find('.card-top')[0].getBoundingClientRect(), done = card.find('.done')[0].getBoundingClientRect(), toggle = card.find('.done-toggle')[0];
