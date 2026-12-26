@@ -49,6 +49,7 @@ function currentCard() {
 
 // Delete one task or several, and their subtasks, and go to the row after them.
 function deleteAndMoveOn(todos) {
+	if (!todos.length || cantChange(todos[0].card)) return;
 	if (todos.toArray().some(function(el) { return hasOpenSubtasks($(el)); })) return;
 	var rows = todos.parent();
 	todos.each(function() { rows = rows.add(subtaskRows($(this))); });
@@ -180,6 +181,7 @@ function keydown(event) {
 	if (event.originalEvent && event.originalEvent.isComposing) return;
 	var todo = $(event.currentTarget), el = todo[0], row = todo.parent();
 	if (el.arriving) return event.preventDefault(); // someone else's, not in your Google list yet: see heardNew
+	var fixed = viewOnly(el.card); // in a list you can only view: the arrows go about it, and nothing changes (see cantChange)
 	var position = el.selectionStart, length = todo.val().length;
 	var caret = el.selectionEnd === position; // nothing selected
 	var modified = event.shiftKey || event.metaKey || event.altKey || event.ctrlKey;
@@ -205,6 +207,7 @@ function keydown(event) {
 		: command && !event.altKey && !event.shiftKey ? { 221: 'indent', 219: 'outdent' }[code] : null;
 	if (how) {
 		event.preventDefault();
+		if (cantChange(el.card)) return;
 		var wasSub = row.hasClass('subtask'), wasAt = row.index();
 		moveRow(todo, how);
 		announceMove(todo, how, wasSub, wasAt);
@@ -214,7 +217,7 @@ function keydown(event) {
 	// Tab indents and Shift+Tab moves out, wherever the caret is. If that can't be
 	// done, or the row was reached by Tab, they move focus as usual.
 	if (code === 9) {
-		if (command || event.altKey || el.tabbedTo || viewing) return; // nothing's indented in Assigned to me (see moveRow), so it only moves focus there
+		if (command || event.altKey || el.tabbedTo || viewing || fixed) return; // nothing's indented in Assigned to me (see moveRow), so it only moves focus there
 		var pressed = tabbing;
 		tabbing = false; // moving the row focuses it again, which isn't reaching it by Tab
 		var sub = row.hasClass('subtask');
@@ -229,7 +232,7 @@ function keydown(event) {
 	// Cmd/Ctrl+Enter ticks the task, or reopens it, and goes on to the next one
 	if (code === 13 && command && !event.altKey && !event.shiftKey) {
 		event.preventDefault();
-		if (!el.id && !todo.val()) return;
+		if (!el.id && !todo.val() || cantChange(el.card)) return;
 		var box = row.children('input[type=checkbox]');
 		var after = row.nextAll('li:not(.no-match, .out-of-view)').not(subtaskRows(todo)).first();
 		if (!after.length) after = row.prevAll('li:not(.no-match, .out-of-view)').first();
@@ -252,12 +255,13 @@ function keydown(event) {
 
 		case 13: //enter
 			event.preventDefault();
+			if (fixed) break;
 			if (completed) todo.blur();
 			else splitRow(todo);
 		break;
 
 		case 8: //backspace
-			if (position !== 0 || !caret) break;
+			if (fixed || position !== 0 || !caret) break;
 			if (previous.length && (searching || viewing) && length) {
 				event.preventDefault();
 				showMessage(searching ? 'Clear the search to join tasks.' : 'Leave Assigned to me to join tasks.', null, null, 4000);
@@ -275,7 +279,7 @@ function keydown(event) {
 		break;
 
 		case 46: //delete
-			if (position !== length || !caret || !next.length) break;
+			if (fixed || position !== length || !caret || !next.length) break;
 			event.preventDefault();
 			if ((searching || viewing) && next.val()) showMessage(searching ? 'Clear the search to join tasks.' : 'Leave Assigned to me to join tasks.', null, null, 4000);
 			else mergeRows(todo, next);
@@ -326,6 +330,7 @@ function showPicked() {
 	$('li.picked').removeClass('picked');
 	var rows = pickedRows().addClass('picked');
 	$('#pick-bar .count').text(rows.length + ' selected');
+	$('#pick-bar').toggleClass('view-only', !!picked && viewOnly($(picked.list).closest('.card'))); // only Done
 	if (picked && rows.length !== picked.told) { // say how many, and the first time what to do
 		picked.told = rows.length;
 		announce(rows.length + (rows.length === 1 ? ' task' : ' tasks') + ' picked' + (pickHinted ? '' :
@@ -391,9 +396,14 @@ function pickedTops() {
 	return todos.filter(function() { return $.inArray(this.parentTask, ids) < 0; });
 }
 
+// Whether the picked rows are in a list you can only view: then they're only to copy
+function pickedFixed() {
+	return !!picked && cantChange($(picked.list).closest('.card'));
+}
+
 function movePicked(how) {
 	var todos = pickedTops().get();
-	if (todos.length && sortedHere($(todos[0]))) return;
+	if (pickedFixed() || (todos.length && sortedHere($(todos[0])))) return;
 	announce(how === 'down' ? 'Moved down' : how === 'top' ? 'Moved to the top' : 'Moved up');
 	if (how === 'down' || how === 'top') todos.reverse(); // the bottom one makes room first
 	asOneUndo(function() {
@@ -413,6 +423,7 @@ function refocusPicked() {
 }
 
 function indentPicked(how) {
+	if (pickedFixed()) return;
 	var todos = pickedRows().children('.todo').get();
 	if (how === 'outdent') todos.reverse(); // each goes after its family, so the bottom one first
 	asOneUndo(function() {
@@ -422,6 +433,7 @@ function indentPicked(how) {
 }
 
 function movePickedToList(id) {
+	if (pickedFixed()) return;
 	var todos = pickedTops();
 	if (todos.toArray().some(function(el) { return hasOpenSubtasks($(el), 'moved'); })) return;
 	stopPicking();
@@ -435,6 +447,7 @@ function isPicked(row) {
 
 // Tick all of them, or reopen them if they are all ticked already
 function tickPicked() {
+	if (pickedFixed()) return;
 	var rows = pickedRows(), todos = pickedTops();
 	var after = rows.last().nextAll('li:not(.no-match, .out-of-view)').not(rows).first();
 	var done = !todos.toArray().every(function(el) { return $(el).hasClass('checked'); });
@@ -443,6 +456,7 @@ function tickPicked() {
 }
 
 function deletePicked() {
+	if (pickedFixed()) return;
 	var todos = pickedRows().children('.todo');
 	picked = null; // deleting moves on to the next row
 	$('li.picked').removeClass('picked');
@@ -517,7 +531,7 @@ function copyPicked(event) {
 	var titles = pickedRows().children('.todo').map(function() { return this.value; }).get();
 	event.clipboardData.setData('text/plain', titles.join('\n'));
 	event.preventDefault();
-	if (event.type === 'cut') deletePicked();
+	if (event.type === 'cut' && !viewOnly($(picked.list).closest('.card'))) deletePicked(); // only copied, from a list you can only view
 }
 
 // ---- Search. Tasks whose title and notes don't hold every word are hidden; a
@@ -584,6 +598,7 @@ function openDetails(row) {
 // family, nor a completed task with open subtasks, which Google would take too.
 function movable(row) {
 	var todo = row.children('.todo');
+	if (viewOnly(todo[0] && todo[0].card)) return false; // nor one in a list you can only view (see cantChange)
 	return row.parent().is('.done-list') ? !hasOpenSubtasks(todo, 'moved', true) : row.parent().is('.claire') && !todo.hasClass('checked');
 }
 
@@ -594,7 +609,7 @@ function openMenu(row) {
 	var todo = row.children('.todo');
 	if (todo[0] && movable(row)) {
 		menu.children('[data-move=delete]').before($.map(lists, function(list) {
-			if (list.id === todo[0].card[0].list) return null;
+			if (list.id === todo[0].card[0].list || list.viewOnly) return null;
 			return $('<button type="button" role="menuitem"></button>').attr('data-to', list.id).text('Move to ' + list.title);
 		}));
 	}
@@ -984,7 +999,7 @@ function dropPlace(x, y, dx) {
 		var box = this.getBoundingClientRect();
 		return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 	});
-	if (!card.length || !card[0].loaded) card = drag.card;
+	if (!card.length || !card[0].loaded || viewOnly(card)) card = drag.card; // nothing goes in a list you can only view
 	var other = !card.is(drag.card);
 	if (drag.done) {
 		if (other) return { card: card, other: true, into: true };
@@ -1102,6 +1117,7 @@ function dropOne(todo, p) {
 
 // A ticked subtask under an open task stays with its family.
 function draggable(row) {
+	if (viewOnly(row.closest('.card'))) return false;
 	return !drag && (row.parent().is('.done-list') || !row.children('.todo').hasClass('checked'));
 }
 
@@ -1292,6 +1308,7 @@ $(document).ready(function() {
 			toggleToDoCheckboxes();
 		})
 		.on('paste', '.todo', function(event) {
+			if (viewOnly(this.card)) return; // read only, so nothing's pasted
 			var data = event.originalEvent && event.originalEvent.clipboardData;
 			var pasted = data && data.getData('text');
 			if (!pasted || !/[\r\n]/.test(pasted)) return;
@@ -1319,7 +1336,7 @@ $(document).ready(function() {
 		.on('mousedown', 'ul.list .links a', function(event) { event.preventDefault(); }) // opening an email doesn't open the task too
 		.on('change', 'ul.list input[type=checkbox]', function() {
 			var todo = $(this).siblings('.todo');
-			if (todo.attr('id') || todo.val() || todo[0].saving) return setCompleted($(this));
+			if (todo.attr('id') || todo.val() || todo[0].saving || viewOnly(todo[0].card)) return setCompleted($(this)); // (which says you can only view it)
 			// Never made at Google, so there's nothing to complete: it just goes
 			todo[0].deleted = true; // removing it fires focusout, which mustn't save it
 			todo.parent().remove();

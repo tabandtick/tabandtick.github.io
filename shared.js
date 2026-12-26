@@ -14,6 +14,10 @@
 //
 // The server decides who sees what: see supabase/migrations/…_shared_lists.sql. People
 // are invited by email, and see the list once they open Tab & Tick with that account.
+// Each is its owner, an editor or a viewer (…_viewers.sql), as in Google Docs: a viewer
+// sees the list, and has it in their Google Tasks named "… (view only)", but can't change
+// it. Nothing's sent for them here (see viewOnly), and what they change in Google Tasks
+// is put back by the server.
 
 var shared = (function() {
   var PREFIX = 'cloud:';
@@ -25,6 +29,7 @@ var shared = (function() {
                    // { tasklist, wanted, state }; state: new, on, needs_permission, off, error
   var linked = {}; // the other way: server list id by Google list id
   var started = false; // whether copies are known yet (until then, as last time)
+  var roles = {}; // yours in each list, by server list id: owner, editor or viewer
 
   var self = {
     inCloud: available,
@@ -69,6 +74,8 @@ var shared = (function() {
     taskTimes: taskTimes,
     setTaskTime: setTaskTime,
     uninvite: uninvite,
+    setRole: setRole,
+    viewOnly: viewOnly,
     reset: reset,
     between: between
   };
@@ -100,6 +107,7 @@ var shared = (function() {
     said = '';
     copies = {};
     linked = {};
+    roles = {};
     started = false;
     $.each(poking, function(hub, p) { clearTimeout(p.timer); });
     poking = {};
@@ -136,13 +144,33 @@ var shared = (function() {
     return $.extend({ hub: hub }, copies[hub] || (isCloud(list) ? {} : { wanted: true, tasklist: list }));
   }
 
+  // Whether it's a shared list you can only view: nothing in it is changed from here
+  function viewOnly(list) {
+    var hub = hubOf(list);
+    if (!hub) return false;
+    if (roles[hub]) return roles[hub] === 'viewer';
+    var was = !started && typeof list === 'string' && cached()[list]; // before the server's said: as last time
+    return !!(was && was[2]);
+  }
+
+  // Yours in a list, as the server now says: the list is shown again if that's changed
+  function setMyRole(hub, role) {
+    if (!role || roles[hub] === role) return;
+    var was = roles[hub];
+    roles[hub] = role;
+    var f = known[hub];
+    if (f) f.list.viewOnly = role === 'viewer';
+    relink();
+    if (was && window.roleChanged) roleChanged(visibleId(hub), role);
+  }
+
   // ---- Your Google lists for shared lists
 
   function cacheKey() {
     return 'tabandtick-copies:' + currentAccount();
   }
 
-  // As last time, so they show as shared before the server answers: { tasklist: [id, owned] }
+  // As last time, so they show as shared before the server answers: { tasklist: [id, owned, view only] }
   function cached() {
     try { return JSON.parse(localStorage.getItem(cacheKey())) || {}; } catch (e) { return {}; }
   }
@@ -160,10 +188,12 @@ var shared = (function() {
     $.each(copies, function(hub, c) {
       if (!c.wanted || !c.tasklist) return;
       linked[c.tasklist] = hub;
-      keep[c.tasklist] = [hub, !!(known[hub] && known[hub].list.owned)];
+      keep[c.tasklist] = [hub, !!(known[hub] && known[hub].list.owned), roles[hub] === 'viewer'];
     });
     try { localStorage.setItem(cacheKey(), JSON.stringify(keep)); } catch (e) { /* storage is blocked */ }
   }
+
+  var VIEW_ONLY_NAME = / \(view only\)$/; // as copies.ts names it
 
   // Your Google lists, those that are shared marked so, and the shared lists whose
   // Google list you don't have here, from the server.
@@ -178,8 +208,15 @@ var shared = (function() {
         list.hub = hub;
         list.canShare = true;
         list.owned = f && f.list.title ? f.list.owned : !!(was && was[1]);
+        list.viewOnly = viewOnly(list.id);
+        // Your Google list for it is named "… (view only)": here, the list's own name,
+        // with View only by it (see showLists). So too once you can change it, till the
+        // server has named your Google list as the list again.
+        var named = f && f.list.title, plain = list.title.replace(VIEW_ONLY_NAME, '');
+        if (list.viewOnly) list.title = named || plain;
+        else if (named && plain === named) list.title = named;
       } else {
-        delete list.shared; delete list.hub; delete list.canShare; delete list.owned;
+        delete list.shared; delete list.hub; delete list.canShare; delete list.owned; delete list.viewOnly;
       }
       out.push(list);
     });
@@ -199,6 +236,7 @@ var shared = (function() {
     whoAmI(function() {
       answer(db.rpc('share_list', { title: list.title, tasklist: list.id }), function(hub) {
         answer(db.from('lists').select('id,title,owner').eq('id', hub).single(), function(row) {
+          roles[hub] = 'owner';
           know(row);
           copies[hub] = { list_id: hub, tasklist: list.id, wanted: true, state: 'new' };
           relink();
@@ -413,9 +451,10 @@ var shared = (function() {
       answer(db.rpc('join_lists'), next, next);
     });
     function next() {
-      var left = 2, rows = null, mine = null;
+      var left = 3, rows = null, mine = null, places = null;
       function both() {
         if (--left) return;
+        if (places) $.each(places, function(i, m) { setMyRole(m.list_id, m.role); });
         if (rows) {
           var seen = {};
           $.each(rows, function(i, row) { seen[row.id] = true; know(row); });
@@ -429,7 +468,17 @@ var shared = (function() {
       }
       answer(db.from('lists').select('id,title,owner').order('created_at'), function(r) { rows = r || []; both(); }, both);
       answer(db.from('google_copies').select('list_id,tasklist,wanted,state').eq('user_id', me), function(r) { mine = r || []; both(); }, both);
+      answer(db.from('list_members').select('list_id,role').eq('user_id', me), function(r) { places = r || []; both(); }, both);
     }
+  }
+
+  // Asks the server what you are in a list again, as its owner has just changed someone's
+  // (see setRole)
+  function checkRole(f) {
+    if (!client() || !me) return;
+    answer(db.from('list_members').select('role').eq('list_id', f.id).eq('user_id', me), function(r) {
+      if (r && r[0]) setMyRole(f.id, r[0].role);
+    });
   }
 
   function know(row) {
@@ -438,6 +487,8 @@ var shared = (function() {
     if (f.list.title && f.list.title !== title) f.list.renamed = true;
     f.list.title = title;
     f.list.owned = row.owner === me;
+    if (f.list.owned) roles[row.id] = 'owner';
+    f.list.viewOnly = roles[row.id] === 'viewer';
     if (f.list.renamed) show(f);
     return f;
   }
@@ -514,6 +565,7 @@ var shared = (function() {
     var wire = f.wire = db.channel('live:' + f.id, { config: { private: true, broadcast: { self: false } } })
       .on('broadcast', { event: 'task' }, function(message) { heardLive(f, message.payload || {}); })
       .on('broadcast', { event: 'here' }, function(message) { heardHere(f, message.payload || {}); })
+      .on('broadcast', { event: 'people' }, function() { checkRole(f); }) // someone's role changed: perhaps yours
       .subscribe(function(status) {
         if (f.wire !== wire) return; // left
         f.joined = status === 'SUBSCRIBED';
@@ -906,6 +958,7 @@ var shared = (function() {
     if (!m) return later(failed, 400);
     var id = decodeURIComponent(m[2]), whole = !!m[1], taskId = m[3] && decodeURIComponent(m[3]);
     var q = new URLSearchParams(m[5] || '');
+    if (method !== 'GET' && roles[id] === 'viewer') return later(failed, 403); // you can only view it (see tasks.js, which says so)
     if (whole && method === 'PATCH') return rename(id, (body && body.title) || '', done, failed);
     if (whole) return later(failed, 400);
     load(id, function(f) {
@@ -1015,8 +1068,18 @@ var shared = (function() {
     var op = f.queue[0];
     f.saving = true;
     var table = db.from('tasks');
-    var query = op.insert ? table.insert(op.insert) : table.update(op.update).eq('list_id', f.id).eq('id', op.task);
-    answer(query, function() {
+    // A change the rules don't allow changes no rows, without a word: so the rows are asked
+    // for, and if there are none, it's seen whether you can only view the list now
+    var query = op.insert ? table.insert(op.insert) : table.update(op.update).eq('list_id', f.id).eq('id', op.task).select('id');
+    answer(query, function(rows) {
+      if (op.update && rows && !rows.length) return answer(db.from('list_members').select('role').eq('list_id', f.id).eq('user_id', me), function(r) {
+        if (!r || !r[0] || r[0].role !== 'viewer') return saved(); // the task's gone, as before
+        setMyRole(f.id, 'viewer');
+        refused(403, '', 'only viewing');
+      }, refused);
+      saved();
+    }, refused);
+    function saved() {
       f.saving = false;
       f.queue.shift();
       said = '';
@@ -1025,7 +1088,8 @@ var shared = (function() {
         f.behind = false;
         refresh(f);
       }
-    }, function(status, code) {
+    }
+    function refused(status, code, why) {
       f.saving = false;
       if (status === undefined || status >= 500 || status === 401) {
         // Not reached: kept, and tried again when back online or back to the page
@@ -1041,12 +1105,15 @@ var shared = (function() {
         f.queue.shift();
         return pump(f);
       }
-      // Refused: perhaps the list was deleted, or you were removed. Show it as it is.
+      // Refused: perhaps the list was deleted, you were removed, or you can only view it
+      // now. Show it as it is.
       f.queue = [];
       lastReason = '';
-      showFailure('Could not save that change to “' + f.list.title + '”.', status);
+      if (status === 403 && (why === 'only viewing' || code === '42501') && roles[f.id] === 'viewer') showMessage('You can only view “' + f.list.title + '”, so that change wasn’t saved.', null, null, 6000);
+      else showFailure('Could not save that change to “' + f.list.title + '”.', status);
+      if (code === '42501') checkRole(f);
       fetchTasks(f, function() { f.stale = true; show(f); }, function() { start(); });
-    });
+    }
   }
 
   // The page is closing, or this account's being left. last() makes the last changes,
@@ -1145,7 +1212,8 @@ var shared = (function() {
     return site + 'join/#list=' + encodeURIComponent(hubOf(listId) || '');
   }
 
-  // Who's in the list: done([{ id, user, name, email, role, type, photo, pending }]).
+  // Who's in the list: done([{ id, user, name, email, role, type, photo, pending }]), role
+  // being owner, writer (an editor) or reader (a viewer), as Google Drive has them.
   // Kept, to say who changed what: see who().
   function people(listId, done, failed) {
     var hub = hubOf(listId);
@@ -1153,10 +1221,11 @@ var shared = (function() {
     var f = entry(hub);
     answer(db.rpc('list_people', { l: f.id }), function(rows) {
       var all = $.map(rows || [], function(p) {
-        return { id: p.email, user: p.user_id || '', name: p.name || '', email: p.email, role: p.role === 'owner' ? 'owner' : 'writer', type: 'user', photo: p.photo || '', pending: !p.joined };
+        return { id: p.email, user: p.user_id || '', name: p.name || '', email: p.email, role: p.role === 'owner' ? 'owner' : p.role === 'viewer' ? 'reader' : 'writer', type: 'user', photo: p.photo || '', pending: !p.joined };
       });
       f.people = {};
       $.each(all, function(i, p) { if (p.user) f.people[p.user] = p; });
+      $.each(rows || [], function(i, p) { if (me && p.user_id === me) setMyRole(f.id, p.role); });
       done(all);
     }, failed);
   }
@@ -1295,18 +1364,47 @@ var shared = (function() {
     answer(db.rpc('set_task_reminder', { tasklist: tasklist, task: task, at_minute: minute }), done, failed);
   }
 
-  // Adds their email. They see the list when they next open Tab & Tick with it.
-  function invite(listId, email, done, failed) {
+  // Adds their email, as an editor or a viewer. They see the list when they next open
+  // Tab & Tick with it. Someone in it already keeps their role, unless you're its owner:
+  // then it's the one chosen, as in Google Docs.
+  function invite(listId, email, role, done, failed) {
     if (!client()) return later(failed, 401);
-    answer(db.from('list_members').insert({ list_id: hubOf(listId), email: email.toLowerCase() }), done, function(status, code) {
-      if (code === '23505') return done(); // invited already
-      failed(status);
+    role = role === 'viewer' ? 'viewer' : 'editor';
+    var hub = hubOf(listId);
+    answer(db.from('list_members').insert({ list_id: hub, email: email.toLowerCase(), role: role }), function() { told(); done(); }, function(status, code) {
+      if (code !== '23505') return failed(status);
+      if (roles[hub] !== 'owner') return done(); // invited already
+      setRole(listId, email, role, done, function() { done(); });
     });
+    function told() { var f = known[hub]; if (f) sayPeople(f); }
+  }
+
+  // The owner makes someone an editor or a viewer (see set_role in …_viewers.sql)
+  function setRole(listId, email, role, done, failed) {
+    var hub = hubOf(listId);
+    if (!client() || !hub) return later(failed, 401);
+    answer(db.rpc('set_role', { l: hub, email: email.toLowerCase(), role: role }), function() {
+      var f = known[hub];
+      if (f) sayPeople(f);
+      done();
+    }, failed);
+  }
+
+  // Tells the others' open pages that who's in the list, or what they can do, has changed
+  function sayPeople(f) {
+    if (!f.wire || !f.joined) return;
+    try {
+      f.wire.send({ type: 'broadcast', event: 'people', payload: { by: me } }).then(null, function() {});
+    } catch (e) { /* they find out when they next come back to the page */ }
   }
 
   function uninvite(listId, email, done, failed) {
     if (!client()) return later(failed, 401);
-    answer(db.from('list_members').delete().eq('list_id', hubOf(listId)).eq('email', email), done, failed);
+    var hub = hubOf(listId);
+    answer(db.from('list_members').delete().eq('list_id', hub).eq('email', email), function() {
+      if (known[hub]) sayPeople(known[hub]);
+      done();
+    }, failed);
   }
 
   return self;

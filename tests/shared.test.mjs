@@ -198,8 +198,9 @@ const alexShop = (await inGoogle('alex', 'Shopping')).id;
 check('it’s a list in Alex’s Google Tasks, shared on the server, shown once', [sql(`select title from public.lists`), !!alexShop, await sidebar(alex)], ['Shopping', true, 'My Tasks, Shopping']);
 check('the server knows it’s Alex’s Google list', sql(`select tasklist from public.google_copies where user_id = '${ids.alex}'`), alexShop);
 check('the share dialog opens, saying to send the link, and that it’s in Google Tasks', await alex.js(`[$('#share')[0].open, $('#share .share-note').text(), $('#share .copy-state span').text()]`),
-  [true, 'People you add can see and change it, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.',
+  [true, 'People you add can see it, and editors can change it too, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.',
     'It’s in your Google Tasks too, kept up to date.']);
+check('...and that someone added is an editor, unless Alex chooses Viewer', await alex.js(`[$('#share .share-role').val(), $('#share .share-role option').map(function() { return $(this).text(); }).get()]`), ['editor', ['Editor', 'Viewer']]);
 await wait(300);
 check('it lists Alex as the owner', await alex.js(`$('#share .people li').map(function() { return $(this).text(); }).get()`), ['AAlexalex@example.comOwner']);
 await alex.js(`$('#share input[type=email]').focus(); true`);
@@ -325,6 +326,8 @@ await alex.js(`shareList('${alexShop}'); true`);
 await wait(500);
 check('Alex sees Sam has joined', await alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
   ['Alex / alex@example.com', 'Sam / sam@example.com']);
+check('...as an editor, which Alex, the owner, can change by Sam’s name', await alex.js(`(function() { var pick = $('#share .people li').eq(1).find('.role-pick'); return [pick.val(), pick.find('option').map(function() { return $(this).text(); }).get()]; })()`),
+  ['editor', ['Editor', 'Viewer', 'Remove access']]);
 await alex.js(`$('#share .close').click(); true`);
 
 // Sharing a Google list Alex already has: it becomes the shared list, with nothing copied
@@ -569,6 +572,104 @@ await alex.js(`$('#siri .siri-keys button').click(); true`);
 await eventually('Alex removes it', siriKeys, []);
 check('...and it no longer works', (await siri(key, 'Milk')).slice(0, 3), '401');
 await alex.js(`$('#siri .close').click(); true`);
+
+// ---- Viewers (…_viewers.sql), as in Google Docs: Alex invites someone to view only, and
+// makes Sam a viewer, then an editor again
+const roleOf = email => sql(`select coalesce(max(role), '') from public.list_members where list_id = '${listId}' and email = '${email}'`);
+const peopleNow = () => alex.js(`$('#share .people li').map(function() { var r = $(this); return r.find('.name').text() + ' / ' + (r.find('.role-pick').val() || r.find('.role').text()); }).get()`);
+await alex.js(`hideMessage(); shareList('${alexShop}'); true`);
+await eventually('(the share dialog lists them)', peopleNow, ['Alex / Owner', 'Sam / editor']);
+await alex.js(`$('#share .share-role').val('viewer'); $('#share input[type=email]').focus(); true`);
+await alex.type('kit@example.com');
+await alex.js(`$('#share form')[0].requestSubmit(); true`);
+await eventually('Alex invites Kit to view only: the server has Kit as a viewer', () => roleOf('kit@example.com'), 'viewer');
+await eventually('...as the dialog says', peopleNow, ['Alex / Owner', 'Sam / editor', 'kit@example.com / viewer']);
+check('...and the message', await alex.js(`$('#message span').text()`), 'Shared with kit@example.com, to view only. Send them the link so they know.');
+await alex.js(`$('#share .people li').eq(2).find('.role-pick').val('remove').trigger('change'); true`);
+await eventually('Remove access takes Kit out', () => roleOf('kit@example.com'), '');
+
+// Sam has a task, and is made a viewer: it's no one's then, and Sam's page shows the list
+// as one Sam can only view
+sql(`set tabandtick.by = '${ids.alex}'; update public.tasks set assignee = '${ids.sam}' where list_id = '${listId}' and title = 'Flour (plain)';`);
+await eventually('(Flour is Sam’s, as both pages show)', async () => [await whoOf(alex, 'Flour (plain)'), await whoOf(sam, 'Flour (plain)')], ['Sam', 'You'], 6000);
+await sam.js(`hideMessage(); true`);
+await alex.js(`$('#share .people li').eq(1).find('.role-pick').val('viewer').trigger('change'); true`);
+await eventually('Alex makes Sam a viewer: the server has it, and Flour is no one’s', () => [roleOf('sam@example.com'), sql(`select count(*) from public.tasks where list_id = '${listId}' and assignee is not null`)], ['viewer', '0']);
+await eventually('...as Alex is told', () => alex.js(`$('#message span').text()`), 'Sam can only view “Food shop” now. Tasks assigned to Sam are no longer assigned to anyone.');
+await alex.js(`$('#share .close').click(); true`);
+await eventually('Sam’s page shows at once that it’s view only, by the list’s name', () => sam.js(`(function() { var c = ${cardOf('Food shop')}; return [c.hasClass('view-only'), c.find('.view-label').is(':visible'), c.find('.list-title').prop('readOnly')]; })()`),
+  [true, true, true], 6000);
+await eventually('Sam’s Google list is named so, though the list keeps its name in Tab & Tick', async () => [!!(await inGoogle('sam', 'Food shop (view only)')), await inGoogle('sam', 'Food shop'), await sidebar(sam)],
+  [true, null, 'My Tasks, Food shop'], 10000);
+await eventually('...and Flour is no one’s on Sam’s page too', () => whoOf(sam, 'Flour (plain)'), '');
+await shot(sam, 'view-only');
+const samList = await sam.js(`${cardOf('Food shop')}[0].list`), samMine = (await inGoogle('sam', 'My Tasks')).id;
+const shownBefore = await seen(sam, 'Food shop'), alexBefore = await seen(alex, 'Food shop'), storedBefore = stored();
+check('Sam can read its tasks, but there’s nothing to change them with', await sam.js(`(function() {
+  var t = ${row('Food shop', 'Flour (plain)')}, r = t.parent(), c = ${cardOf('Food shop')};
+  return [t.prop('readOnly'), r.find('.notes').prop('readOnly'), t.siblings('input[type=checkbox]').prop('disabled'), r.children('.more').is(':visible'), r.children('.handle').css('display'),
+    c.find('.new-task').is(':visible'), c.find('[data-list-do=rename]').css('display'), c.find('[data-list-do=delete-done]').css('display'), c.find('[data-list-do=delete]').text(),
+    c.find('[data-list-do=hide]').css('display') !== 'none', c.find('[data-list-do=print]').length];
+})()`), [true, true, true, false, 'none', false, 'none', 'none', 'Leave list', true, 1]);
+await sam.js(`var t = ${row('Food shop', 'Flour (plain)')}; t.focus(); t.setCursorPosition(0); true`);
+await sam.type('x');
+await sam.key('Enter'); await sam.key('Backspace'); await sam.key('Tab');
+await sam.js(`document.activeElement.blur(); true`);
+check('typing, Enter, Backspace and Tab change nothing', [await seen(sam, 'Food shop'), await sam.js(`$('.todo').filter(function() { return !this.id; }).length`)], [shownBefore, 0]);
+await sam.js(`${row('Food shop', 'Flour (plain)')}.siblings('input[type=checkbox]').prop('checked', true).trigger('change'); true`);
+check('a tick that gets past the circle is put back, and Sam is told why', [await seen(sam, 'Food shop'), await sam.js(`$('#message span').text()`)], [shownBefore, 'You can only view “Food shop”.']);
+await sam.js(`hideMessage(); newTask(${cardOf('Food shop')}); true`);
+check('nor can Sam add a task', [await seen(sam, 'Food shop'), await sam.js(`$('#message span').text()`)], [shownBefore, 'You can only view “Food shop”.']);
+await google('sam', 'POST', `lists/${samMine}/tasks`, { title: 'Post a card' });
+await sam.js(`hideMessage(); refreshAll(); true`);
+await eventually('(Sam has a task of their own)', () => seen(sam, 'My Tasks'), 'Post a card');
+check('Sam’s own tasks can’t be moved to it: it’s not in their menu', await sam.js(`(function() { var r = ${row('My Tasks', 'Post a card')}.parent(); openMenu(r); var to = r.find('.menu [data-to]').length; closeMenu(); return to; })()`), 0);
+await sam.js(`moveToList(${row('My Tasks', 'Post a card')}, '${samList}'); moveToList(${row('Food shop', 'Flour (plain)')}, '${samMine}'); true`);
+await wait(1500);
+check('...and nothing moves in or out of it', [await seen(sam, 'My Tasks'), await seen(sam, 'Food shop'), (await inGoogle('sam', 'My Tasks')).tasks], ['Post a card', shownBefore, ['Post a card']]);
+check('Assign isn’t offered to Sam', await sam.js(`${row('Food shop', 'Flour (plain)')}.parent().hasClass('can-assign')`), false);
+check('the server would refuse Sam’s changes, and the page doesn’t send them', await sam.js(`new Promise(function(resolve) {
+  shared.request('PATCH', 'lists/cloud%3A${listId}/tasks/x', { title: 'Mine' }, function() { resolve('sent'); }, function(status) { resolve(status); });
+})`), 403);
+check('...and Sam’s share dialog says Sam can only view it, with no one to add', await sam.js(`(function() { shareList('${samList}'); return [$('#share .share-note').text(), $('#share .share-add').is(':visible')]; })()`),
+  ['You can only view it, in Tab & Tick and in your Google Tasks. Its owner can make you an editor.', false]);
+await eventually('...with Sam as a viewer there', () => sam.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.role').text(); }).get()`), ['Alex / Owner', 'Sam / Viewer']);
+await sam.js(`$('#share .close').click(); true`);
+
+// What Sam changes in Google Tasks is put back, and reaches no one
+const samView = (await inGoogle('sam', 'Food shop (view only)')).id;
+const flourInSam = (await google('sam', 'GET', `lists/${samView}/tasks`)).items.find(t => t.title === 'Flour (plain)').id;
+await google('sam', 'PATCH', `lists/${samView}/tasks/${flourInSam}`, { status: 'completed' });
+await google('sam', 'PATCH', `users/@me/lists/${samView}`, { title: 'Mine now' });
+await google('sam', 'POST', `lists/${samView}/tasks`, { title: 'Sneaked in' });
+await sam.js(`refreshAll(); true`);
+await eventually('Sam ticks Flour, renames the list and adds a task in Google Tasks: all put back there', async () => {
+  const g = await inGoogle('sam', 'Food shop (view only)');
+  return [g && g.tasks.includes('Flour (plain)'), g && g.tasks.includes('Sneaked in'), !!(await inGoogle('sam', 'Mine now')), await seen(sam, 'Food shop')];
+}, [true, false, false, shownBefore], 12000);
+check('...and nobody else had any of it', [stored(), await seen(alex, 'Food shop')], [storedBefore, alexBefore]);
+
+// Alex's Assign offers only those who can change the list
+await alex.js(`hideMessage(); true`);
+await eventually('Alex’s Assign offers only Alex now', () => alex.js(`(function() {
+  var r = ${row('Food shop', 'Flour (plain)')}.parent(), names = r.find('.people-menu button .name').map(function() { return this.textContent; }).get();
+  if (!names.length && !r[0].openingAgain) { r[0].openingAgain = true; r.find('.pick-person').click(); }
+  return names;
+})()`), ['Alex (you)']);
+await alex.js(`closeMenu(); true`);
+
+// Made an editor again: Sam's Google list has the list's name, and Sam's changes reach Alex
+await alex.js(`shareList('${alexShop}'); true`);
+await eventually('(Sam shows as a viewer to Alex)', peopleNow, ['Alex / Owner', 'Sam / viewer']);
+await alex.js(`$('#share .people li').eq(1).find('.role-pick').val('editor').trigger('change'); true`);
+await eventually('Alex makes Sam an editor again', () => roleOf('sam@example.com'), 'editor');
+await alex.js(`$('#share .close').click(); true`);
+await eventually('Sam’s page can change it again, and Sam’s Google list is named as the list, synced both ways from now', async () => [await sam.js(`${cardOf('Food shop')}.hasClass('view-only')`), await sam.js(`${row('Food shop', 'Flour (plain)')}.prop('readOnly')`),
+  !!(await inGoogle('sam', 'Food shop')), await inGoogle('sam', 'Food shop (view only)'), await sidebar(sam), sql(`select view_only from public.google_copies where list_id = '${listId}' and user_id = '${ids.sam}'`)],
+  [false, false, true, null, 'My Tasks, Food shop', 'f'], 10000);
+await sam.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.siblings('input[type=checkbox]').click(); true`);
+await eventually('Sam ticks Flour: Alex sees it', () => seen(alex, 'Food shop'), alexBefore.split(', ').filter(t => t !== 'Flour (plain)').join(', '), 10000);
+check('no errors so far in Sam’s page', sam.errors, []);
 
 // Sam leaves; Alex deletes
 await sam.js(`shared.remove(${cardOf('Food shop')}[0].list); true`);

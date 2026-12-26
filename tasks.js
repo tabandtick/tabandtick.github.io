@@ -160,6 +160,13 @@ function shouldRetry(method, answer) {
 // and it waits its turn when there have been too many requests.
 function send(method, path, body, done, failed, again, tries) {
   var started = session;
+  if (method !== 'GET' && changesViewOnly(method, path)) { // one you can only view: put back by the server if it were sent
+    return setTimeout(function() {
+      if (started !== session) return;
+      lastReason = VIEW_ONLY;
+      if (failed) failed(403);
+    });
+  }
   if (/^(users\/@me\/)?lists\/cloud%3A/.test(path)) { // a shared list: see shared.js
     return shared.request(method, path, body, function(result) {
       if (started === session && done) done(result);
@@ -226,6 +233,47 @@ function send(method, path, body, done, failed, again, tries) {
   });
 }
 
+// ---- A shared list you can only view (see shared.js): shown as any other, but nothing
+// in it is changed from here, as in a Google Doc you can only view. Each way of changing
+// tasks asks first, and says so; and anything that gets as far as send() isn't sent.
+
+var VIEW_ONLY = 'view only'; // lastReason, for showFailure
+
+// Whether a list (its id, or its card) is one you can only view
+function viewOnly(list) {
+  var id = list && list.jquery ? list[0] && list[0].list : list;
+  return typeof id === 'string' && shared.viewOnly(id);
+}
+
+// So, and says so unless quiet: for the ways of changing tasks to ask first
+function cantChange(list, quiet) {
+  if (!viewOnly(list)) return false;
+  if (!quiet) {
+    var id = list && list.jquery ? list[0].list : list, found = findList(id);
+    showMessage('You can only view “' + (found ? found.title : 'that list') + '”.', null, null, 4000);
+  }
+  return true;
+}
+
+// Whether a request to Google would change a list you can only view, or put a task in one.
+// Not deleting it, which is how it's left (see shared.remove).
+function changesViewOnly(method, path) {
+  var m = path.match(/^(users\/@me\/)?lists\/([^/?]+)/), to = path.match(/[?&]destinationTasklist=([^&]+)/);
+  if (m && m[1] && method === 'DELETE') return false;
+  return !!((m && viewOnly(decodeURIComponent(m[2]))) || (to && viewOnly(decodeURIComponent(to[1]))));
+}
+
+// What you can do in a list has changed (see setMyRole in shared.js): it's shown so, and
+// once the server has brought your Google list up to date (and named it so), again from there
+function roleChanged(listId, role) {
+  if (!tasksLoaded) return;
+  lists = withShared(lists);
+  showLists();
+  var list = findList(listId);
+  showMessage(role === 'viewer' ? 'You can only view “' + (list ? list.title : 'a shared list') + '” now.' : 'You can change “' + (list ? list.title : 'a shared list') + '” now.', null, null, 6000);
+  if (!shared.isCloud(listId)) shared.poke(listId, function() { refreshAll(); });
+}
+
 // A change to a shared list: the server brings everyone else's up to date.
 function pokeShared(path) {
   var m = path.match(/^(?:users\/@me\/)?lists\/([^/?]+)/), to = path.match(/[?&]destinationTasklist=([^&]+)/);
@@ -272,6 +320,7 @@ function api(todo, method, path, body, done, failed) {
 
 // Google's access runs out after about an hour, which shows up as a 401.
 function showFailure(text, status, retry) {
+  if (status === 403 && lastReason === VIEW_ONLY) return showMessage('You can only view that list, so it wasn’t changed.', null, null, 6000);
   if (status === 401) return showMessage(text + ' Please log in again.', 'Log in', handleAuthClick);
   if (!status) text += ' Check your connection.';
   else if (lastReason) text += ' Google said: ' + lastReason.replace(/^\w+: /, '');
@@ -705,7 +754,12 @@ var waiting = (function() {
     // change to its task since it was made (as when a change was saved as the page closed,
     // and that wasn't heard). then(sent) once it's done, or can't be for now.
     send: function(then) {
-      var todo = $.grep(read().changes, function(c) { return !shared.isCloud(c.list); }), started = session, sent = false, before = {};
+      var w = read(), fixed = function(c) { return viewOnly(c.list) || viewOnly(goesTo(c)); };
+      if ($.grep(w.changes, fixed).length) { // to a list you can only view now: not sent, as the server would put them back
+        w.changes = $.grep(w.changes, fixed, true);
+        write(w);
+      }
+      var todo = $.grep(w.changes, function(c) { return !shared.isCloud(c.list); }), started = session, sent = false, before = {};
       if (sending || !todo.length) return then && then(false);
       sending = true;
       function stop() {
@@ -946,6 +1000,9 @@ function showLists() {
     if (!card.find('.list-title').is(':focus')) card.find('.list-title').val(list.title);
     card.find('.claire').attr('aria-label', list.title);
     card.toggleClass('shared', !!list.shared);
+    var fixed = !!list.viewOnly && !!list.shared;
+    if (card.hasClass('view-only') !== fixed) card.toggleClass('view-only', fixed).find('ul.list > li').each(function() { lockRow($(this), fixed); });
+    card.find('.list-title').prop('readOnly', fixed);
     card.find('[data-list-do=delete]').text(list.shared && !list.owned ? 'Leave list' : 'Delete list');
     if (made && list.shared) showSharers(card);
     card.find('.done-list').attr('aria-label', 'Completed in ' + list.title);
@@ -1068,7 +1125,7 @@ function assigneeOf(el) {
 function showWho(row, completed) {
   var el = row.children('.todo')[0], person = assigneeOf(el), shared_ = !!(el.card && shared.isShared(el.card[0].list));
   var name = person && (person.user === shared.me() ? 'You' : firstName(person)), key = person ? person.user : '';
-  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed);
+  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed && !viewOnly(el.card));
   var who = row.children('.meta').find('.who'), chip = row.find('.pick-person');
   if (who[0].drawn !== key) { // not made again each time: its picture would load again
     who[0].drawn = key;
@@ -1082,14 +1139,14 @@ function showWho(row, completed) {
   return !!person;
 }
 
-// The list's people, to choose from: those who've joined it
+// The list's people, to choose from: those who've joined it, and can change it
 function openAssign(row) {
   var el = row.children('.todo')[0], pick = row.find('.assign'), menu = pick.children('.people-menu');
   if (!el.card) return;
   shared.people(el.card[0].list, function(all) {
     var me = shared.me();
     menu.empty().append($.map(all, function(p) {
-      if (!p.user || p.pending) return null;
+      if (!p.user || p.pending || p.role === 'reader') return null; // nor those who can only view it
       return $('<button type="button" role="menuitemradio"></button>').attr({ 'data-person': p.user, 'aria-checked': String(p.user === el.assignee) })
         .append(face(p, 24), $('<span class="name"></span>').text((p.name || p.email) + (p.user === me ? ' (you)' : '')))[0];
     }));
@@ -1102,7 +1159,7 @@ function openAssign(row) {
 function assignTask(todo, user) {
   var el = todo[0], list = el.card && el.card[0].list, was = el.assignee || null;
   user = user || null;
-  if (!list || user === was) return;
+  if (!list || user === was || cantChange(list)) return;
   if (!el.id) return showMessage('Try again in a moment, once it’s saved.');
   var pending = forYou[el.id]; // being given to you (see giveToYou): this instead, unless it can't be
   delete forYou[el.id];
@@ -1437,7 +1494,7 @@ function createList(title) {
 function renameList(card, title) {
   var list = findList(card[0].list), field = card.find('.list-title');
   if (!list) return;
-  if (!title || title === list.title) return field.val(list.title);
+  if (!title || title === list.title || cantChange(card)) return field.val(list.title);
   send('PATCH', 'users/@me/lists/' + encodeURIComponent(list.id), { title: title }, function() {
     list.title = title;
     showLists();
@@ -1490,7 +1547,7 @@ function deleteList(id) {
 // subtasks, which would go with it; completed subtasks go with their parent.
 function deleteCompleted(id) {
   var list = findList(id);
-  if (!list) return;
+  if (!list || cantChange(id)) return;
   settle('Go on anyway', function() {
     finishRemovals();
     fetchAll(id, 'showCompleted=true&showHidden=true', function(tasks) {
@@ -1620,17 +1677,25 @@ function offerShare(id) {
   forNewShared(function() { shareGoogleList(list); });
 }
 
-// Who has the list, a field to add someone, and its link.
+// Who has the list, and what each can do; a field to add someone, as an editor or a
+// viewer; and its link. As in Google Docs, its owner changes what each can do by their
+// name, and a viewer can't add anyone.
+var ROLES = { writer: ['editor', 'Editor'], reader: ['viewer', 'Viewer'] };
+
 function shareList(id, connected) {
   var list = findList(id), dialog = $('#share'), field = dialog.find('input[type=email]'), people = dialog.find('.people');
   if (!list) return;
   if (!list.shared) return offerShare(id);
   closeMenu();
   if (!connected && !shared.inCloud()) return forNewShared(function() { shareList(id, true); });
+  var fixed = viewOnly(id);
   dialog.find('h2').text('Share “' + list.title + '”');
-  dialog.find('.share-note').text('People you add can see and change it, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.');
+  dialog.find('.share-note').text(fixed ? 'You can only view it, in Tab & Tick and in your Google Tasks. Its owner can make you an editor.'
+    : 'People you add can see it, and editors can change it too, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.');
   showCopyState(id);
-  field.val('').prop('disabled', list.canShare === false);
+  dialog.find('.share-add').toggle(!fixed);
+  dialog.find('.share-role').val('editor');
+  field.val('').prop('disabled', list.canShare === false || fixed);
   dialog.find('.share-add button').prop('disabled', true);
   function showPeople() {
     people.empty().append($('<li class="loading"></li>').text('Loading…'));
@@ -1640,10 +1705,10 @@ function shareList(id, connected) {
           $('<span class="name"></span>').text(p.name || p.email),
           p.pending ? $('<span class="email"></span>').text('Hasn’t opened it yet') :
           p.name && p.email ? $('<span class="email"></span>').text(p.email) : null));
+        var role = ROLES[p.role];
         if (p.role === 'owner') row.append($('<span class="role"></span>').text('Owner'));
-        else if (list.owned && p.type === 'user') row.append($('<button type="button" class="unshare"></button>').attr('aria-label', 'Stop sharing with ' + (p.name || p.email)).html('&times;').click(function() {
-          shared.uninvite(id, p.id, showPeople, function(status) { showFailure('Could not stop sharing with them.', status); });
-        }));
+        else if (list.owned && p.type === 'user' && role) row.append(rolePick(p, role[0]));
+        else if (role) row.append($('<span class="role"></span>').text(role[1]));
         return row[0];
       }));
       showSharers(cardFor(id), all);
@@ -1651,20 +1716,44 @@ function shareList(id, connected) {
       people.empty();
     });
   }
+  // The owner's choice for each of the others: Editor, Viewer, or Remove access
+  function rolePick(p, now) {
+    var who = p.name || p.email;
+    return $('<select class="role-pick"></select>').attr('aria-label', 'What ' + who + ' can do').append(
+      '<option value="editor">Editor</option>', '<option value="viewer">Viewer</option>', '<option value="remove">Remove access</option>'
+    ).val(now).on('change', function() {
+      var pick = $(this), to = pick.val();
+      pick.prop('disabled', true);
+      function failed(text) {
+        return function(status) {
+          pick.val(now).prop('disabled', false);
+          showFailure(text, status);
+        };
+      }
+      if (to === 'remove') return shared.uninvite(id, p.id, showPeople, failed('Could not stop sharing with them.'));
+      var theirs = p.user && to === 'viewer' ? cardFor(id).find('.claire .todo').not('.checked').filter(function() { return this.assignee === p.user; }).length : 0;
+      shared.setRole(id, p.email, to, function() {
+        showPeople();
+        if (to === 'viewer') showMessage(firstName(p) + ' can only view “' + list.title + '” now.' + (theirs ? ' Tasks assigned to ' + firstName(p) + ' are no longer assigned to anyone.' : ''), null, null, 8000);
+        else showMessage(firstName(p) + ' can change “' + list.title + '” now.', null, null, 5000);
+      }, failed('Could not change what ' + who + ' can do.'));
+    });
+  }
   field.off('input').on('input', function() {
     dialog.find('.share-add button').prop('disabled', !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test($.trim(field.val())));
   });
   dialog.find('form').off('submit').on('submit', function(event) {
     event.preventDefault();
-    var email = $.trim(field.val());
+    var email = $.trim(field.val()), role = dialog.find('.share-role').val();
     if (!email) return;
     dialog.find('.share-add button').prop('disabled', true);
-    shared.invite(id, email, function() {
+    shared.invite(id, email, role, function() {
       field.val('');
       showPeople();
-      announce('Shared with ' + email + '.');
+      var said = 'Shared with ' + email + (role === 'viewer' ? ', to view only' : '') + '.';
+      announce(said);
       // Nothing is emailed: you send them the link
-      showMessage('Shared with ' + email + '. Send them the link so they know.', 'Copy link', function() { copyLink(id); }, 12000);
+      showMessage(said + ' Send them the link so they know.', 'Copy link', function() { copyLink(id); }, 12000);
     }, function(status) {
       dialog.find('.share-add button').prop('disabled', false);
       if (status === 400) showMessage('Could not share with ' + email + '. Check it’s a Google account.', null, null, 8000);
@@ -1775,7 +1864,7 @@ function showSiri() {
 function showSiriKeys() {
   var dialog = $('#siri'), keys = dialog.find('.siri-keys'), select = dialog.find('select');
   function fill(chosen) {
-    var mine = $.grep(lists, function(list) { return !shared.isCloud(list.id); });
+    var mine = $.grep(lists, function(list) { return !shared.isCloud(list.id) && !list.viewOnly; }); // not one you can only view
     select.empty().append($('<option value=""></option>').text(mine.length ? mine[0].title + ' (your first list)' : 'Your first list'))
       .append($.map(mine.slice(1), function(list) { return $('<option></option>').val(list.id).text(list.title)[0]; }));
     select.val(chosen && $.grep(mine, function(list) { return list.id === chosen; }).length ? chosen : '');
@@ -1972,7 +2061,7 @@ function refreshAll() {
 // Tick tasks, or untick them, as one: one message, and one undo.
 function tickAll(todos, done) {
   todos = todos.filter(function() { return this.id || this.value; }); // not a blank new row
-  if (!todos.length) return;
+  if (!todos.length || cantChange(todos[0].card)) return;
   todos.each(function() {
     var box = $(this).siblings('input[type=checkbox]');
     if (box.prop('checked') === done) return;
@@ -2863,6 +2952,7 @@ function reopenRow(row, todo, card) {
 function setCompleted(checkbox, after, quiet, failed) {
   var todo = checkbox.siblings('.todo');
   var row = todo.parent();
+  if (cantChange(todo[0].card, quiet)) return checkbox.prop('checked', todo.hasClass('checked')); // as it was
   var done = checkbox.prop('checked');
   row[0].tickedAt = Date.now();
   if (done && row.parent().is('.claire') && !openParent(todo).length) {
@@ -3231,9 +3321,19 @@ function taskRow(task, card) {
   todo[0].assignee = task.assignee || (task.id && forYou[task.id] && forYou[task.id].list === card[0].list ? shared.me() : null) || null; // in a shared list: Tab & Tick's own (see assignTask, giveToYou)
   todo[0].saved = { title: todo.val(), notes: notes.val(), due: due.val(), deadline: deadline.val() };
   todo[0].lastTitle = todo.val();
+  if (viewOnly(card)) lockRow(row, true);
   renderMeta(row);
   showChanger(row);
   return row;
+}
+
+// A task in a list you can only view: read, but not written in (see viewOnly)
+function lockRow(row, locked) {
+  var todo = row.children('.todo');
+  if (!todo.length || todo[0].arriving) return; // so already, till it's in your Google list
+  todo.prop('readOnly', locked);
+  row.find('.notes').prop('readOnly', locked);
+  row.find('input[type=checkbox], .due, .deadline, .remind-at, .details button').prop('disabled', locked);
 }
 
 // ---- Who did what, in a shared list
@@ -3572,7 +3672,7 @@ function renderMeta(row) {
     : values.due ? (overdue ? 'Overdue: ' : '') + dayName(values.due) : '';
   // Its own reminder time, where the server keeps those: offered once it has a date and Google has it
   var el = row.children('.todo')[0], minute = values.due && el.id ? taskTimes[el.id] : undefined;
-  var timed = minute !== undefined, canTime = !!values.due && !!el.id && timesKnown && !completedAt && el.card && !shared.isCloud(el.card[0].list);
+  var timed = minute !== undefined, canTime = !!values.due && !!el.id && timesKnown && !completedAt && el.card && !shared.isCloud(el.card[0].list) && !viewOnly(el.card);
   if (timed && !completedAt) when += ', ' + timeName(minute);
   row.find('.time-pick').toggle(canTime).find('.pick-time').toggleClass('on', timed)
     .attr('aria-label', timed ? 'Reminder at ' + timeName(minute) + ', pick another time' : 'Add a reminder time')
@@ -3663,7 +3763,7 @@ function loadTaskTimes() {
 // Sets it (minutes after midnight), or takes it off (null): shown at once, and put back if the server can't keep it
 function setTaskTime(todo, minute) {
   var el = todo[0], id = el.id, was = taskTimes[id], row = todo.parent();
-  if (!id || was === (minute === null ? undefined : minute)) return;
+  if (!id || was === (minute === null ? undefined : minute) || cantChange(el.card, minute === null)) return;
   if (minute === null) delete taskTimes[id];
   else taskTimes[id] = minute;
   renderMeta(row);
@@ -3738,6 +3838,13 @@ function saveTask(todo) {
   var id = todo.attr('id');
   if (!id && !el.saving && !todo.val()) waiting.saved(todo); // emptied before it was made
   if (el.saving || !isUnsaved(todo)) return;
+  if (viewOnly(el.card)) { // changed just as you were made a viewer: put back
+    if (!id) {
+      todo.parent().remove();
+      refreshRows();
+    } else setValues(todo, el.saved);
+    return cantChange(el.card);
+  }
   if (!id && mustWait(todo)) return saveSoon(todo);
   // A new task goes after the one above it at Google, so wait for moves among the
   // tasks around it to land first: one moved there a moment ago may not be there yet.
@@ -4072,7 +4179,7 @@ function ended(card, next) {
 // subtasks go to the joined task, or to that task's parent if it is a subtask, as
 // Google has one level.
 function mergeRows(target, source) {
-  if (hasOpenSubtasks(source)) return;
+  if (cantChange(source[0].card) || hasOpenSubtasks(source)) return;
   var subtasks = subtaskRows(source);
   if (subtasks.children('.todo.checked').length) { // Google won't move a completed task under another
     showMessage('That task has completed subtasks, so it can\u2019t be joined.', null, null, 4000);
@@ -4116,7 +4223,7 @@ function mergeRows(target, source) {
 // had, and then calls onUndo.
 function removeBlank(todo, next, caret, onUndo) {
   var el = todo[0];
-  if (hasOpenSubtasks(todo)) return;
+  if (cantChange(el.card) || hasOpenSubtasks(todo)) return;
   var values = current(todo);
   if (!todo.attr('id') && !el.saving && !values.notes && !values.due && !values.deadline) { // nothing to undo
     todo.parent().remove();
@@ -4246,6 +4353,7 @@ function sortedHere(todo) {
 
 function moveRow(todo, how) {
   var row = todo.parent();
+  if (cantChange(todo[0].card)) return true;
   if (searchWords().length && how !== 'subtask') { // the tasks it would move past may be hidden
     showMessage('Clear the search to move or indent tasks.', null, null, 4000);
     return true;
@@ -4306,7 +4414,7 @@ function moveRow(todo, how) {
 
 function addSubtask(todo) {
   var id = taskKey(todo[0]);
-  if (todo.parent().hasClass('subtask')) return; // Google only has one level
+  if (todo.parent().hasClass('subtask') || cantChange(todo[0].card)) return; // Google only has one level
   if (cantNest($(), id)) return;
   var row = taskRow({ parent: id }, todo[0].card);
   family(todo.parent()).last().after(row);
@@ -4318,7 +4426,7 @@ function addSubtask(todo) {
 // The same from the task's page on a phone (see taskpage.js), with the subtask's title
 function addSubtaskCalled(todo, title) {
   var id = taskKey(todo[0]);
-  if (todo.parent().hasClass('subtask') || cantNest($(), id)) return;
+  if (todo.parent().hasClass('subtask') || cantNest($(), id) || cantChange(todo[0].card)) return;
   var row = taskRow({ parent: id }, todo[0].card), added = row.children('.todo').val(title);
   family(todo.parent()).last().after(row);
   takeDate(added); // "Pay rent fri"
@@ -4332,7 +4440,7 @@ function addSubtaskCalled(todo, title) {
 // one at a time, the last first, so that they keep their order.
 function moveToList(todos, id, previous) {
   var from = todos[0].card, to = cardFor(id);
-  if (id === from[0].list) return;
+  if (id === from[0].list || cantChange(from) || cantChange(id)) return;
   // A task's subtasks go with it, as in Google Tasks, so they aren't moved on their own too
   var picked = todos.map(function() { return this.id; }).get();
   todos = todos.filter(function() { return !this.parentTask || picked.indexOf(this.parentTask) < 0; });
@@ -4705,6 +4813,7 @@ function addFromShare(shared) {
   var card = $('#cards .card.current').first();
   if (!card.length || !card.is(':visible')) card = $('#cards .card').first();
   if (!card.length) return showMessage('Show a list first, then share again.', null, null, 6000);
+  if (cantChange(card, true)) return showMessage('You can only view “' + ((findList(card[0].list) || {}).title || 'that list') + '”, so “' + title + '” wasn’t added.', null, null, 6000);
   var row = taskRow({}, card), todo = row.children('.todo');
   card.find('.claire').prepend(row);
   setValues(todo, { title: title, notes: notes, due: '' });
@@ -4761,6 +4870,7 @@ function newTask(card) {
   }
   if (!card || !card.length) card = $('#cards .card').first();
   if (!card.length) return showMessage('Show a list first.', null, null, 4000);
+  if (cantChange(card)) return;
   taskPage.close();
   var row = taskRow({}, card);
   card.find('.claire').prepend(row);

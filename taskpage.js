@@ -241,7 +241,8 @@ var taskPage = (function() {
       part[0].drawn = now;
       return true;
     }
-    var names = $.map(lists, function(list) { return { id: list.id, title: list.title }; }), listId = el.card[0].list, can = movable(li);
+    var listId = el.card[0].list, can = movable(li);
+    var names = $.map(lists, function(list) { return list.viewOnly && list.id !== listId ? null : { id: list.id, title: list.title }; }); // nothing goes in one you can only view
     if (differs(p.where, [names, listId, can, parent.val()])) {
       p.where.find('select').empty().append($.map(names, function(list) { return $('<option></option>').val(list.id).text(list.title); })).val(listId).prop('disabled', !can);
       p.where.find('label').toggle(!parent.length);
@@ -259,7 +260,7 @@ var taskPage = (function() {
           $('<button type="button" class="page-sub-open"></button>').append($('<span class="title"></span>').text(sub.title || 'No title'), sub.when ? $('<span class="sub-when"></span>').toggleClass('overdue', sub.late).text(sub.when) : null));
       }));
     }
-    var adds = !li.hasClass('subtask') && !ticked && !el.assigned;
+    var adds = !li.hasClass('subtask') && !ticked && !el.assigned && !viewOnly(el.card);
     p.subs.toggleClass('adds', adds).toggle(adds || subs.length > 0);
     p.bar.children('.page-tick').text(ticked ? 'Mark uncompleted' : 'Mark completed');
   }
@@ -290,7 +291,7 @@ var taskPage = (function() {
 
   function remove() {
     var todo = $(top());
-    if (hasOpenSubtasks(todo)) return;
+    if (cantChange(todo[0].card) || hasOpenSubtasks(todo)) return;
     back();
     removeRow(todo);
   }
