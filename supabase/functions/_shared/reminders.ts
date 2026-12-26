@@ -30,7 +30,7 @@ export type Deps = {
   againTimed?: (pairs: { reminder: string; id: string }[]) => PromiseLike<unknown>; // not sent: try again in a minute
   dropTimed?: (reminders: string[]) => PromiseLike<unknown>; // the task is gone, or done
   timed?: (sub: string) => Promise<string[]>; // the account's tasks that have a time of their own
-  elsewhere?: (sub: string) => Promise<string[]>; // the account's copies of shared tasks given to someone else
+  elsewhere?: (sub: string) => Promise<string[]>; // the account's copies of shared tasks given to someone else, or in lists it can only view
   claimNotices?: (howMany: number) => Promise<ClaimedNotice[]>;
   claim: (howMany: number) => Promise<Claimed[]>;
   again: (ids: string[]) => PromiseLike<unknown>;  // not sent: try again in a minute
@@ -129,7 +129,8 @@ export async function sendDue(d: Deps): Promise<{ sent: number; devices: number 
       if (due === undefined) { await d.again(group.map((c) => c.id)); continue; } // Google busy
       if (due === null) continue; // no permission: logging in again gives it back
       // A task with a time of its own is reminded of then, not now (its deadline still is).
-      // A shared one given to someone else is theirs to be reminded of.
+      // A shared one given to someone else is theirs to be reminded of; nobody is reminded
+      // of those in a list they can only view.
       const own = new Set(d.timed ? await d.timed(sub).catch(() => [] as string[]) : []);
       const theirs = new Set(d.elsewhere ? await d.elsewhere(sub).catch(() => [] as string[]) : []);
       const messages = messagesFor(due.filter((t) => !theirs.has(t.task) && (t.deadline || !own.has(t.task))), day);

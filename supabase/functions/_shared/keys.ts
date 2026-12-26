@@ -11,6 +11,7 @@ export type Deps = {
   token: () => Promise<string | null>;   // their Google token, or null if there's none
   forgetToken?: () => Promise<unknown>;  // Google refused it: the next is a new one
   shared: (tasklist: string) => Promise<string | null>; // the shared list it's their copy of, if it is
+  viewOnly?: (list: string) => Promise<boolean>; // whether they can only view that shared list
   wake: (lists: string[]) => Promise<unknown>; // the sync, so the others get what changed
 };
 
@@ -51,6 +52,12 @@ export async function ownerOf(db: SupabaseClient, s: Server, key: Key): Promise<
     shared: async (tasklist) => {
       const { data } = await db.from('google_copies').select('list_id').eq('user_id', key.user_id).eq('tasklist', tasklist).eq('wanted', true).maybeSingle();
       return data ? data.list_id : null;
+    },
+    // Asked before changing a shared list's copy: the database not answering is an error
+    viewOnly: async (list) => {
+      const { data, error } = await db.from('list_members').select('role').eq('list_id', list).eq('user_id', key.user_id).maybeSingle();
+      if (error) throw error;
+      return data?.role === 'viewer';
     },
     // Their own copy is what's changed: the sync only reads those marked
     wake: async (lists) => {

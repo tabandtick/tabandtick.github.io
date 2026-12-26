@@ -10,9 +10,10 @@ export type WidgetTask = { id: string; title: string; due: string | null; deadli
 export type Shown = { list: List; tasks: WidgetTask[]; more: number };
 
 // What went wrong, for the widget to say: 'google' (log in again in the app), 'gone'
-// (the list was deleted: choose another), 'busy' (try again later)
+// (the list was deleted: choose another), 'busy' (try again later), 'view' (a shared
+// list you can only view: its tasks can't be ticked, so the tick goes, as for any fault)
 export class WidgetError extends Error {
-  constructor(public why: 'google' | 'gone' | 'busy') { super(why); }
+  constructor(public why: 'google' | 'gone' | 'busy' | 'view') { super(why); }
 }
 
 const MOST = 50; // tasks sent: more than the largest widget shows
@@ -78,13 +79,15 @@ export async function widgetList(d: Deps, tasklist: string | null, fallback: str
   }
 }
 
-// Ticks a task off, or (done false) back on, and tells the sync if it's a shared list's
+// Ticks a task off, or (done false) back on, and tells the sync if it's a shared list's.
+// Not in one you can only view.
 export async function widgetTick(d: Deps, tasklist: string, task: string, done: boolean): Promise<void> {
   const ask = await asking(d);
+  const hub = await d.shared(tasklist).catch(() => null);
+  if (hub && d.viewOnly && await d.viewOnly(hub)) throw new WidgetError('view');
   const body = done ? { status: 'completed' } : { status: 'needsAction', completed: null };
   const answer = await ask('PATCH', 'lists/' + enc(tasklist) + '/tasks/' + enc(task), body);
   check(answer, true);
-  const hub = await d.shared(tasklist).catch(() => null);
   if (hub) await d.wake([hub]).catch(() => null);
 }
 
@@ -93,7 +96,7 @@ export async function widgetTick(d: Deps, tasklist: string, task: string, done: 
 //   GET  ?list=<id, or empty>      → { list: { id, title }, tasks: [{ id, title, due, deadline, sub }], more }
 //   POST { list, task, done }      → { ok: true }
 // with Authorization: Bearer <the app's key>. Otherwise { error: 'key' | 'google' |
-// 'gone' | 'busy' | 'asked' }.
+// 'gone' | 'busy' | 'view' | 'asked' }.
 
 const ID = /^[\w@-]{1,200}$/; // Google's list and task ids
 
@@ -116,7 +119,7 @@ export async function widgetRequest(db: SupabaseClient, s: Server, given: string
     }
     return fail(405, 'asked');
   } catch (error) {
-    if (error instanceof WidgetError) return fail(error.why === 'google' ? 403 : error.why === 'gone' ? 404 : 503, error.why);
+    if (error instanceof WidgetError) return fail(error.why === 'google' || error.why === 'view' ? 403 : error.why === 'gone' ? 404 : 503, error.why);
     throw error;
   }
 }

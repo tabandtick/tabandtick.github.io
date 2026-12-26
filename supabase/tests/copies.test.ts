@@ -38,8 +38,8 @@ async function reset() {
   }
 }
 
-async function join(list: string, user: string) {
-  await sql(`insert into public.list_members (list_id, email, user_id) values ('${list}', '${names[user]}@example.com', '${user}')`);
+async function join(list: string, user: string, role = 'editor') {
+  await sql(`insert into public.list_members (list_id, email, user_id, role) values ('${list}', '${names[user]}@example.com', '${user}', '${role}')`);
 }
 
 // The shared list as Tab & Tick shows it: open tasks in order, subtasks indented,
@@ -683,6 +683,109 @@ Deno.test('deadlines in a shared list', async (t) => {
     assertEquals(await everywhere('Train tickets'), ['2027-03-02', '2027-03-02', '2027-03-02']); // and the rest are as they were
     assertEquals([await writes(ALEX), await writes(SAM)], [0, 0]);
   });
+});
+
+Deno.test('a list shared to view only (…_viewers.sql)', async (t) => {
+  await reset();
+  const fake = new FakeGoogle();
+  const d: Deps = { db, google: fake.google, token: (sub) => Promise.resolve('tok-' + sub) };
+  const rota = await fake.as(A, 'POST', 'users/@me/lists', { title: 'Rota' });
+  let last = '';
+  for (const [title, extra] of [['Bins', {}], ['Dishes', {}], ['Hoover', {}], ['Laundry', {}], ['Windows', { status: 'completed' }]] as const) {
+    last = (await fake.as(A, 'POST', `lists/${rota.id}/tasks?previous=${last}`, { title, ...extra })).id;
+  }
+  await fake.as(A, 'POST', `lists/${rota.id}/tasks?parent=${fake.find(A, rota.id, 'Dishes').id}`, { title: 'Plates' });
+  const list = await as(ALEX, `select public.share_list('Rota', '${rota.id}')`);
+  const sync = async (user: string) => {
+    const r = await syncMine(d, list, user);
+    assertEquals(r?.state, 'on');
+    return r!;
+  };
+  const writes = async (user: string) => {
+    const before = fake.writes;
+    await sync(user);
+    return fake.writes - before;
+  };
+  const role = (who: string, what: string) => as(ALEX, `select public.set_role('${list}', '${names[who]}@example.com', '${what}')`);
+  const id = (title: string) => fake.find(S, samList, title).id;
+  const bySam = () => sql(`select count(*) from public.tasks where list_id = '${list}' and updated_by = '${SAM}'`);
+  await sync(ALEX);
+  let samList = '';
+  const all = ['Bins', 'Dishes', '  Plates', 'Hoover', 'Laundry', 'x Windows'];
+
+  await t.step('a viewer has it in their Google Tasks, saying it\'s view only', async () => {
+    await join(list, SAM, 'viewer');
+    samList = (await sync(SAM)).tasklist!;
+    assertEquals([fake.view(S, samList), fake.account(S).get(samList)!.title], [all, 'Rota (view only)']);
+    assertEquals((await copyOf(list, SAM)).view_only, true);
+    assertEquals(await writes(SAM), 0);
+  });
+
+  await t.step('what they change there is put back, and reaches nobody', async () => {
+    fake.tick(S, samList, 'Bins');
+    await fake.as(S, 'PATCH', `lists/${samList}/tasks/${id('Hoover')}`, { title: 'Hoover (done?)' });
+    await fake.as(S, 'DELETE', `lists/${samList}/tasks/${id('Laundry')}`);
+    await fake.as(S, 'PATCH', `lists/${samList}/tasks/${id('Windows')}`, { status: 'needsAction' });
+    const party = await fake.as(S, 'POST', `lists/${samList}/tasks`, { title: 'Party' });
+    await fake.as(S, 'POST', `lists/${samList}/tasks?parent=${party.id}`, { title: 'Cake' });
+    await fake.as(S, 'POST', `lists/${samList}/tasks/${id('Plates')}/move`); // out of Dishes, to the top
+    await fake.as(S, 'PATCH', `users/@me/lists/${samList}`, { title: 'Mine now' });
+    await sync(SAM);
+    assertEquals([fake.view(S, samList), fake.account(S).get(samList)!.title], [all, 'Rota (view only)']);
+    assertEquals([await hubView(list), await bySam(), await sql(`select title from public.lists where id = '${list}'`)], [all, '0', 'Rota']);
+    assertEquals([await writes(ALEX), await writes(SAM)], [0, 0]);
+  });
+
+  await t.step('everyone else\'s changes reach them', async () => {
+    await as(ALEX, `update public.tasks set title = 'Bins out' where list_id = '${list}' and title = 'Bins'`);
+    await as(ALEX, `update public.tasks set deleted_at = now() where list_id = '${list}' and title = 'Laundry'`);
+    await as(ALEX, `update public.lists set title = 'Chores' where id = '${list}'`);
+    await sync(SAM);
+    assertEquals([fake.view(S, samList), fake.account(S).get(samList)!.title], [['Bins out', 'Dishes', '  Plates', 'Hoover', 'x Windows'], 'Chores (view only)']);
+  });
+
+  await t.step('made an editor: the name\'s as everyone\'s, and changes go both ways, though not those made as a viewer', async () => {
+    await fake.as(S, 'PATCH', `lists/${samList}/tasks/${id('Hoover')}`, { title: 'Hoover now' });
+    await role(SAM, 'editor');
+    await sync(SAM);
+    assertEquals([fake.view(S, samList), fake.account(S).get(samList)!.title], [['Bins out', 'Dishes', '  Plates', 'Hoover', 'x Windows'], 'Chores']);
+    assertEquals([(await copyOf(list, SAM)).view_only, await bySam()], [false, '0']);
+    await fake.as(S, 'PATCH', `lists/${samList}/tasks/${id('Hoover')}`, { title: 'Hoover the rug' });
+    await fake.as(S, 'PATCH', `users/@me/lists/${samList}`, { title: 'Chores rota' });
+    await sync(SAM);
+    await sync(ALEX);
+    assertEquals([await hubView(list), await sql(`select title from public.lists where id = '${list}'`), fake.view(A, rota.id)[3]], [
+      ['Bins out', 'Dishes', '  Plates', 'Hoover the rug', 'x Windows'], 'Chores rota', 'Hoover the rug']);
+  });
+
+  await t.step('made a viewer while a sync of theirs is under way: it starts again, one way, and their change is put back', async () => {
+    await fake.as(S, 'PATCH', `lists/${samList}/tasks/${id('Dishes')}`, { title: 'Dishes and pans' });
+    let switched = false;
+    d.google = async (method, path, token, body) => {
+      if (!switched && /showHidden=true/.test(path)) { // reading Sam's changes, as an editor
+        switched = true;
+        await role(SAM, 'viewer');
+      }
+      return await fake.google(method, path, token, body);
+    };
+    await sync(SAM);
+    d.google = fake.google;
+    assertEquals(switched, true);
+    assertEquals([await hubView(list), fake.view(S, samList)[1], fake.account(S).get(samList)!.title], [
+      ['Bins out', 'Dishes', '  Plates', 'Hoover the rug', 'x Windows'], 'Dishes', 'Chores rota (view only)']);
+    assertEquals((await copyOf(list, SAM)).view_only, true);
+  });
+
+  await t.step('deleting it in Google takes it out of their Google Tasks, as for anyone, and it can be added back', async () => {
+    await fake.as(S, 'DELETE', `users/@me/lists/${samList}`);
+    assertEquals((await syncMine(d, list, SAM))!.state, 'off');
+    assertEquals((await copyOf(list, SAM)).wanted, false);
+    await as(SAM, `select public.add_back('${list}')`);
+    samList = (await sync(SAM)).tasklist!;
+    assertEquals([fake.view(S, samList), fake.account(S).get(samList)!.title], [['Bins out', 'Dishes', '  Plates', 'Hoover the rug', 'x Windows'], 'Chores rota (view only)']);
+  });
+
+  await reset();
 });
 
 Deno.test('a very long shared list', async (t) => {
