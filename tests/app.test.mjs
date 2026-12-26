@@ -2540,6 +2540,17 @@ check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFo
   check('from Assigned to me, swiping left goes to the first list, which comes in as it will be', [outOf, await view()],
     [[[l1[1], [l1[0]], tasksThen], true], [false, ['L1'], l1[1], l1[0]]]);
   check('...and nothing’s left of the copy', await js(`[$('#cards .page-copy').length, $('body').hasClass('swiping')]`), [0, false]);
+  // Under its last task, down to the bottom of the screen, is the page too, as in Google's
+  // app: a swipe there goes to another list, and a page that fits still doesn't scroll
+  await swipeAcross(200);
+  const under = await js(`(function() {
+    var last = pageNow().last()[0].getBoundingClientRect().bottom, y = Math.round((last + innerHeight) / 2), hit = document.elementFromPoint(195, y);
+    return [y, y > last + 40, $(hit).closest('#cards .card, #none-assigned').length, $(hit).is('body > main, #cards'),
+      Math.round($('body > main')[0].getBoundingClientRect().bottom) >= innerHeight, document.documentElement.scrollHeight <= innerHeight];
+  })()`);
+  check('on Assigned to me, the page goes on under its tasks, to the bottom of the screen, and doesn’t scroll', [(await view())[0], ...under.slice(1)], [true, true, 0, true, true, true]);
+  await swipeAcross(-200, 0, { at: under[0] });
+  check('...and a swipe under its tasks goes to the first list', [await view(), await js(`$('body').hasClass('swiping')`)], [[false, ['L1'], l1[1], l1[0]], false]);
   // + tapped as it settles on Assigned to me, which has none: the tap goes with it, rather
   // than on to whatever was under it
   const fab = await box(`$('#fab')[0]`);
