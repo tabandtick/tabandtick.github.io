@@ -92,6 +92,15 @@ Deno.test('what the widget is told when it can’t', async () => {
   assertEquals(await why(widgetLists(d)), 'google');
 });
 
+Deno.test('a shared list you can only view is shown, but its tasks can’t be ticked', async () => {
+  const { fake, token, d, shop, milk, woken } = await account();
+  const viewing: Deps = { ...d, viewOnly: (list) => Promise.resolve(list === 'hub-shop') };
+  assertEquals(titles(await widgetList(viewing, shop.id, null))[0], 'Milk');
+  const why = async (work: Promise<unknown>) => (await assertRejects(() => work, WidgetError)).why;
+  assertEquals(await why(widgetTick(viewing, shop.id, milk.id, true)), 'view');
+  assertEquals([fake.find(token, shop.id, 'Milk').status, woken], ['needsAction', []]);
+});
+
 Deno.test('a token kept that’s since been revoked is renewed', async () => {
   const { fake, d, shop } = await account();
   let token = 'tok-g-old';
@@ -146,4 +155,19 @@ Deno.test('a shared list’s task ticked: your copy is marked as changed, then t
     wake: (l: string[]) => { steps.push([l, db.rows.google_copies.map((c) => c.dirty)]); return Promise.resolve(); } };
   assertEquals(await widgetRequest(db.client, s, APP_KEY, 'POST', new URLSearchParams(), { list: shop.id, task: milk.id, done: true }), { status: 200, body: { ok: true } });
   assertEquals(steps, [[['hub-shop'], [true, false]]]);
+});
+
+Deno.test('the server asks whether you can only view the list, and says so to the widget', async () => {
+  const { fake, shop, milk, token } = await account();
+  const db = await database();
+  db.rows.google_copies = [{ list_id: 'hub-shop', user_id: 'u1', tasklist: shop.id, wanted: true, dirty: false }];
+  db.rows.list_members = [{ list_id: 'hub-shop', user_id: 'u1', role: 'viewer' }];
+  const s = { google: fake.google, token: () => Promise.resolve('tok-g-alex'), wake: () => Promise.resolve(), later: () => {} };
+  const tick = () => widgetRequest(db.client, s, APP_KEY, 'POST', new URLSearchParams(), { list: shop.id, task: milk.id, done: true });
+  assertEquals(await tick(), { status: 403, body: { error: 'view' } }); // the widget shows it again, as when any tick fails
+  assertEquals(fake.find(token, shop.id, 'Milk').status, 'needsAction');
+  db.rows.list_members[0].role = 'editor';
+  assertEquals(await tick(), { status: 200, body: { ok: true } });
+  db.failing.add('list_members');
+  await assertRejects(() => tick(), Error, 'no answer'); // not knowing isn't a yes: busy (functions/widget)
 });
