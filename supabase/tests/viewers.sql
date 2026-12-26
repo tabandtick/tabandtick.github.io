@@ -91,7 +91,7 @@ select pg_temp.refused($$update public.tasks set assignee = 'f0000000-0000-0000-
 select pg_temp.refused($$update public.lists set title = 'Kit''s'$$, 'Kit can''t rename the list');
 select pg_temp.refused($$delete from public.lists$$, 'Kit can''t delete the list');
 select pg_temp.refused($$insert into public.list_members (list_id, email, role) values ('f1000000-0000-0000-0000-000000000001', 'pat@viewers.example', 'viewer')$$, 'Kit can''t invite anyone');
-select pg_temp.refused($$select public.set_role('f1000000-0000-0000-0000-000000000001', 'kit@viewers.example', 'editor')$$, 'Kit can''t make himself an editor');
+select pg_temp.refused($$select public.set_role('f1000000-0000-0000-0000-000000000001', 'kit@viewers.example', 'editor')$$, 'Kit can''t make themself an editor');
 select pg_temp.refused($$delete from public.list_members where email = 'sam@viewers.example'$$, 'Kit can''t remove Sam');
 reset role;
 select pg_temp.check((select string_agg(title || ' ' || status, ', ' order by id) from public.tasks where list_id = 'f1000000-0000-0000-0000-000000000001') = 'Bins needsAction, Dishes needsAction'
@@ -114,14 +114,14 @@ update public.tasks set assignee = 'f0000000-0000-0000-0000-000000000002' where 
 select pg_temp.check((select count(*) from public.tasks where assignee = 'f0000000-0000-0000-0000-000000000002') = 2, 'Alex gives Bins and Dishes (done) to Sam');
 reset role;
 
--- Sam's Google list, and his own times for its tasks and another's (as the sync and the app would have them)
+-- Sam's Google list, and their own times for its tasks and another's (as the sync and the app would have them)
 update public.google_copies set tasklist = case user_id when 'f0000000-0000-0000-0000-000000000002' then 'gl-v-sam' when 'f0000000-0000-0000-0000-000000000003' then 'gl-v-kit' else 'gl-v-alex' end,
   dirty = false where list_id = 'f1000000-0000-0000-0000-000000000001';
 insert into public.task_reminders (user_id, tasklist, task, at_minute) values
   ('f0000000-0000-0000-0000-000000000002', 'gl-v-sam', 'gs-r1', 600),
   ('f0000000-0000-0000-0000-000000000002', 'gl-v-sams-own', 'gs-own', 600);
 
--- Alex makes Sam a viewer: his open task goes back to nobody in the same step, and his Google list follows
+-- Alex makes Sam a viewer: their open task goes back to nobody in the same step, and their Google list follows
 select pg_temp.be('alex');
 select public.set_role('f1000000-0000-0000-0000-000000000001', 'Sam@Viewers.example', 'viewer');
 select pg_temp.check((select role from public.list_members where email = 'sam@viewers.example') = 'viewer', 'Alex makes Sam a viewer');
@@ -130,7 +130,7 @@ select pg_temp.check((select assignee from public.tasks where id = 'r2') = 'f000
 reset role;
 select pg_temp.check((select dirty from public.google_copies where user_id = 'f0000000-0000-0000-0000-000000000002' and list_id = 'f1000000-0000-0000-0000-000000000001'), 'Sam''s Google list is to be synced, now one way');
 select pg_temp.check(not (select bool_or(dirty) from public.google_copies where user_id <> 'f0000000-0000-0000-0000-000000000002' and list_id = 'f1000000-0000-0000-0000-000000000001'), 'nobody else''s');
-select pg_temp.check((select string_agg(task, ',') from public.task_reminders where user_id = 'f0000000-0000-0000-0000-000000000002') = 'gs-own', 'his own time for Bins goes, but not one for a task of his own');
+select pg_temp.check((select string_agg(task, ',') from public.task_reminders where user_id = 'f0000000-0000-0000-0000-000000000002') = 'gs-own', 'their own time for Bins goes, but not one for a task of their own');
 select pg_temp.be('sam');
 select pg_temp.refused($$update public.tasks set title = 'Changed'$$, 'and Sam can''t change it now');
 select pg_temp.refused($$insert into public.list_members (list_id, email) values ('f1000000-0000-0000-0000-000000000001', 'eve@viewers.example')$$, 'nor invite anyone');
@@ -159,18 +159,18 @@ select set_config('request.jwt.claims', '', true);
 select pg_temp.fails($$select * from public.apply_copy_changes('f1000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000003', '[{"id":"r1","title":"Kit''s change","position":"5"}]')$$,
   'PT403', 'the sync can''t save a change from Kit''s Google list (it starts again, one way)');
 select pg_temp.fails($$select public.rename_from_copy('f1000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000003', 'Kit''s')$$,
-  'PT403', 'nor his name for it');
+  'PT403', 'nor their name for it');
 select pg_temp.check((select count(*) from public.apply_copy_changes('f1000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000002', '[{"id":"r1","title":"Bins out tonight","position":"5"}]')) = 1,
   'it saves one from Sam''s, an editor''s, as before');
 select pg_temp.check((select title from public.tasks where id = 'r1') = 'Bins out tonight', '...which has it');
 select public.rename_from_copy('f1000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000002', 'Rota for all');
-select pg_temp.check((select title from public.lists where id = 'f1000000-0000-0000-0000-000000000001') = 'Rota for all', '...and his name for it');
+select pg_temp.check((select title from public.lists where id = 'f1000000-0000-0000-0000-000000000001') = 'Rota for all', '...and their name for it');
 select pg_temp.check(not has_function_privilege('authenticated', 'public.apply_copy_changes(uuid, uuid, jsonb)', 'execute')
   and not has_function_privilege('authenticated', 'public.rename_from_copy(uuid, uuid, text)', 'execute')
   and not has_function_privilege('authenticated', 'public.assigned_elsewhere(text)', 'execute')
   and has_function_privilege('service_role', 'public.assigned_elsewhere(text)', 'execute'), 'and those are still the server''s alone');
 
--- ---- Reminders: Kit isn't reminded of Rota's tasks, which he can't tick off; Sam is
+-- ---- Reminders: Kit isn't reminded of Rota's tasks, which they can't tick off; Sam is
 insert into public.google_copy_tasks (list_id, user_id, task_id, google_id, base) values
   ('f1000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000003', 'r1', 'gk-r1', '{}'),
   ('f1000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000002', 'r1', 'gs-r1', '{}');
@@ -189,6 +189,6 @@ select pg_temp.be('kit');
 delete from public.list_members where user_id = 'f0000000-0000-0000-0000-000000000003';
 select pg_temp.check((select count(*) from public.tasks) = 0, 'Kit leaves, and sees nothing of it');
 reset role;
-select pg_temp.check((select count(*) from public.google_copies_to_remove where tasklist = 'gl-v-kit') = 1, '...and his Google list is deleted at the next sync');
+select pg_temp.check((select count(*) from public.google_copies_to_remove where tasklist = 'gl-v-kit') = 1, '...and their Google list is deleted at the next sync');
 
 rollback;
