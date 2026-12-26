@@ -2552,10 +2552,21 @@ dialog input:focus {
     content: '';
   }
 
-  /* Room under the last task for the button. Swiping sideways goes to another list, so
-     the browser keeps only up and down, and zooming. */
+  /* Room under the last task for the button */
   .signed-in #cards {
     padding-bottom: 88px;
+  }
+
+  /* As in Google's app, the list's page goes down to the bottom of the screen, so a swipe
+     under its last task goes to another list too: --main-top is how far down it starts (see
+     the swipes in script.js), and its room at the end is inside it. Swiping sideways goes to
+     another list, so the browser keeps only up and down, and zooming. */
+  .signed-in main {
+    box-sizing: border-box;
+    min-height: calc(100vh - var(--main-top, 100vh));
+    min-height: calc(100svh - var(--main-top, 100svh));
+    margin-bottom: 0;
+    padding-bottom: 100px;
     touch-action: pan-y pinch-zoom;
   }
 

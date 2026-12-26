@@ -1709,12 +1709,20 @@ $(document).ready(function() {
 	}, { passive: false });
 
 	// On a phone, a swipe sideways across the list goes to the next list or the one
-	// before (see startSwipe). Touch events, as they come even while the page scrolls.
-	// Not while a task is held, dragged or picked, nor in the text being typed; a move
-	// that's more up and down than across scrolls the page instead.
+	// before (see startSwipe): anywhere on its page, under its last task too, as the page
+	// goes down to the bottom of the screen (see main in style.css, from --main-top, which
+	// is kept to where it starts as what's above it changes). Touch events, as they come
+	// even while the page scrolls. Not while a task is held, dragged or picked, nor in the
+	// text being typed; a move that's more up and down than across scrolls the page instead.
 	var phone = window.matchMedia('(max-width: 600px)'), swipe = null;
-	var cards = document.getElementById('cards');
-	cards.addEventListener('touchstart', function(event) {
+	var area = document.querySelector('body > main');
+	if (window.ResizeObserver) {
+		var starts = new ResizeObserver(function() {
+			document.documentElement.style.setProperty('--main-top', (area.getBoundingClientRect().top + window.scrollY) + 'px');
+		});
+		['home', 'header', 'list-tabs'].forEach(function(id) { starts.observe(document.getElementById(id)); });
+	}
+	area.addEventListener('touchstart', function(event) {
 		if (settling) settling(); // the last one, at once
 		if (swipe && swipe.cur) { // one under way: back, for a second finger, or if its end never came
 			settleSwipe(swipe, false);
@@ -1723,7 +1731,7 @@ $(document).ready(function() {
 		var t = event.touches[0], typing = $(event.target).closest('input:not([type=checkbox]), textarea').is(document.activeElement);
 		swipe = event.touches.length === 1 && phone.matches && !typing && !taskPage.shown() ? { x: t.clientX, y: t.clientY, at: event.timeStamp, v: 0 } : null;
 	}, { passive: true });
-	cards.addEventListener('touchmove', function(event) {
+	area.addEventListener('touchmove', function(event) {
 		var s = swipe;
 		if (!s) return;
 		var t = event.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
@@ -1749,8 +1757,8 @@ $(document).ready(function() {
 		var go = event.type === 'touchend' && !!s.next && along > 30 && (fast > 0.3 || (along > s.width / 3 && fast > -0.3));
 		settleSwipe(s, go);
 	}
-	cards.addEventListener('touchend', letGoSwipe, { passive: true });
-	cards.addEventListener('touchcancel', letGoSwipe, { passive: true });
+	area.addEventListener('touchend', letGoSwipe, { passive: true });
+	area.addEventListener('touchcancel', letGoSwipe, { passive: true });
 	// A tap or key while one settles (+, Create, a tab) ends it at once, to act on the list it ends on.
 	// Not a key on a tab, as that would make the tabs again under it (settleSwipe leaves a tab chosen meanwhile).
 	// If what was tapped goes as it ends (+, on Assigned to me), the tap's click is let go:

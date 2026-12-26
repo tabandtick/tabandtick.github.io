@@ -69,7 +69,11 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
         return !!b && !!f && !!m && b.top >= 0 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.height + 1;
       })(),
-      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]'), plus: spot('#fab'), save: spot('.panel-save') },
+      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]'), plus: spot('#fab'), save: spot('.panel-save'),
+        under: (function() { // halfway down from the list's last task to the bottom of the screen
+          var r = $('.card.current')[0]?.getBoundingClientRect();
+          return r && r.bottom < innerHeight - 100 ? Math.round(innerWidth / 2) + ' ' + Math.round((r.bottom + innerHeight) / 2) : '';
+        })() },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
     });
     if (now !== said) tell('page', said = now);
@@ -168,6 +172,7 @@ check('holding a task picks it, and doesn’t open it', [task('task-held'), step
 const added = step => [steps[step]?.task, steps[step]?.typing, steps[step]?.panel];
 check('+ opens a panel on top of the keyboard, where Enter goes on to another', added('new-task'), ['Jam', true, true]);
 check('...and Save puts them at the top of the list', [added('new-saved'), steps['new-saved']?.firsts], [['', false, null], ['Tea', 'Jam']]);
+check('a swipe under a list’s last task goes to the list before, as one across it does', [!!steps['new-saved']?.spots?.under, at('swiped-under')], [true, ['L2 L1 L4 L5* L3', false, false]]);
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');

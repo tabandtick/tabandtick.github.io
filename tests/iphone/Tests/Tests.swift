@@ -118,5 +118,10 @@ final class Taps: XCTestCase {
     step("new-task")
     spot("save").tap()
     step("new-saved")
+
+    // Under the list's last task, a swipe still goes to another list
+    let under = spot("under")
+    under.press(forDuration: 0.02, thenDragTo: under.withOffset(CGVector(dx: 220, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+    step("swiped-under")
   }
 }
