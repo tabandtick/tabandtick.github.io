@@ -802,6 +802,9 @@ var shared = (function() {
   function heardLive(f, message) {
     var shown = visibleId(f.id), by = message.by;
     if (isCloud(shown) || !f.googleIds || !by || by === me || !window.heardTask) return;
+    // Not from someone who can only view it, whose page is from before there were viewers:
+    // what they changed in their Google list is put back, and reaches no one
+    if (f.people && f.people[by] && f.people[by].role === 'reader') return;
     var ref = rowRef(f, by, message.ref), change = message.change || {};
     var parent = message.parent ? rowRef(f, by, message.parent) : null, previous = message.previous ? rowRef(f, by, message.previous) : null;
     if (!ref || parent === undefined || previous === undefined) return; // not here yet: the sync brings it
