@@ -204,8 +204,8 @@ export async function sendTimed(d: Deps): Promise<{ sent: number; devices: numbe
 }
 
 // The same short name for the same thing (FNV-1a), for a push's tag: push services keep
-// tags short (a browser's Topic is at most 32 letters)
-function short(s: string): string {
+// tags short (a browser's Topic is at most 32 letters). invites.ts uses it too.
+export function short(s: string): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
   return h.toString(16).padStart(8, '0');
@@ -291,7 +291,10 @@ async function read(d: Deps, sub: string, day: string): Promise<DueTask[] | null
 //   { assigned: true|false }   whether to be told when someone assigns you a task, apart
 //                              from reminders (…_assign_notices_switch.sql); a page from
 //                              before it doesn't send it, and changes nothing of it
-// Each answers { on, at, assigned, allowed }: allowed is whether the server has the
+//   { shared: true|false }     whether to be told when someone shares a list with you
+//                              (…_share_notices.sql: only on phones and browsers; the
+//                              email to your address goes whatever this is), likewise
+// Each answers { on, at, assigned, shared, allowed }: allowed is whether the server has the
 // account's permission to read its tasks, without which it can't know what's due.
 // (Being told needs no such permission, nor a phone or browser of its own: it goes to
 // those that take reminders.)
@@ -337,22 +340,27 @@ export async function reminderRequest(db: SupabaseClient, user: string, body: an
     const { error } = await db.from('reminder_devices').delete().eq('user_id', user).eq('kind', kind).eq('address', address);
     if (error) throw error;
   }
-  if (body.on !== undefined || body.at !== undefined || body.assigned !== undefined) {
+  if (body.on !== undefined || body.at !== undefined || body.assigned !== undefined || body.shared !== undefined) {
     if ((body.on !== undefined && typeof body.on !== 'boolean') ||
       (body.at !== undefined && !(Number.isInteger(body.at) && body.at >= 0 && body.at < 1440)) ||
-      (body.assigned !== undefined && typeof body.assigned !== 'boolean')) return fail(400, 'asked');
+      (body.assigned !== undefined && typeof body.assigned !== 'boolean') ||
+      (body.shared !== undefined && typeof body.shared !== 'boolean')) return fail(400, 'asked');
     const change: Record<string, unknown> = { user_id: user, updated_at: new Date().toISOString() };
     if (body.on !== undefined) change.turned_on = body.on;
     if (body.at !== undefined) change.at_minute = body.at;
     if (body.assigned !== undefined) change.tell_assigned = body.assigned;
+    if (body.shared !== undefined) change.tell_shared = body.shared;
     const { error } = await db.from('reminder_settings').upsert(change, { onConflict: 'user_id' });
     if (error) throw error;
   }
-  const { data, error } = await db.from('reminder_settings').select('turned_on, at_minute, tell_assigned').eq('user_id', user).maybeSingle();
+  const { data, error } = await db.from('reminder_settings').select('turned_on, at_minute, tell_assigned, tell_shared').eq('user_id', user).maybeSingle();
   if (error) throw error;
   // Whether the server can read the account's tasks, to know what's due
   const { data: sub } = await db.rpc('google_sub_of', { u: user });
   const kept = sub ? await db.from('google_tokens').select('google_sub').eq('google_sub', sub).maybeSingle() : { data: null, error: null };
   if (kept.error) throw kept.error;
-  return { status: 200, body: { on: data ? data.turned_on : true, at: data ? data.at_minute : 540, assigned: data ? data.tell_assigned : true, allowed: !!kept.data } };
+  return { status: 200, body: {
+    on: data ? data.turned_on : true, at: data ? data.at_minute : 540, assigned: data ? data.tell_assigned : true, shared: data ? data.tell_shared : true,
+    allowed: !!kept.data,
+  } };
 }

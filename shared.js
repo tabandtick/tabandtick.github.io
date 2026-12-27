@@ -1368,16 +1368,19 @@ var shared = (function() {
   }
 
   // Adds their email, as an editor or a viewer. They see the list when they next open
-  // Tab & Tick with it. Someone in it already keeps their role, unless you're its owner:
-  // then it's the one chosen, as in Google Docs.
-  function invite(listId, email, role, done, failed) {
+  // Tab & Tick with it, and are emailed and notified, unless quiet (Notify people
+  // unticked: see …_share_notices.sql). Someone in it already keeps their role, unless
+  // you're its owner: then it's the one chosen, as in Google Docs. done(added): whether
+  // they're new to it (only then are they told).
+  function invite(listId, email, role, done, failed, quiet) {
     if (!client()) return later(failed, 401);
     role = role === 'viewer' ? 'viewer' : 'editor';
-    var hub = hubOf(listId);
-    answer(db.from('list_members').insert({ list_id: hub, email: email.toLowerCase(), role: role }), function() { told(); done(); }, function(status, code) {
+    var hub = hubOf(listId), row = { list_id: hub, email: email.toLowerCase(), role: role };
+    if (quiet) row.notify = false; // only said when unticked: ticked is the server's own default
+    answer(db.from('list_members').insert(row), function() { told(); done(true); }, function(status, code) {
       if (code !== '23505') return failed(status);
-      if (roles[hub] !== 'owner') return done(); // invited already
-      setRole(listId, email, role, done, function() { done(); });
+      if (roles[hub] !== 'owner') return done(false); // invited already
+      setRole(listId, email, role, function() { done(false); }, function() { done(false); });
     });
     function told() { var f = known[hub]; if (f) sayPeople(f); }
   }

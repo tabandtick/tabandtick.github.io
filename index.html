@@ -266,6 +266,8 @@
           </select>
           <button type="submit">Share</button>
         </div>
+        <!-- An email to them, and a notification if they use Tab & Tick, as in Google Docs -->
+        <label class="share-notify"><input type="checkbox" checked> Notify people</label>
         <ul class="people" aria-label="People with access"></ul>
         <div class="buttons">
           <button type="button" class="copy-link">Copy link</button>
@@ -300,6 +302,9 @@
       </p>
       <p class="reminders-told" hidden>
         <label><input type="checkbox" class="reminders-assigned"> Tell me when someone assigns me a task</label>
+      </p>
+      <p class="reminders-shares" hidden>
+        <label><input type="checkbox" class="reminders-shared"> Tell me when someone shares a list with me</label>
       </p>
       <p class="reminders-here" role="status"><span></span> <button type="button" class="link"></button></p>
       <div class="buttons"><button type="button" class="close">Done</button></div>

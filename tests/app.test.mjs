@@ -1151,6 +1151,27 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await wait(100);
   check('...where Turn on turns reminders on, as being told isn’t shown', [(await js('told')).map(t => Object.keys(t[1]).join()), await js('subscribed'), (await dialogNow())[1]],
     [['on,at', 'device'], ['65 true'], true]);
+
+  // Being told when someone shares a list with you (…_share_notices.sql): a switch of its own
+  // too, shown once the server has one, in shared lists or not
+  const sharesNow = () => js(`[$('#reminders .reminders-shares').is(':visible'), $('#reminders .reminders-shared').prop('checked')]`);
+  await reopen();
+  check('with a server from before that switch, none shown for lists shared with you', (await sharesNow())[0], false);
+  await reopen(`serverSays = { on: true, at: 450, assigned: true, shared: true, allowed: true }`);
+  check('...with one: being told when someone shares a list with you, on to start, out of shared lists too', await sharesNow(), [true, true]);
+  check('...with its own label', await js(`$('#reminders .reminders-shared').closest('label').text().trim()`), 'Tell me when someone shares a list with me');
+  await js(`told = []; serverSays = { on: true, at: 450, assigned: true, shared: false, allowed: true }; true`);
+  await click(...(await box(`$('#reminders .reminders-shared')[0]`)).slice(0, 2));
+  await wait(50);
+  check('turned off, for the account, and reminders stay as they were', [await js('told'), await sharesNow(), (await dialogNow()).slice(1, 3)],
+    [[[ME, { shared: false }]], [true, false], [true, '07:30']]);
+  await js(`told = []; serverSays = { on: false, at: 450, assigned: true, shared: true, allowed: true }; $('#reminders .reminders-shared').prop('checked', true).trigger('change'); true`);
+  await wait(50);
+  check('...on again (with reminders turned off elsewhere)', [await js('told'), await sharesNow(), (await dialogNow())[1]], [[[ME, { shared: true }]], [true, true], false]);
+  await js(`$('#reminders')[0].close(); permission = 'default'; subscribed = []; localStorage.removeItem('tabandtick-reminders-asked'); hideMessage(); told = []; reminders.start(); true`);
+  await wait(100);
+  check('...a browser never asked, out of shared lists, with only that on, is asked about it', await js(`[$('#message span').text(), $('#message button').text()]`),
+    ['Get a notification when someone shares a list with you?', 'Turn on']);
   await js(`anyShared = anySharedWas; hideMessage(); serverSays = { on: true, at: 450, allowed: true }; true`);
 
   await js(`permission = 'denied'; $('#reminders')[0].close(); reminders.show(); true`);

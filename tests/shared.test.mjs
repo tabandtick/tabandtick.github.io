@@ -197,9 +197,11 @@ listId = sql(`select id from public.lists`);
 const alexShop = (await inGoogle('alex', 'Shopping')).id;
 check('it’s a list in Alex’s Google Tasks, shared on the server, shown once', [sql(`select title from public.lists`), !!alexShop, await sidebar(alex)], ['Shopping', true, 'My Tasks, Shopping']);
 check('the server knows it’s Alex’s Google list', sql(`select tasklist from public.google_copies where user_id = '${ids.alex}'`), alexShop);
-check('the share dialog opens, saying to send the link, and that it’s in Google Tasks', await alex.js(`[$('#share')[0].open, $('#share .share-note').text(), $('#share .copy-state span').text()]`),
-  [true, 'People you add can see it, and editors can change it too, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.',
+check('the share dialog opens, saying who can do what, and that it’s in Google Tasks', await alex.js(`[$('#share')[0].open, $('#share .share-note').text(), $('#share .copy-state span').text()]`),
+  [true, 'People you add can see it, and editors can change it too, in Tab & Tick and in their Google Tasks, once they log in with that Google account.',
     'It’s in your Google Tasks too, kept up to date.']);
+check('...with Notify people ticked, as in Google Docs', await alex.js(`[$('#share .share-notify').is(':visible'), $('#share .share-notify input').prop('checked'), $('#share .share-notify').text().trim()]`),
+  [true, true, 'Notify people']);
 check('...and that someone added is an editor, unless Alex chooses Viewer', await alex.js(`[$('#share .share-role').val(), $('#share .share-role option').map(function() { return $(this).text(); }).get()]`), ['editor', ['Editor', 'Viewer']]);
 await wait(300);
 check('it lists Alex as the owner', await alex.js(`$('#share .people li').map(function() { return $(this).text(); }).get()`), ['AAlexalex@example.comOwner']);
@@ -209,7 +211,10 @@ await alex.js(`$('#share form')[0].requestSubmit(); true`);
 await wait(600);
 await eventually('Sam is invited, and shown as not having opened it yet', () => alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
   ['Alex / alex@example.com', 'sam@example.com / Hasn’t opened it yet']);
-check('Alex is offered the link to send', await alex.js(`[$('#message span').text(), $('#message button').text()]`), ['Shared with Sam@Example.com. Send them the link so they know.', 'Copy link']);
+check('Alex is told Sam will get an email, and offered the link all the same', await alex.js(`[$('#message span').text(), $('#message button').text()]`),
+  ['Shared with Sam@Example.com. They’ll get an email, and a notification if they use Tab & Tick.', 'Copy link']);
+check('...as the server is to tell Sam (…_share_notices.sql)', [sql(`select notify from public.list_members where list_id = '${listId}' and email = 'sam@example.com'`),
+  sql(`select count(*) from public.share_notices where list_id = '${listId}' and email = 'sam@example.com' and by_user = '${ids.alex}'`)], ['t', '1']);
 check('the link is to the list, at /join/ (which opens the phone apps)', await alex.js(`shared.link('${alexShop}')`), base + 'join/#list=' + listId);
 await shot(alex, 'cloud-share');
 await alex.js(`$('#share .close').click(); true`);
@@ -225,6 +230,9 @@ await eventually('Alex’s tasks go to Google, and the server', async () => [(aw
 const eve = await person('eve', '#list=' + listId);
 check('Eve is told it isn’t shared with her', await eve.js(`$('#dialog')[0].open && $('#dialog h2').text()`), 'This list isn’t shared with eve@example.com');
 check('and sees nothing of it', [await sidebar(eve), await eve.js(`shared.lists().length`), await inGoogle('eve', 'Shopping')], ['My Tasks', 0, null]);
+await eve.js(`$('#dialog')[0].close(); openFromWidget({ list: 'cloud:${listId}' }); true`);
+await eventually('...as she is if she taps a notification of it, as if it were hers', () => eve.js(`$('#dialog')[0].open && $('#dialog h2').text()`), 'This list isn’t shared with eve@example.com');
+await eve.js(`$('#dialog')[0].close(); true`);
 
 // ---- Sam opens the link. The server hasn't Sam's permission to reach Sam's Google
 // Tasks yet: the list shows from the server until Sam allows it.
@@ -584,9 +592,27 @@ await alex.type('kit@example.com');
 await alex.js(`$('#share form')[0].requestSubmit(); true`);
 await eventually('Alex invites Kit to view only: the server has Kit as a viewer', () => roleOf('kit@example.com'), 'viewer');
 await eventually('...as the dialog says', peopleNow, ['Alex / Owner', 'Sam / editor', 'kit@example.com / viewer']);
-check('...and the message', await alex.js(`$('#message span').text()`), 'Shared with kit@example.com, to view only. Send them the link so they know.');
+check('...and the message', await alex.js(`$('#message span').text()`), 'Shared with kit@example.com, to view only. They’ll get an email, and a notification if they use Tab & Tick.');
 await alex.js(`$('#share .people li').eq(2).find('.role-pick').val('remove').trigger('change'); true`);
 await eventually('Remove access takes Kit out', () => roleOf('kit@example.com'), '');
+check('...and Kit isn’t told, if that’s not been sent yet', sql(`select count(*) from public.share_notices where email = 'kit@example.com'`), '0');
+// Notify people unticked: nobody's told, so Alex is to send the link
+await alex.js(`hideMessage(); $('#share .share-role').val('editor'); $('#share .share-notify input').prop('checked', false); $('#share input[type=email]').focus(); true`);
+await alex.type('pat@example.com');
+await alex.js(`$('#share form')[0].requestSubmit(); true`);
+await eventually('Alex invites Pat with Notify people unticked: the server isn’t to tell Pat', () => [roleOf('pat@example.com'),
+  sql(`select notify::text from public.list_members where list_id = '${listId}' and email = 'pat@example.com'`), sql(`select count(*) from public.share_notices where email = 'pat@example.com'`)],
+  ['editor', 'false', '0']);
+check('...and Alex is to send the link', await alex.js(`[$('#message span').text(), $('#message button').text()]`), ['Shared with pat@example.com. Send them the link so they know.', 'Copy link']);
+await alex.js(`hideMessage(); $('#share .share-notify input').prop('checked', true); true`);
+await alex.js(`$('#share input[type=email]').focus(); true`);
+await alex.type('pat@example.com');
+await alex.js(`$('#share form')[0].requestSubmit(); true`);
+await eventually('Pat added again: not a new invite, so not told (the message says to send the link)', () => alex.js(`$('#message span').text()`), 'Shared with pat@example.com. Send them the link so they know.');
+check('...and still not to be told', sql(`select count(*) from public.share_notices where email = 'pat@example.com'`), '0');
+await eventually('(the share dialog lists Pat)', peopleNow, ['Alex / Owner', 'Sam / editor', 'pat@example.com / editor']);
+await alex.js(`$('#share .people li').eq(2).find('.role-pick').val('remove').trigger('change'); true`);
+await eventually('Remove access takes Pat out', () => roleOf('pat@example.com'), '');
 
 // Sam has a task, and is made a viewer: it's no one's then, and Sam's page shows the list
 // as one Sam can only view
@@ -695,6 +721,15 @@ check('(a device with another order shows that)', await sidebar(alex), 'My Tasks
 await alex.js(`syncListOrder(); true`);
 await eventually('...and takes the order from the server', async () => [await sidebar(alex), await alex.js(`listOrder().join(' ')`)], ['Garden, My Tasks', put]);
 check('nobody else’s order is there', [await sam.js(`new Promise(function(r) { shared.listOrder(r, r); })`), sql(`select count(*) from public.list_orders`)], [null, '1']);
+
+// A notification that Alex shared Garden with Eve, tapped: Eve joins it, and it opens
+const gardenHub = sql(`select id from public.lists where title = 'Garden'`);
+sql(`insert into public.list_members (list_id, email, invited_by) values ('${gardenHub}', 'eve@example.com', '${ids.alex}')`);
+check('(Eve is to be told)', sql(`select count(*) from public.share_notices where list_id = '${gardenHub}' and email = 'eve@example.com'`), '1');
+await eve.js(`hideMessage(); openFromWidget({ list: 'cloud:${gardenHub}' }); true`);
+await eventually('Eve taps the notification: she joins Garden, and it opens', async () => [(await sidebar(eve)).split(', ').sort().join(', '), await eve.js(`linkToOpen`),
+  await eve.js(`$('#dialog')[0].open`), sql(`select count(*) from public.list_members where list_id = '${gardenHub}' and email = 'eve@example.com' and user_id = '${ids.eve}'`)],
+  ['Garden, My Tasks', null, false, '1'], 10000);
 
 check('no errors in any page', [...alex.errors, ...sam.errors, ...eve.errors], []);
 sql(`delete from public.lists; delete from auth.users where email like '%@example.com';`);
