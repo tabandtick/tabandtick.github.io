@@ -614,6 +614,10 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   const name = 'Deadline: ' + await js(`dayName('2027-03-05')`);
   check('choosing a day shows it on its chip and under the task, and sends it as Google has it', [await dl(), await js('deadlinesSent'), await js(`$(${bravo}).find('.due').val()`)],
     [[name, name, true], ['PATCH {"date":{"year":2027,"month":3,"day":5}}'], '2027-03-02']);
+  check('...with its flag before the words, not over them, as the time chip’s clock and the calendar are', await js(`(function() {
+    var chip = $(${bravo}).find('.pick-deadline'), i = chip.find('.icon')[0].getBoundingClientRect(), l = chip.find('.deadline-label')[0].getBoundingClientRect();
+    return [i.right <= l.left, $(${bravo}).find('.details .pick .icon').get().every(function(icon) { return getComputedStyle(icon).position !== 'absolute'; })];
+  })()`), [true, true]);
   await set('2020-01-01');
   await wait(300);
   check('one that’s gone by is red', await js(`[$(${bravo}).find('.until').hasClass('overdue'), $(${bravo}).find('.pick-deadline').hasClass('overdue')]`), [true, true]);

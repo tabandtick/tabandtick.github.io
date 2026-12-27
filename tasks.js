@@ -1111,7 +1111,7 @@ function chooseTab(id) {
 // are reminded of it on its day.
 
 var PERSON_ICON = '<svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2 13.5c.5-2.4 2.3-3.7 4.5-3.7s4 1.3 4.5 3.7M12.5 4.5v4M10.5 6.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
-// The chevron of a dropdown, as the task page's list has (see .pick)
+// The chevron of a dropdown, as the task page's list has (see .role-menu)
 var CHEVRON = '<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
 var PERSON_TAB = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6"/></svg>';
 
@@ -1710,7 +1710,7 @@ function shareList(id, connected) {
           p.name && p.email ? $('<span class="email"></span>').text(p.email) : null));
         var role = ROLES[p.role];
         if (p.role === 'owner') row.append($('<span class="role"></span>').text('Owner'));
-        else if (list.owned && p.type === 'user' && role) row.append($('<span class="pick"></span>').append(rolePick(p, role[0]), CHEVRON));
+        else if (list.owned && p.type === 'user' && role) row.append($('<span class="role-menu"></span>').append(rolePick(p, role[0]), CHEVRON));
         else if (role) row.append($('<span class="role"></span>').text(role[1]));
         return row[0];
       }));
