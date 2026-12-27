@@ -178,7 +178,8 @@ reset role;
 select pg_temp.check(not exists (select 1 from public.share_notices) and pg_temp.woken() = 4, 'Lee shared with again the same day: not told, nor the function woken');
 -- (as if it had been queued all the same: the claim holds to it too)
 insert into public.share_notices (list_id, email, by_user) values ('e2000000-0000-0000-0000-000000000001', 'lee@share.example', 'e1000000-0000-0000-0000-000000000001');
-select pg_temp.check(not exists (select 1 from public.claim_share_notices(20, true)) and not exists (select 1 from public.share_notices), '...even if it were waiting');
+select pg_temp.check(not exists (select 1 from public.claim_share_notices(20, true)), '...even if it were waiting');
+select pg_temp.check(not exists (select 1 from public.share_notices), '...and it''s gone from the queue');
 select pg_temp.day_later();
 select pg_temp.be('alex');
 delete from public.list_members where email = 'lee@share.example';
@@ -208,7 +209,8 @@ insert into public.lists (id, title) values ('e2000000-0000-0000-0000-0000000000
 insert into public.list_members (list_id, email) values ('e2000000-0000-0000-0000-000000000003', 'sam@share.example');
 reset role;
 update public.share_notices set created_at = now() - interval '11 minutes';
-select pg_temp.check(not exists (select 1 from public.claim_share_notices(20, true)) and not exists (select 1 from public.share_notices), 'one more than ten minutes old is dropped');
+select pg_temp.check(not exists (select 1 from public.claim_share_notices(20, true)), 'one more than ten minutes old is dropped');
+select pg_temp.check(not exists (select 1 from public.share_notices), '...and it''s gone from the queue');
 select pg_temp.day_later();
 select pg_temp.be('alex');
 delete from public.list_members where list_id = 'e2000000-0000-0000-0000-000000000003' and email = 'sam@share.example';
@@ -248,7 +250,8 @@ select pg_temp.check((select count(*) from eves) = 20 and (select bool_and(email
 select pg_temp.check(not exists (select 1 from public.claim_share_notices(50, true)), '...once');
 -- (as if more had been queued all the same: the claim holds to it too)
 insert into public.share_notices (list_id, email, by_user) values ('e2000000-0000-0000-0000-000000000004', 'a21@share.example', 'e1000000-0000-0000-0000-000000000004');
-select pg_temp.check(not exists (select 1 from public.claim_share_notices(50, true)) and not exists (select 1 from public.share_notices), 'a 21st from Eve that day isn''t sent');
+select pg_temp.check(not exists (select 1 from public.claim_share_notices(50, true)), 'a 21st from Eve that day isn''t sent');
+select pg_temp.check(not exists (select 1 from public.share_notices), '...and it''s gone from the queue');
 select pg_temp.be('eve');
 insert into public.list_members (list_id, email) values ('e2000000-0000-0000-0000-000000000004', 'b1@share.example');
 reset role;
