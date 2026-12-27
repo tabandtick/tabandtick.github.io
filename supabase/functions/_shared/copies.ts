@@ -11,6 +11,10 @@
 //   4. saves the hub's side in one go, as the member, then changes Google to match. If
 //      the hub changed while it was working, it starts again instead.
 //
+// A viewer's copy (someone the list is shared with to see, not change) is kept one way:
+// the hub's version is put back over anything changed in it, and nothing is taken from
+// it. It's named "<the list's name> (view only)" in Google.
+//
 // Google's things: a list's tasks, each with title, notes, due (a date), status,
 // completed, parent (one level) and position. A task ticked in Google's own apps comes
 // back as "hidden", and one deleted as "deleted". See
@@ -20,6 +24,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
 
 export const TITLE_MAX = 1024;
 export const NOTES_MAX = 8192;
+export const VIEW_ONLY = ' (view only)'; // after the name of a viewer's copy
 const ORDER_EVERY = 5 * 60 * 1000; // when idle, how often to read the order
 const MAKE_FOR = 80 * 1000; // a run stops making tasks in Google after this, and goes on in the next: a copy is only claimed for two minutes
 const POSITION_LONG = 100;  // the database holds 200 characters
@@ -105,6 +110,12 @@ function deadlineOf(day: string | null): unknown {
 export function cut(text: string | null, max: number): string | null {
   if (text === null || text.length <= max) return text;
   return Array.from(text).slice(0, max).join('').slice(0, max);
+}
+
+// A list's name in a viewer's Google Tasks, which says so: cut short if need be, so
+// that it does
+export function viewName(title: string): string {
+  return cut(title, TITLE_MAX - VIEW_ONLY.length) + VIEW_ONLY;
 }
 
 function ofHub(h: Hub): Fields {
@@ -328,29 +339,43 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   const db = d.db, now = new Date().toISOString();
   const stopAt = Date.now() + MAKE_FOR, enough = d.enough ?? (() => Date.now() > stopAt);
 
-  // ---- The list, and its name
-  const { data: list, error: listError } = await db.from('lists').select('title').eq('id', c.list_id).maybeSingle();
-  if (listError) throw listError;
+  // ---- The list, its name, and whether they can change it. Read each time, as they may
+  // have been made a viewer since the last try.
+  const [listRead, memberRead, copyRead] = await Promise.all([
+    db.from('lists').select('title').eq('id', c.list_id).maybeSingle(),
+    db.from('list_members').select('role').eq('list_id', c.list_id).eq('user_id', c.user_id).maybeSingle(),
+    db.from('google_copies').select('view_only').eq('list_id', c.list_id).eq('user_id', c.user_id).maybeSingle(),
+  ]);
+  for (const read of [listRead, memberRead, copyRead]) if (read.error) throw read.error;
+  const list = listRead.data;
   if (!list) throw new Error('no list'); // deleted meanwhile: its copies are being removed
+  // Kept one way for a viewer (or someone no longer in it, whose copy is going); and once
+  // more for someone just made an editor, so what they changed while a viewer isn't taken
+  const role = memberRead.data?.role;
+  const viewer = role !== 'owner' && role !== 'editor';
+  const oneWay = viewer || !!copyRead.data?.view_only;
+  const nameOf = (title: string) => (viewer ? viewName(title) : cut(title, TITLE_MAX)!); // in Google
   let tasklist = c.tasklist, title = list.title || '';
   let made = false;
   if (!tasklist) {
-    tasklist = ok(await g('POST', 'users/@me/lists', { title: cut(title, TITLE_MAX) }), 'make list').id as string;
+    tasklist = ok(await g('POST', 'users/@me/lists', { title: nameOf(title) }), 'make list').id as string;
     made = true;
     // Saved at once, so a run that stops here doesn't make another
-    await db.from('google_copies').update({ tasklist, title_seen: title }).eq('list_id', c.list_id).eq('user_id', c.user_id);
-    Object.assign(c, { tasklist, title_seen: title });
+    const title_seen = viewer ? nameOf(title) : title;
+    await db.from('google_copies').update({ tasklist, title_seen }).eq('list_id', c.list_id).eq('user_id', c.user_id);
+    Object.assign(c, { tasklist, title_seen });
   } else {
     const answer = await g('GET', `users/@me/lists/${enc(tasklist)}`);
     if (answer.status === 404) throw new ListGone();
     const gTitle: string = ok(answer, 'read list').title || '';
     const seen = c.title_seen ?? title;
-    if (gTitle !== seen && title === seen) { // renamed in Google
+    if (!oneWay && gTitle !== seen && title === seen) { // renamed in Google
       const { error } = await db.rpc('rename_from_copy', { l: c.list_id, u: c.user_id, title: gTitle });
+      if (error?.code === 'PT403') throw new Changed('made a viewer meanwhile'); // so it's read again
       if (error) throw error;
       title = gTitle;
-    } else if (gTitle !== cut(title, TITLE_MAX)) { // renamed here (this wins if both)
-      ok(await g('PATCH', `users/@me/lists/${enc(tasklist)}`, { title: cut(title, TITLE_MAX) }), 'rename list');
+    } else if (gTitle !== nameOf(title)) { // renamed here (this wins if both), or one way: put back
+      ok(await g('PATCH', `users/@me/lists/${enc(tasklist)}`, { title: nameOf(title) }), 'rename list');
     }
   }
 
@@ -381,7 +406,11 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
   const unlink = new Set<string>();          // task ids no longer linked
   const handled = new Set<string>();         // task ids seen to
   const fromGoogle = new Map<string, string>(); // google id → new hub id
-  const setHub = (h: Hub) => { hub.set(h.id, h); write.set(h.id, h); };
+  const setHub = (h: Hub) => { // (kept one way, the hub's never changed)
+    if (oneWay) return;
+    hub.set(h.id, h);
+    write.set(h.id, h);
+  };
   const kept = new Set<string>();            // task ids gone from Google, but changed in the hub: to be made again
   let googleChanged = false; // really, not just seen again
 
@@ -401,6 +430,16 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     const gChanged = !same(gf, base), hChanged = !same(hf, base);
     if (gChanged || gGone) googleChanged = true;
     if (gGone && hGone) return unlink.add(l.task_id);
+    if (oneWay) { // the hub's version goes back over Google's: deleted there, it's made again
+      if (gGone) {
+        kept.add(l.task_id);
+        links.set(l.task_id, { task_id: l.task_id, google_id: null, base });
+      } else if (hGone) {
+        if (l.google_id) deletes.add(l.google_id);
+        unlink.add(l.task_id);
+      } else if (!same(hf, gf) && l.google_id) patches.set(l.google_id, patchOf(hf, gf));
+      return;
+    }
     if (gGone) {
       // An edit beats a delete: make it again in Google, with the subtasks that went with it
       if (hChanged || (base.parent && kept.has(base.parent))) {
@@ -443,13 +482,18 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
       settle(l, t, hub.get(l.task_id));
       continue;
     }
-    if (t.deleted || t.hidden || fromGoogle.has(t.id)) continue;
+    if (t.deleted || (t.hidden && !oneWay) || fromGoogle.has(t.id)) continue;
     bringIn(t);
   }
 
-  // New in Google: into the hub, placed below with the order
+  // New in Google: into the hub, placed below with the order. Kept one way, deleted there
+  // instead (with its subtasks, but not any of the hub's: see below).
   function bringIn(t: GTask) {
     googleChanged = true;
+    if (oneWay) {
+      deletes.add(t.id);
+      return;
+    }
     const parent = t.parent ? byGoogle.get(t.parent)?.task_id ?? fromGoogle.get(t.parent) ?? null : null;
     const f = ofGoogle(t);
     const id = newId();
@@ -530,11 +574,13 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     for (const t of sorted) {
       const id = hubOf(t.id);
       if (!live(id)) continue;
+      if (oneWay && t.parent && !live(hubOf(t.parent))) continue; // under one that's going: not in place
       const parent = hubOf(t.parent) ?? '';
       gGroups.set(parent, [...(gGroups.get(parent) || []), id!]);
     }
-    // Moved in Google, and not in the hub: placed in the hub between its new neighbours
-    const groups = [...gGroups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0));
+    // Moved in Google, and not in the hub: placed in the hub between its new neighbours.
+    // (Kept one way, it's moved back below, as the hub's order wins.)
+    const groups = oneWay ? [] : [...gGroups.entries()].sort((a, b) => (a[0] ? 1 : 0) - (b[0] ? 1 : 0));
     for (const [parent, seq] of groups) {
       const known = seq.filter((id) => { const l = links.get(id)!; return l.base.pos && (l.base.parent || '') === parent; });
       const order = [...known].sort((a, b) => byPlace({ pos: links.get(a)!.base.pos, id: a }, { pos: links.get(b)!.base.pos, id: b }));
@@ -594,6 +640,7 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     }));
     const { data, error } = await db.rpc('apply_copy_changes', { l: c.list_id, u: c.user_id, rows });
     if (error?.code === 'PT409') throw new Changed('changed meanwhile');
+    if (error?.code === 'PT403') throw new Changed('made a viewer meanwhile'); // so it starts again, one way
     if (error) throw error;
     for (const r of (data || []) as { id: string; updated: string }[]) { const h = hub.get(r.id); if (h) h.updated = r.updated; }
   }
@@ -750,7 +797,10 @@ async function sync(d: Deps, c: Copy, g: G, asked: boolean) {
     const { error } = await db.from('google_copy_tasks').upsert(rows);
     if (error) throw error;
   }
-  return { tasklist, title_seen: title, pulled_to: pulledTo, order_seen: readOrder ? now : c.order_seen, ...(left.size ? { dirty: true } : {}) };
+  return {
+    tasklist, title_seen: viewer ? nameOf(title) : title, pulled_to: pulledTo, order_seen: readOrder ? now : c.order_seen, view_only: viewer,
+    ...(left.size ? { dirty: true } : {}),
+  };
 }
 
 function baseOf(h: Hub, parent: string | null): Base {

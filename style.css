@@ -690,6 +690,66 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   display: none;
 }
 
+/* A shared list you can only view (see viewOnly in tasks.js): View only by its name, as
+   Google Docs has it, and nothing there to change it with. Its tasks open to be read. */
+.view-label {
+  display: none;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 16px;
+  background: var(--tint);
+  color: var(--on-tint);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.card.view-only .view-label {
+  display: inline-flex;
+}
+
+.card.view-only .new-task,
+.card.view-only .empty p,
+.card.view-only .empty-new,
+.card.view-only [data-list-do='rename'],
+.card.view-only [data-list-do='delete-done'],
+.card.view-only ul.list li > .handle,
+.card.view-only ul.list li > .more,
+.card.view-only .details .clear-due,
+.card.view-only .details .clear-time,
+.card.view-only .details .clear-deadline,
+.card.view-only .details .clear-person,
+.card.view-only .details .dates .chip:not(.on),
+.card.view-only .details .dates:not(:has(.chip.on)),
+.card.view-only .notes-line:has(.notes:placeholder-shown),
+.card.view-only .page-bar,
+body:has(#cards .card.current.view-only) #fab,
+#pick-bar.view-only [data-pick='tick'],
+#pick-bar.view-only [data-pick='delete'] {
+  display: none !important;
+}
+
+.card.view-only ul.list li > input[type='checkbox']:disabled,
+.card.view-only .details .chip:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.card.view-only .details .chip:disabled:hover {
+  background: none;
+}
+
+.card.view-only .details .chip.on:disabled:hover {
+  background: var(--tint);
+}
+
+.card.view-only .page-sub-tick {
+  pointer-events: none;
+}
+
 .card-head .share:hover {
   box-shadow: 0 1px 3px var(--shadow);
 }
@@ -887,6 +947,41 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   cursor: default;
 }
 
+/* What someone can do in a shared list: Editor or Viewer, chosen as they're added, and then
+   by their name, as in Google Docs */
+.share-add select,
+.people .role-pick {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+
+.share-add select {
+  padding: 0 6px;
+}
+
+.people .role-pick {
+  padding: 6px 4px;
+  border-color: transparent;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.people .role-pick:hover {
+  background: var(--hover);
+}
+
+.people .role-pick option {
+  background: var(--menu);
+  color: var(--text);
+}
+
 .people {
   margin: 16px 0 0;
   padding: 0;
@@ -922,17 +1017,6 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   font-size: 13px;
 }
 
-.people .unshare {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  color: var(--muted);
-  font-size: 20px;
-}
-
-.people .unshare:hover {
-  background: var(--hover);
-}
 
 /* ---- The list */
 

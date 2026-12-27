@@ -93,6 +93,24 @@ Deno.test('what Siri says when it can’t', async () => {
   assertEquals(await addSaid(d, { text: 'Milk' }), SAY.busy);
 });
 
+Deno.test('not to a shared list you can only view: Siri says so, and nothing is added', async () => {
+  const { fake, d, tasks, woken, first } = await account();
+  const rota = await fake.as('tok-g-alex', 'POST', 'users/@me/lists', { title: 'Rota (view only)' }); // as the sync names a viewer's copy
+  const viewing: Deps = {
+    ...d,
+    shared: (tasklist) => Promise.resolve(tasklist === rota.id ? 'hub-rota' : null),
+    viewOnly: (list) => Promise.resolve(list === 'hub-rota'),
+  };
+  const sorry = 'You can only view Rota, so nothing was added to it.';
+  assertEquals(await addSaid(viewing, { text: 'Bins to the rota' }), sorry); // named as the list is, without "(view only)"
+  assertEquals(await addSaid(viewing, { text: 'Bins to Rota view only' }), sorry);
+  assertEquals(await addSaid(viewing, { text: 'Bins', tasklist: rota.id }), sorry); // the list chosen for Siri
+  assertEquals([await tasks(rota.id), await tasks(first.id), woken], [[], [], []]);
+  const mine = await fake.as('tok-g-alex', 'POST', 'users/@me/lists', { title: 'Rota' }); // one of your own called that is yours to add to
+  assertEquals(await addSaid(viewing, { text: 'Bins to rota' }), 'Added “Bins” to Rota.');
+  assertEquals(await tasks(mine.id), ['Bins']);
+});
+
 // Google also answers 403 when asked too often, which logging in again wouldn't help
 const TOO_MANY = { status: 403, body: { error: { code: 403, message: 'Quota exceeded', errors: [{ reason: 'rateLimitExceeded' }] } } };
 const FORBIDDEN = { status: 403, body: { error: { code: 403, message: 'Request had insufficient authentication scopes.' } } };

@@ -276,6 +276,7 @@ var reminders = (function() {
     if (!extension || !copy || !copy.lists) return;
     var soon = new Date(Date.now() + 35 * 86400000).toISOString().slice(0, 10), due = [], me = shared.me();
     $.each(copy.lists, function(i, list) {
+      if (shared.viewOnly(list.id)) return; // a shared list you can only view: no reminders, as the server sends none (see assigned_elsewhere)
       $.each(copy.tasks[list.id] || [], function(j, t) {
         if (t.assignee && me && t.assignee !== me) return; // in a shared list, someone else's to be reminded of
         var day = (t.due || '').slice(0, 10), title = $.trim(t.title || '');

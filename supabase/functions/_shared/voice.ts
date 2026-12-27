@@ -7,7 +7,7 @@
 // "Pay rent fri", "Birthday on 5 dec".
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { allLists, asOwner, type Deps, findKey, type List, ownerOf, type Server } from './keys.ts';
-import { type Answer, refused } from './copies.ts';
+import { type Answer, refused, VIEW_ONLY } from './copies.ts';
 
 // ---- Reading what was said
 
@@ -78,12 +78,14 @@ function plain(name: string): string {
 
 // "Milk to Shopping": the task, and the list named, if there's one of that name. The
 // last "to" first, then earlier ones, for lists like "Things to buy"; "Send a card to
-// Mum" stays as it is.
+// Mum" stays as it is. A shared list you can only view is named without its " (view
+// only)", so Siri can say so.
 function namedList(text: string, lists: List[]): { title: string; list: List } | null {
   const splits = [...text.matchAll(/\s+(?:to|on|onto|in|into)\s+/gi)].reverse();
+  const viewed = (l: List) => (l.title.endsWith(VIEW_ONLY) ? plain(l.title.slice(0, -VIEW_ONLY.length)) : null);
   for (const s of splits) {
     const title = text.slice(0, s.index).trim(), want = plain(text.slice((s.index || 0) + s[0].length));
-    const list = title && want ? lists.find((l) => plain(l.title) === want) : undefined;
+    const list = title && want ? lists.find((l) => plain(l.title) === want) || lists.find((l) => viewed(l) === want) : undefined;
     if (list) return { title, list };
   }
   return null;
@@ -116,6 +118,7 @@ export const SAY = {
   key: 'This shortcut’s key isn’t right. Make a new one in Tab & Tick, under Siri in the account menu.',
   google: 'Tab & Tick can’t reach your Google Tasks. Open Tab & Tick and log in again.',
   busy: 'Google Tasks didn’t answer. Try again in a moment.',
+  viewOnly: (list: string) => 'You can only view ' + list + ', so nothing was added to it.',
 };
 
 export async function addSaid(d: Deps, asked: Asked): Promise<string> {
@@ -138,12 +141,14 @@ export async function addSaid(d: Deps, asked: Asked): Promise<string> {
     if (first.status !== 200) return sorry(first);
     list = { id: first.body.id, title: first.body.title || '' };
   }
+  // A shared list they can only view isn't added to (the sync would only take it out)
+  const hub = await d.shared(list.id).catch(() => null);
+  if (hub && d.viewOnly && await d.viewOnly(hub)) return SAY.viewOnly(list.title.endsWith(VIEW_ONLY) ? list.title.slice(0, -VIEW_ONLY.length) : list.title);
   const body: Record<string, string> = { title: what.title.slice(0, 1024) };
   if (what.due) body.due = what.due + 'T00:00:00.000Z';
   const made = await ask('POST', 'lists/' + encodeURIComponent(list.id) + '/tasks', body);
   if (made.status !== 200) return sorry(made);
 
-  const hub = await d.shared(list.id).catch(() => null);
   if (hub) await d.wake([hub]).catch(() => null);
   return 'Added “' + what.title + '” to ' + (list.title || 'your list') + (what.due ? ', for ' + when(what.due, now) : '') + '.';
 }
