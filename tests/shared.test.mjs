@@ -336,6 +336,12 @@ check('Alex sees Sam has joined', await alex.js(`$('#share .people li').map(func
   ['Alex / alex@example.com', 'Sam / sam@example.com']);
 check('...as an editor, which Alex, the owner, can change by Sam’s name', await alex.js(`(function() { var pick = $('#share .people li').eq(1).find('.role-pick'); return [pick.val(), pick.find('option').map(function() { return $(this).text(); }).get()]; })()`),
   ['editor', ['Editor', 'Viewer', 'Remove access']]);
+check('...with the app’s own chevron inside it, as when adding someone, and the names lined up on the left, not centred', await alex.js(`(function() {
+  var row = $('#share .people li').eq(1), pick = row.find('.role-pick')[0], icon = row.find('.pick .icon')[0];
+  var p = pick.getBoundingClientRect(), i = icon.getBoundingClientRect();
+  return [getComputedStyle(pick).appearance, i.left >= p.left && i.right <= p.right, getComputedStyle($('#share .share-role')[0]).appearance, $('#share .share-add .pick .icon').length,
+    $('#share .people .name').map(function() { return Math.round(this.getBoundingClientRect().left - this.parentNode.getBoundingClientRect().left); }).get()];
+})()`), ['none', true, 'none', 1, [0, 0]]);
 await alex.js(`$('#share .close').click(); true`);
 
 // Sharing a Google list Alex already has: it becomes the shared list, with nothing copied
