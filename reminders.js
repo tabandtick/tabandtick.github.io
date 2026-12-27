@@ -2,9 +2,10 @@
 // Google's own apps do. They're on to start with, and can be turned off or moved in
 // Reminders, in the account menu; the choice is the account's, on every device. Being told
 // when someone assigns you a task in a shared list has a switch of its own there, on to
-// start with: either can be on without the other. Both come to the same phones and
-// browsers, so this device says it takes them whichever is on, and nothing here stops it
-// taking them but logging out (forget).
+// start with, and so has being told when someone shares a list with you: each can be on
+// without the others. All come to the same phones and browsers, so this device says it
+// takes them whichever is on, and nothing here stops it taking them but logging out
+// (forget).
 //
 // Tab & Tick's server sends them (supabase/functions/_shared/reminders.ts), reading what's
 // due from Google Tasks then, to each phone and browser that's said it takes them, at
@@ -29,6 +30,7 @@ var reminders = (function() {
   var VAPID = 'BLfZfgHI-4pZ6tHJ-Eej1XBQiQ6QainiXVaSRRpfkSzmNGZ2QmlusMpYtm-MXKngVO3xmU5uHrIBVdecB-SA-Qo';
   var ASK = 'Get a reminder on the day a task is due?';
   var ASK_TOLD = 'Get a notification when someone assigns you a task?';
+  var ASK_SHARED = 'Get a notification when someone shares a list with you?';
   var app = null;      // the phone app's { kind, token }
   var here = null;     // { kind, address }, as last said to the server
   var allowed = true;  // whether the server may read the account's tasks, as it last said
@@ -36,17 +38,22 @@ var reminders = (function() {
 
   function choiceKey(email) { return 'tabandtick-reminders:' + (email || currentAccount()); }
 
-  // The account's choice, as last known here: { on, at, assigned } (at: minutes after
-  // midnight; assigned: whether to be told when someone assigns you a task, there only once
-  // the server has said, as one from before …_assign_notices_switch.sql doesn't know it)
+  // The account's choice, as last known here: { on, at, assigned, shared } (at: minutes
+  // after midnight; assigned: whether to be told when someone assigns you a task, there only
+  // once the server has said, as one from before …_assign_notices_switch.sql doesn't know
+  // it; shared: when someone shares a list with you, likewise for …_share_notices.sql)
   function choice(value) {
     var c = stored(choiceKey(), value);
     return c && typeof c.at === 'number' ? c : { on: true, at: 540 };
   }
 
-  // Whether being told when someone assigns you a task is on, and shows (see showChoice):
-  // if it's hidden, only reminders count here
+  // Whether being told when someone assigns you a task, or shares a list with you, is on,
+  // and shows (see showChoice), so a browser can be asked to show them with reminders off
   function toldHere(c) {
+    return assignedHere(c) || (!extension && c.shared === true);
+  }
+
+  function assignedHere(c) {
     return !extension && c.assigned === true && inShared();
   }
 
@@ -65,7 +72,7 @@ var reminders = (function() {
     if (body.device) here = { kind: body.device.kind, address: body.device.address };
     cloud.reminders(email, body, function(answer) {
       if (answer && email === currentAccount()) {
-        choice({ on: answer.on, at: answer.at, assigned: answer.assigned });
+        choice({ on: answer.on, at: answer.at, assigned: answer.assigned, shared: answer.shared });
         allowed = answer.allowed !== false;
         showChoice();
       }
@@ -114,8 +121,9 @@ var reminders = (function() {
 
   // Once, in a browser that's never been asked: a message to turn them on, as a browser
   // only asks for permission when you click something. With reminders off, it's asked for
-  // being told of tasks given to you, if that's on and you're in a shared list (not in the
-  // extension, which isn't told: only phones and browsers are).
+  // being told of tasks given to you, if that's on and you're in a shared list, or else of
+  // lists shared with you, if that's on (not in the extension, which isn't told: only
+  // phones and browsers are).
   function askOnce() {
     var c = choice();
     if (!(c.on || toldHere(c)) || stored('tabandtick-reminders-asked')) return;
@@ -123,7 +131,7 @@ var reminders = (function() {
     if (extension && notificationsAllowed === true) return;
     if (extension && notificationsAllowed === null) return checkExtension(askOnce);
     stored('tabandtick-reminders-asked', true);
-    showMessage(c.on ? ASK : ASK_TOLD, 'Turn on', turnOnHere, 30000);
+    showMessage(c.on ? ASK : assignedHere(c) ? ASK_TOLD : ASK_SHARED, 'Turn on', function() { turnOnHere(null, !c.on); }, 30000);
   }
 
   function inShared() {
@@ -140,9 +148,11 @@ var reminders = (function() {
     });
   }
 
-  // From a click: lets this browser show them, and says so to the server. If neither
-  // switch is on (as shown), that's taken to mean reminders.
-  function turnOnHere(then) {
+  // From a click: lets this browser show them, and says so to the server. In the dialog,
+  // with reminders off, that's taken to mean reminders, unless being told of tasks given to
+  // you shows as on (being told of lists shared with you is on for nearly everyone, so
+  // doesn't count). told: it was asked about being told, so reminders stay as they are.
+  function turnOnHere(then, told) {
     if (extension) {
       return chrome.permissions.request({ permissions: ['notifications'] }, function(yes) {
         notificationsAllowed = !!yes;
@@ -154,7 +164,7 @@ var reminders = (function() {
     if (!canPush()) return;
     Notification.requestPermission().then(function(answer) {
       if (answer !== 'granted') return showHere();
-      if (!choice().on && !toldHere(choice())) setChoice(true, choice().at);
+      if (!choice().on && !told && !assignedHere(choice())) setChoice(true, choice().at);
       browserDevice(function(device) {
         if (device) tell({ device: $.extend(device, { zone: zone() }) }, afterTold);
         showHere();
@@ -182,12 +192,12 @@ var reminders = (function() {
     tell({ on: on, at: at });
   }
 
-  // Being told when someone assigns you a task: the server's to know (the extension isn't
-  // told, and doesn't show the switch)
-  function setTold(assigned) {
-    choice($.extend(choice(), { assigned: assigned }));
+  // Being told when someone assigns you a task, or shares a list with you: the server's to
+  // know (the extension isn't told, and doesn't show the switches)
+  function setTold(change) {
+    choice($.extend(choice(), change));
     showChoice();
-    tell({ assigned: assigned });
+    tell(change);
   }
 
   // The server's told by logging out (here()). In the extension, that account's tasks go;
@@ -214,7 +224,8 @@ var reminders = (function() {
   }
 
   // The switch for being told of tasks given to you shows once the server has said it has
-  // one, and while you're in a shared list
+  // one, and while you're in a shared list; the one for lists shared with you, once the
+  // server has said it has it
   function showChoice() {
     var c = choice(), dialog = $('#reminders');
     dialog.find('.reminders-on').prop('checked', c.on);
@@ -223,6 +234,8 @@ var reminders = (function() {
     time.prop('disabled', !c.on);
     dialog.find('.reminders-assigned').prop('checked', c.assigned === true);
     dialog.find('.reminders-told').prop('hidden', extension || typeof c.assigned !== 'boolean' || !inShared());
+    dialog.find('.reminders-shared').prop('checked', c.shared === true);
+    dialog.find('.reminders-shares').prop('hidden', extension || typeof c.shared !== 'boolean');
     $('#reminders-button .reminders-when').text(c.on ? hhmm(c.at) : 'Off');
   }
 
@@ -258,7 +271,8 @@ var reminders = (function() {
     showChoice();
     showHere();
     dialog.find('.reminders-on').off('change').on('change', function() { setChoice(this.checked, choice().at); });
-    dialog.find('.reminders-assigned').off('change').on('change', function() { setTold(this.checked); });
+    dialog.find('.reminders-assigned').off('change').on('change', function() { setTold({ assigned: this.checked }); });
+    dialog.find('.reminders-shared').off('change').on('change', function() { setTold({ shared: this.checked }); });
     dialog.find('.reminders-at').off('change').on('change', function() {
       var m = /^(\d\d):(\d\d)/.exec(this.value);
       if (m) setChoice(choice().on, +m[1] * 60 + +m[2]);

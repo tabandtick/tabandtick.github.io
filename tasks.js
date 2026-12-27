@@ -1680,8 +1680,8 @@ function offerShare(id) {
 }
 
 // Who has the list, and what each can do; a field to add someone, as an editor or a
-// viewer; and its link. As in Google Docs, its owner changes what each can do by their
-// name, and a viewer can't add anyone.
+// viewer, and whether to notify them; and its link. As in Google Docs, its owner changes
+// what each can do by their name, and a viewer can't add anyone.
 var ROLES = { writer: ['editor', 'Editor'], reader: ['viewer', 'Viewer'] };
 
 function shareList(id, connected) {
@@ -1693,10 +1693,11 @@ function shareList(id, connected) {
   var fixed = viewOnly(id);
   dialog.find('h2').text('Share “' + list.title + '”');
   dialog.find('.share-note').text(fixed ? 'You can only view it, in Tab & Tick and in your Google Tasks. Its owner can make you an editor.'
-    : 'People you add can see it, and editors can change it too, in Tab & Tick and in their Google Tasks. Send them the link: it opens once they log in with that Google account.');
+    : 'People you add can see it, and editors can change it too, in Tab & Tick and in their Google Tasks, once they log in with that Google account.');
   showCopyState(id);
-  dialog.find('.share-add').toggle(!fixed);
+  dialog.find('.share-add, .share-notify').toggle(!fixed);
   dialog.find('.share-role').val('editor');
+  dialog.find('.share-notify input').prop('checked', true);
   field.val('').prop('disabled', list.canShare === false || fixed);
   dialog.find('.share-add button').prop('disabled', true);
   function showPeople() {
@@ -1746,21 +1747,23 @@ function shareList(id, connected) {
   });
   dialog.find('form').off('submit').on('submit', function(event) {
     event.preventDefault();
-    var email = $.trim(field.val()), role = dialog.find('.share-role').val();
+    var email = $.trim(field.val()), role = dialog.find('.share-role').val(), notify = dialog.find('.share-notify input').prop('checked');
     if (!email) return;
     dialog.find('.share-add button').prop('disabled', true);
-    shared.invite(id, email, role, function() {
+    shared.invite(id, email, role, function(added) {
       field.val('');
       showPeople();
       var said = 'Shared with ' + email + (role === 'viewer' ? ', to view only' : '') + '.';
       announce(said);
-      // Nothing is emailed: you send them the link
-      showMessage(said + ' Send them the link so they know.', 'Copy link', function() { copyLink(id); }, 12000);
+      // Someone new, notified, is emailed by the server (…_share_notices.sql); otherwise
+      // nobody's told, so you send them the link
+      showMessage(said + (added && notify ? ' They’ll get an email, and a notification if they use Tab & Tick.' : ' Send them the link so they know.'),
+        'Copy link', function() { copyLink(id); }, 12000);
     }, function(status) {
       dialog.find('.share-add button').prop('disabled', false);
       if (status === 400) showMessage('Could not share with ' + email + '. Check it’s a Google account.', null, null, 8000);
       else showFailure('Could not share that list.', status);
-    });
+    }, !notify);
   });
   dialog.find('.copy-link').off('click').on('click', function() { copyLink(id, $(this)); });
   dialog.find('.close').off('click').on('click', function() { dialog[0].close(); });
@@ -4827,8 +4830,20 @@ function addFromShare(shared) {
 
 // The phone's home-screen widget was tapped (see inApp in auth.js): { list, add }. Shows
 // that list, on a phone as its tab, and with add, starts a new task at its top.
-function openFromWidget(asked) {
+function openFromWidget(asked, starting) {
   var id = String(asked.list || '');
+  // A list shared with you, from its notification: by the id it's shown with, or, not here
+  // yet, joined and opened as its link would be (see openLink). starting: the page is about
+  // to ask the server for its shared lists anyway (see start).
+  var hub = /^cloud:([\w-]+)$/.exec(id);
+  if (hub && !findList(id)) {
+    if (!findList(shared.visibleId(hub[1]))) {
+      linkToOpen = id;
+      if (!starting && currentAccount()) startShared();
+      return;
+    }
+    id = shared.visibleId(hub[1]);
+  }
   if (!id || !findList(id)) return asked.add ? newTask(currentCard()) : undefined; // another account's, or gone
   taskPage.close();
   var card = bringUp(id);
@@ -4848,12 +4863,12 @@ function showTask(card, task, tries) {
   todo.setCursorPosition(todo.val().length);
 }
 
-// Opened from a reminder in a browser: ?list=&task= (see sw.js and background.js)
+// Opened from a reminder in a browser, or a notice: ?list=&task= (see sw.js and background.js)
 function openFromAddress() {
   var q = new URLSearchParams(location.search), list = q.get('list');
   if (!list) return;
   if (history.replaceState) history.replaceState(null, '', location.pathname + location.hash);
-  openFromWidget({ list: list, task: q.get('task') || '' });
+  openFromWidget({ list: list, task: q.get('task') || '' }, true);
 }
 
 // Shows a list, if it's hidden or on a phone isn't the one on screen: its card

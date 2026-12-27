@@ -780,14 +780,16 @@ body:has(#cards .card.current.view-only) #fab,
 }
 
 .reminders-choice label,
-.reminders-told label {
+.reminders-told label,
+.reminders-shares label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
 .reminders-on,
-.reminders-assigned {
+.reminders-assigned,
+.reminders-shared {
   width: 18px;
   height: 18px;
   margin: 0;
@@ -945,6 +947,24 @@ body:has(#cards .card.current.view-only) #fab,
 .share-add button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* Whether the people added are emailed, and told in Tab & Tick: ticked to start */
+.share-notify {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.share-notify input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* What someone can do in a shared list: Editor or Viewer, chosen as they're added, and then
