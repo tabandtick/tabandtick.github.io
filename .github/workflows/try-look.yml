@@ -1,0 +1,45 @@
+# Throwaway: screenshots of every screen and state, with checks for what looks wrong
+# (try/look.mjs). Runs on pushes to try-look only.
+name: Try the look
+
+on:
+  push:
+    branches: [try-look]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Roboto for system-ui and sans-serif, as on Android, rather than DejaVu's wide letters
+      - name: Fonts
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q fonts-roboto fonts-noto-color-emoji
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'EOF'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <alias><family>sans-serif</family><prefer><family>Roboto</family></prefer></alias>
+            <alias><family>system-ui</family><prefer><family>Roboto</family></prefer></alias>
+          </fontconfig>
+          EOF
+          fc-cache -f
+          fc-match sans-serif; fc-match system-ui
+      - name: Screenshots
+        run: |
+          which google-chrome && google-chrome --version
+          node try/look.mjs look-out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: look
+          path: look-out
+          retention-days: 7
