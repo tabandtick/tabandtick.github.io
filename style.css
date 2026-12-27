@@ -983,14 +983,15 @@ body:has(#cards .card.current.view-only) #fab,
   appearance: none;
 }
 
-/* With the app's own chevron, not the browser's, as the task page's list has */
-.pick {
+/* With the app's own chevron, not the browser's, as the task page's list has.
+   Not .pick: a task's date, time and deadline chips use that, with their icon on the left */
+.role-menu {
   position: relative;
   display: inline-flex;
   flex: none;
 }
 
-.pick .icon {
+.role-menu .icon {
   position: absolute;
   top: 50%;
   right: 6px;
@@ -1002,11 +1003,11 @@ body:has(#cards .card.current.view-only) #fab,
   padding: 0 30px 0 12px;
 }
 
-.people .pick {
+.people .role-menu {
   color: var(--muted);
 }
 
-.people .pick .icon {
+.people .role-menu .icon {
   right: 4px;
 }
 
