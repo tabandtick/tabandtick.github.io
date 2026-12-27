@@ -1047,10 +1047,7 @@ body:has(#cards .card.current.view-only) #fab,
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: stretch; /* not centred, as a task's .who is */
-  gap: 0;
   min-width: 0;
-  margin: 0;
 }
 
 .people .name,
@@ -1569,8 +1566,9 @@ li.no-notes .notes-line {
   margin-right: 10px;
 }
 
-/* Who it's for, in a shared list (see showWho): their face and name, as Google Chat shows */
-.who {
+/* Who it's for, in a shared list (see showWho): their face and name, as Google Chat shows.
+   Under the task only: the share dialog and the account menu have a .who of their own */
+.meta .who {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1578,11 +1576,11 @@ li.no-notes .notes-line {
   vertical-align: top;
 }
 
-.who:empty {
+.meta .who:empty {
   display: none;
 }
 
-.who .face {
+.meta .who .face {
   flex: none;
 }
 
