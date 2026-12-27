@@ -3543,6 +3543,10 @@ check('the menu offers another account', await js(`$('#add-account').is(':visibl
 await js(`choose = 'sam@example.com'; $('#add-account').click(); true`);
 await wait(400);
 check('adding one shows its lists, and lists the first', await accountsNow(), { lists: 'sam’s list', others: ['alex@example.com'], me: 'sam@example.com', all: ['alex@example.com', 'sam@example.com'] });
+check('...with its name and email lined up on the left in the menu, not centred as the name under an assigned task is', await js(`(function() {
+  var who = getComputedStyle($('#other-accounts .other-account .who')[0]);
+  return [who.alignItems === 'center', who.marginRight, who.flexDirection];
+})()`), [false, '0px', 'column']);
 check('...having asked which account, and for lasting permission', await js('lastConfig.prompt'), 'select_account consent');
 await js(`showList('sam-list', false); true`);
 await wait(200);
