@@ -1061,8 +1061,11 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await js(`window.sideWas = $('#lists').children().detach(); window.getWas = window.answerGet; window.listsWere = lists;
     answerGet = function(path) { return /^lists\\/W\\d\\/tasks/.test(path) ? { items: [] } : null; }; true`);
   const layout = () => js(`(function() {
-    var cards = $('#cards')[0], page = document.documentElement;
-    return [$('#cards > .card:visible').map(function() { return Math.round(this.getBoundingClientRect().width); }).get(), cards.scrollWidth > cards.clientWidth + 1, page.scrollWidth <= page.clientWidth];
+    var cards = $('#cards')[0], page = document.documentElement, was = cards.scrollLeft;
+    cards.scrollLeft = was + 10; // only where it scrolls
+    var scrolls = cards.scrollLeft !== was;
+    cards.scrollLeft = was;
+    return [$('#cards > .card:visible').map(function() { return Math.round(this.getBoundingClientRect().width); }).get(), scrolls, page.scrollWidth <= page.clientWidth];
   })()`);
   await showOnly(5);
   let [widths, scrolls, pageFits] = await layout();
