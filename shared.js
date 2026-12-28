@@ -17,7 +17,8 @@
 // Each is its owner, an editor or a viewer (…_viewers.sql), as in Google Docs: a viewer
 // sees the list, and has it in their Google Tasks named "… (view only)", but can't change
 // it. Nothing's sent for them here (see viewOnly), and what they change in Google Tasks
-// is put back by the server.
+// is put back by the server. The owner can make someone else the owner, and is an editor
+// then (…_make_owner.sql).
 
 var shared = (function() {
   var PREFIX = 'cloud:';
@@ -75,6 +76,7 @@ var shared = (function() {
     setTaskTime: setTaskTime,
     uninvite: uninvite,
     setRole: setRole,
+    makeOwner: makeOwner,
     viewOnly: viewOnly,
     reset: reset,
     between: between
@@ -153,15 +155,19 @@ var shared = (function() {
     return !!(was && was[2]);
   }
 
-  // Yours in a list, as the server now says: the list is shown again if that's changed
+  // Yours in a list, as the server now says: the list is shown again if that's changed.
+  // Whoever's role is owner is the list's owner (make_owner changes both at once).
   function setMyRole(hub, role) {
     if (!role || roles[hub] === role) return;
     var was = roles[hub];
     roles[hub] = role;
     var f = known[hub];
-    if (f) f.list.viewOnly = role === 'viewer';
+    if (f) {
+      f.list.viewOnly = role === 'viewer';
+      f.list.owned = role === 'owner';
+    }
     relink();
-    if (was && window.roleChanged) roleChanged(visibleId(hub), role);
+    if (was && window.roleChanged) roleChanged(visibleId(hub), role, was);
   }
 
   // ---- Your Google lists for shared lists
@@ -487,7 +493,10 @@ var shared = (function() {
     if (f.list.title && f.list.title !== title) f.list.renamed = true;
     f.list.title = title;
     f.list.owned = row.owner === me;
-    if (f.list.owned) roles[row.id] = 'owner';
+    // Made its owner (…_make_owner.sql), or, if it was yours, someone else is now: what you
+    // are in it is asked again
+    if (f.list.owned) setMyRole(row.id, 'owner');
+    else if (roles[row.id] === 'owner') checkRole(f);
     f.list.viewOnly = roles[row.id] === 'viewer';
     if (f.list.renamed) show(f);
     return f;
@@ -1392,6 +1401,24 @@ var shared = (function() {
     answer(db.rpc('set_role', { l: hub, email: email.toLowerCase(), role: role }), function() {
       var f = known[hub];
       if (f) sayPeople(f);
+      done();
+    }, failed);
+  }
+
+  // The owner makes someone who has opened the list its owner, and is an editor then (see
+  // make_owner in …_make_owner.sql). The server tells them, on their phones and browsers.
+  function makeOwner(listId, email, done, failed) {
+    var hub = hubOf(listId);
+    if (!client() || !hub) return later(failed, 401);
+    answer(db.rpc('make_owner', { l: hub, email: email.toLowerCase() }), function() {
+      var f = known[hub];
+      roles[hub] = 'editor'; // not through setMyRole: you know, as you did it
+      if (f) {
+        f.list.owned = false;
+        f.list.viewOnly = false;
+        sayPeople(f);
+      }
+      relink();
       done();
     }, failed);
   }

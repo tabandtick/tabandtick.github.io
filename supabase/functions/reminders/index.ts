@@ -1,9 +1,10 @@
 // Reminders on the day a task is due: see _shared/reminders.ts.
 //
 // POST with x-reminders-key (the cron, every minute, and at once when shared tasks are
-//   given to someone not told in the last minute, or a list is shared with someone): tells
-//   people of tasks given to them and of lists shared with them (_shared/invites.ts), and
-//   sends what's due to every device whose time has come. Answers at once (202).
+//   given to someone not told in the last minute, a list is shared with someone, or someone
+//   is made a list's owner): tells people of tasks given to them, of lists shared with them
+//   and of lists made theirs (_shared/invites.ts), and sends what's due to every device
+//   whose time has come. Answers at once (202).
 // POST with a Tab & Tick session: this device takes reminders, or no longer does, and
 //   the account's choice (on or off, and when), and whether to be told of tasks given to
 //   you and of lists shared with you, each with its own switch: { on, at, assigned, shared }.
@@ -15,7 +16,7 @@
 // no invite is emailed, then or later.
 import { admin, cors, later, reply, sessionUserId } from '../_shared/common.ts';
 import { google } from '../_shared/copies.ts';
-import { type ClaimedShare, resend, sendShares, type ShareDeps } from '../_shared/invites.ts';
+import { type ClaimedOwner, type ClaimedShare, type OwnerDeps, resend, sendOwners, sendShares, type ShareDeps } from '../_shared/invites.ts';
 import { type Claimed, type ClaimedNotice, type ClaimedTask, type Deps, reminderRequest, sendDue, sendNotices, sendTimed } from '../_shared/reminders.ts';
 import { type Device, type Message, sendAndroid, sendApple, sendWeb } from '../_shared/push.ts';
 import { forgetToken, tokenFor } from '../_shared/tokens.ts';
@@ -23,6 +24,7 @@ import { forgetToken, tokenFor } from '../_shared/tokens.ts';
 let key: string | null = null;
 const NOTICES_TIME = 20000; // ms: see sendNotices below
 const SHARES_TIME = 20000;  // and sendShares
+const OWNERS_TIME = 10000;  // and sendOwners
 
 function send(device: Device, message: Message) {
   const get = (name: string) => Deno.env.get(name) || '';
@@ -97,13 +99,26 @@ Deno.serve(async (req) => {
         email: resend(fetch, Deno.env.get('RESEND_API_KEY') || ''),
         until: Date.now() + SHARES_TIME,
       });
-      // Telling people of tasks given to them, and of lists shared with them, has a time of
-      // its own, so reminders on their day are never kept waiting by it
+      const owners = (): OwnerDeps => ({
+        claim: async (n) => {
+          const { data, error } = await db.rpc('claim_owner_notices', { how_many: n });
+          if (error) throw error;
+          return (data || []) as ClaimedOwner[];
+        },
+        forget: deps.forget,
+        send,
+        until: Date.now() + OWNERS_TIME,
+      });
+      // Telling people of tasks given to them, of lists shared with them, and of lists made
+      // theirs, has a time of its own, so reminders on their day are never kept waiting by it
       later(sendNotices({ ...deps, until: Date.now() + NOTICES_TIME }).catch((error) => { console.error('notices', error); return { sent: 0, devices: 0 }; }).then((told) => {
         if (told.devices) console.log('assigned', told);
         return sendShares(shares()).catch((error) => { console.error('shared', error); return { pushed: 0, emailed: 0, invites: 0 }; });
       }).then((shared) => {
         if (shared.invites) console.log('shared', shared);
+        return sendOwners(owners()).catch((error) => { console.error('owners', error); return { pushed: 0, notices: 0 }; });
+      }).then((owned) => {
+        if (owned.notices) console.log('owners', owned);
         return sendDue(deps);
       }).then(async (done) => {
         if (done.devices) console.log('reminders', done);

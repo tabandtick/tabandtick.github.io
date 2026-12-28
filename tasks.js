@@ -263,14 +263,16 @@ function changesViewOnly(method, path) {
   return !!((m && viewOnly(decodeURIComponent(m[2]))) || (to && viewOnly(decodeURIComponent(to[1]))));
 }
 
-// What you can do in a list has changed (see setMyRole in shared.js): it's shown so, and
-// once the server has brought your Google list up to date (and named it so), again from there
-function roleChanged(listId, role) {
+// What you can do in a list has changed (see setMyRole in shared.js), from was: it's shown
+// so, and once the server has brought your Google list up to date (and named it so), again
+// from there. Its owner can make you the owner too (…_make_owner.sql).
+function roleChanged(listId, role, was) {
   if (!tasksLoaded) return;
   lists = withShared(lists);
   showLists();
-  var list = findList(listId);
-  showMessage(role === 'viewer' ? 'You can only view “' + (list ? list.title : 'a shared list') + '” now.' : 'You can change “' + (list ? list.title : 'a shared list') + '” now.', null, null, 6000);
+  var list = findList(listId), title = list ? '“' + list.title + '”' : 'a shared list';
+  showMessage(role === 'owner' ? 'You’re the owner of ' + title + ' now.' : role === 'viewer' ? 'You can only view ' + title + ' now.'
+    : was === 'owner' ? 'You’re an editor of ' + title + ' now, not its owner.' : 'You can change ' + title + ' now.', null, null, 6000);
   if (!shared.isCloud(listId)) shared.poke(listId, function() { refreshAll(); });
 }
 
@@ -1686,7 +1688,8 @@ function offerShare(id) {
 
 // Who has the list, and what each can do; a field to add someone, as an editor or a
 // viewer, and whether to notify them; and its link. As in Google Docs, its owner changes
-// what each can do by their name, and a viewer can't add anyone.
+// what each can do by their name, or makes someone who has opened it the owner, and a
+// viewer can't add anyone.
 var ROLES = { writer: ['editor', 'Editor'], reader: ['viewer', 'Viewer'] };
 
 function shareList(id, connected) {
@@ -1727,11 +1730,13 @@ function shareList(id, connected) {
       people.empty();
     });
   }
-  // The owner's choice for each of the others: Editor, Viewer, or Remove access
+  // The owner's choice for each of the others: Editor, Viewer, Make owner (once they've
+  // opened it), or Remove access
   function rolePick(p, now) {
     var who = p.name || p.email;
     return $('<select class="role-pick"></select>').attr('aria-label', 'What ' + who + ' can do').append(
-      '<option value="editor">Editor</option>', '<option value="viewer">Viewer</option>', '<option value="remove">Remove access</option>'
+      '<option value="editor">Editor</option>', '<option value="viewer">Viewer</option>',
+      p.pending ? null : '<option value="owner">Make owner</option>', '<option value="remove">Remove access</option>'
     ).val(now).on('change', function() {
       var pick = $(this), to = pick.val();
       pick.prop('disabled', true);
@@ -1741,6 +1746,7 @@ function shareList(id, connected) {
           showFailure(text, status);
         };
       }
+      if (to === 'owner') return makeOwner(p, pick.val(now).prop('disabled', false), failed('Could not make ' + who + ' the owner.'));
       if (to === 'remove') return shared.uninvite(id, p.id, showPeople, failed('Could not stop sharing with them.'));
       var theirs = p.user && to === 'viewer' ? cardFor(id).find('.claire .todo').not('.checked').filter(function() { return this.assignee === p.user; }).length : 0;
       shared.setRole(id, p.email, to, function() {
@@ -1748,6 +1754,28 @@ function shareList(id, connected) {
         if (to === 'viewer') showMessage(firstName(p) + ' can only view “' + list.title + '” now.' + (theirs ? ' Tasks assigned to ' + firstName(p) + ' are no longer assigned to anyone.' : ''), null, null, 8000);
         else showMessage(firstName(p) + ' can change “' + list.title + '” now.', null, null, 5000);
       }, failed('Could not change what ' + who + ' can do.'));
+    });
+  }
+  // Asked first, as it can't be undone from here: only they can make you the owner again
+  function makeOwner(p, pick, failed) {
+    var name = firstName(p);
+    ask({
+      title: 'Make ' + (p.name || p.email) + ' the owner?',
+      text: '“' + list.title + '” will be ' + name + '’s: only ' + name + ' will be able to say who can do what in it, or delete it. ' +
+        'You’ll be an editor, and only ' + name + ' can make you the owner again.',
+      button: 'Make owner'
+    }, function() {
+      pick.prop('disabled', true);
+      shared.makeOwner(id, p.email, function() {
+        list.owned = false;
+        lists = withShared(lists);
+        showLists();
+        showPeople();
+        showMessage(name + ' is the owner of “' + list.title + '” now. You’re an editor.', null, null, 8000);
+      }, function(status) {
+        failed(status);
+        showPeople(); // they may have left meanwhile
+      });
     });
   }
   field.off('input').on('input', function() {
@@ -2096,7 +2124,7 @@ function logOut() {
 }
 
 // Delete this account's Tab & Tick account: everything the server keeps about it, and the
-// shared lists it made, for everyone in them (supabase/functions/delete-account). Its own
+// shared lists it owns, for everyone in them (supabase/functions/delete-account). Its own
 // Google Tasks stay as they are. Then it's logged out here.
 function deleteAccount() {
   var email = currentAccount();
@@ -2104,7 +2132,7 @@ function deleteAccount() {
   ask({
     title: 'Delete your Tab & Tick account?',
     text: 'Everything Tab & Tick keeps for ' + email + ' is deleted: the account, its sign-in, its Siri keys, ' +
-      'and the shared lists it made, for everyone in them. It leaves the lists others shared with it. ' +
+      'and the shared lists it owns, for everyone in them. It leaves the lists others shared with it. ' +
       'Its lists and tasks in Google Tasks stay there. This can’t be undone.',
     button: 'Delete account', danger: true
   }, function() {
