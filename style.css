@@ -146,6 +146,20 @@ h1 {
   color: var(--muted);
 }
 
+/* Clears the search: only on a phone (see below) */
+#search .search-clear {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -10px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+}
+
 body:not(.signed-in) #status,
 body:not(.signed-in) #authorize-div {
   margin-left: auto;
@@ -2458,14 +2472,27 @@ dialog input:focus {
     height: 20px;
   }
 
-  .signed-in #search:focus-within {
+  .signed-in #search:focus-within,
+  .signed-in.searching #search {
     width: calc(100% - 16px);
     background: var(--raised);
   }
 
-  .signed-in #search:focus-within input {
+  .signed-in #search:focus-within input,
+  .signed-in.searching #search input {
     width: auto;
     opacity: 1;
+  }
+
+  /* While there's a search the box stays open, showing its words, with a cross that ends
+     it, rather than the browser's own, which shows only while typing */
+  .signed-in.searching #search .search-clear {
+    display: flex;
+  }
+
+  .signed-in #search input::-webkit-search-cancel-button {
+    display: none;
+    -webkit-appearance: none;
   }
 
   .signed-in #account {
