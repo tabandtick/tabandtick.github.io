@@ -1005,13 +1005,16 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await js(`window.listsWere = lists; lists = lists.concat($.map([4, 5, 6, 7, 8], function(n) { return { id: 'L' + n, title: 'Another list ' + n }; })); answerGet = function(path) { return /^lists\\/L\\d\\/tasks/.test(path) ? { items: [] } : null; }; showLists(); $('#list-tabs')[0].scrollLeft = 0; true`);
   await wait(200);
   [fx, fy] = await tab('L3');
+  const most = await js(`$('#list-tabs')[0].scrollWidth - $('#list-tabs')[0].clientWidth`);
   await finger('touchStart', fx, fy);
   await wait(550);
   for (const x of [fx + 20, 200, 380]) await finger('touchMove', x, fy);
   await wait(1500);
   const along = await js(`$('#list-tabs')[0].scrollLeft > 100`);
+  await wait(2500); // long enough to go well past the last, if it could
+  const past = await js(`$('#list-tabs')[0].scrollLeft > ${most} + 1`);
   await finger('touchEnd'); await wait(200);
-  check('held at the edge, the other tabs come into view, as far as the last', [along, (await order())[2]], [true, 'L1 L2 L4 L5 L6 L7 L8 L3']);
+  check('held at the edge, the other tabs come into view, as far as the last and no further', [along, past, (await order())[2]], [true, false, 'L1 L2 L4 L5 L6 L7 L8 L3']);
   await js(`lists = listsWere; listOrder(['L2', 'L3', 'L1']); showLists(); true`);
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -3301,6 +3304,63 @@ check('swiping between lists: no page errors', pageErrors, []);
   await js(`history.forward(); true`);
   await wait(200);
   check('Forward does nothing', await pageNow(), ['', 'BODY', 0]);
+
+  // An iPhone Duo: 466 by 678pt, its clock on the right, where iOS keeps 84pt for it
+  // (env(safe-area-inset-right), which is --right in style.css: Chrome has none, so it's set
+  // here). What can be tapped or read keeps clear of it, and backgrounds go to the edge.
+  await begin();
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 466, height: 678, deviceScaleFactor: 1, mobile: true });
+  await js(`document.documentElement.style.setProperty('--right', '84px'); window.scrollTo(0, 0); true`);
+  await wait(300);
+  // Anything shown that's in that room, or off the left, and where it ends; and the middle of something
+  const inTheSide = sel => js(`$(${JSON.stringify(sel)}).filter(':visible').map(function() { var r = this.getBoundingClientRect();
+    return r.width && (r.left < -1 || r.right > innerWidth - 84 + 1) ? (this.id || String(this.className).split(' ')[0]) + ' ' + Math.round(r.left) + '-' + Math.round(r.right) : null; }).get()`);
+  const middle = sel => js(`(function() { var r = $(${JSON.stringify(sel)}).filter(':visible')[0].getBoundingClientRect(); return Math.round((r.left + r.right) / 2); })()`);
+  check('on an iPhone Duo, with its clock at the side, the list, its tabs and + keep clear of the clock', await inTheSide('#header, #list-tabs, #cards .card.current, #fab'), []);
+  await js(`openMenu($(${rowOf('Charlie')})); true`);
+  check('...and a task’s menu', await inTheSide('li.menu-open > .menu'), []);
+  await js(`closeMenu(); true`);
+  await tap(...await at('Alpha'));
+  await until(`$('li.on-page').length`);
+  check('...and a task’s page, with Back, its title, its ⋮ and Mark completed, though the page goes to the edge',
+    [await inTheSide('.on-page > .page-top, .page-back, .on-page > .todo, .on-page > .more, .page-tick'), await js(`[450, 300, 660].map(function(y, i) { return $(document.elementFromPoint(i ? 460 : 450, y)).closest('li.on-page').length; })`)],
+    [[], [1, 1, 1]]);
+  await press('.on-page > .more');
+  check('...and its menu', [await js(`$('li.on-page').hasClass('menu-open')`), await inTheSide('li.on-page > .menu')], [true, []]);
+  await press('.on-page > .more');
+  await goBack();
+  await press('#fab');
+  check('...and the panel for a new task, though it goes to the edge', [await inTheSide('li.on-panel > .todo, .panel-save'), await js(`(function() { var r = $('li.on-panel')[0].getBoundingClientRect(); return [r.left, r.right]; })()`)],
+    [[], [0, 466]]);
+  await goBack();
+  await until(`!$('li.on-page').length`);
+  await hold(...await at('Charlie'));
+  check('...and the bar for picked tasks, in the middle of what’s clear', [await bar(), await inTheSide('#pick-bar'), await middle('#pick-bar')], ['1 selected', [], 191]);
+  await tap(...await box(`$('#pick-bar [data-pick=done]')[0]`).then(b => b.slice(0, 2)));
+  await js(`ask({ title: 'Delete “Holiday ideas”?', text: 'Its tasks go from Google Tasks too, and this can’t be undone: words enough to reach the side.', button: 'Delete' }, function() {}); true`);
+  check('...and a dialog, in the middle of what’s clear', [await inTheSide('#dialog'), await middle('#dialog')], [[], 191]);
+  await js(`$('#dialog')[0].close(); $('#share')[0].showModal(); true`);
+  check('...and the share dialog, the widest', [await inTheSide('#share'), await middle('#share')], [[], 191]);
+  await js(`$('#share')[0].close(); showMessage('A message long enough to go right across the screen, and on under the clock if it could'); true`);
+  check('...and a message', await inTheSide('#message'), []);
+  await js(`hideMessage(); true`);
+  // As an app on the home screen, the page keeps room at the top for a clock there, as iOS 26
+  // says that's 0 (index.html), but not for a clock at the side
+  const roomAtTheTop = () => js(`(function() {
+    var root = document.documentElement.style;
+    Object.defineProperty(navigator, 'standalone', { configurable: true, get: function() { return true; } });
+    root.removeProperty('--top');
+    eval($('script').filter(function() { return this.text.indexOf('navigator.standalone') >= 0; })[0].text);
+    var top = root.getPropertyValue('--top');
+    root.removeProperty('--top');
+    delete navigator.standalone;
+    return top;
+  })()`);
+  const duoTop = await roomAtTheTop();
+  await js(`document.documentElement.style.removeProperty('--right'); true`);
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await wait(200);
+  check('as an app on the home screen, the page keeps room at the top for the clock, but not on an iPhone Duo, whose clock is at the side', [duoTop, await roomAtTheTop()], ['', '84px']);
 
   await begin();
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });

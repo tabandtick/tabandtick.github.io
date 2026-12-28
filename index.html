@@ -339,15 +339,18 @@
       // As an app on an iPhone's home screen, the page goes under the clock and battery,
       // which blur what's beneath them. iOS 26 says that space is 0, so then it's
       // measured here: 60 under a notch or Dynamic Island, 20 otherwise, and the blur
-      // reaches about 24 further (88pt on an iPhone 18 Pro).
+      // reaches about 24 further (88pt on an iPhone 18 Pro). But an iPhone held upright
+      // with room kept at its side has its clock there, as the iPhone Duo has: then the
+      // top is clear (--left and --right in style.css keep the page clear of the side).
       (function() {
         if (!navigator.standalone) return;
         var probe = document.createElement('div');
-        probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top);visibility:hidden';
+        probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top);width:calc(var(--left) + var(--right));visibility:hidden';
         document.body.appendChild(probe);
-        var top = probe.offsetHeight || (screen.height >= 812 ? 60 : 20);
+        var clockAtTheSide = probe.offsetWidth > 0 && innerHeight > innerWidth;
+        var top = probe.offsetHeight || (clockAtTheSide ? 0 : screen.height >= 812 ? 60 : 20);
         probe.remove();
-        document.documentElement.style.setProperty('--top', (top + 24) + 'px');
+        if (top) document.documentElement.style.setProperty('--top', (top + 24) + 'px');
       })();
     </script>
     <script src="jquery.js"></script>

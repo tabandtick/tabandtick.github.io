@@ -21,7 +21,7 @@ const before = `<script>
 localStorage.clear();
 localStorage.setItem('tabandtick-logged-out', '1');
 window.tabandtickApp = { platform: 'ios', version: '1.1.5', post: function() {} };
-function tell(what, x) { navigator.sendBeacon('/test/' + what, x); }
+function tell(what, x) { return navigator.sendBeacon('/test/' + what, x); } // false if the phone didn't take it
 addEventListener('error', function(e) { tell('error', e.message); });
 document.addEventListener('touchstart', function() { tell('touched', ''); }, true);
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
@@ -176,7 +176,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
           value: field.value, role: $('#share .share-role').val(), picking: document.activeElement === $('#share .share-role')[0] };
       })()
     });
-    if (now !== said) tell('page', said = now);
+    if (now !== said && tell('page', now)) said = now; // or again next time
   }, 100);
 }, 500); });</script>`;
 
