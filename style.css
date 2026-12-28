@@ -768,10 +768,14 @@ body:has(#cards .card.current.view-only) #fab,
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-#share,
 #siri,
 #reminders {
   width: min(440px, calc(100vw - 32px));
+}
+
+/* A little wider, so the email box holds "Their Google account's email" */
+#share {
+  width: min(480px, calc(100vw - 32px));
 }
 
 /* Reminders: on or off, and when, for the account; being told of tasks given to you; and
@@ -961,6 +965,27 @@ body:has(#cards .card.current.view-only) #fab,
 .share-add button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* On a phone the email box has a line of its own, wide enough for an address, with what
+   they can do and Share under it, as Google Docs has */
+@media (max-width: 600px) {
+  #share .share-add {
+    flex-wrap: wrap;
+    gap: 12px 8px;
+  }
+
+  #share .share-add > input {
+    flex-basis: 100%;
+  }
+
+  #share .share-add > .role-menu {
+    margin-left: auto;
+  }
+
+  #share .share-add > button {
+    min-height: 44px;
+  }
 }
 
 /* Whether the people added are emailed, and told in Tab & Tick: ticked to start */
