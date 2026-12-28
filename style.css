@@ -729,7 +729,8 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
    On a narrow card what's by it gives way first, so the name keeps a fair share of the
    heading, and only then is it cut short with "…" (see .list-title). On a list you can
    only view: View only shows just its eye (its words still read out, and said on hover),
-   with fewer faces; then no Share, as the faces open the same. */
+   with fewer faces; then Share shows just its icon, as Google Docs does in a narrow
+   window (its name still read out). Share is always there. */
 .card-name {
   display: flex;
   flex: 1 1 0;
@@ -769,7 +770,22 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
 
 @container card-name (width < 340px) {
   .card.view-only .card-head .share {
-    display: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    font-size: 0; /* its words go; its aria-label still says Share */
+  }
+
+  /* A person and a plus, drawn like the eye */
+  .card.view-only .card-head .share:before {
+    width: 18px;
+    height: 18px;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'%3E%3Ccircle cx='6' cy='5.2' r='2.4'/%3E%3Cpath d='M1.8 13.2c0-2.4 1.9-4 4.2-4s4.2 1.6 4.2 4M12.5 4.5v4M10.5 6.5h4'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round'%3E%3Ccircle cx='6' cy='5.2' r='2.4'/%3E%3Cpath d='M1.8 13.2c0-2.4 1.9-4 4.2-4s4.2 1.6 4.2 4M12.5 4.5v4M10.5 6.5h4'/%3E%3C/svg%3E") center / contain no-repeat;
+    content: '';
   }
 }
 
@@ -856,10 +872,23 @@ body:has(#cards .card.current.view-only) #fab,
 .reminders-on,
 .reminders-assigned,
 .reminders-shared {
+  flex: none; /* full size, even by words that take two lines */
   width: 18px;
   height: 18px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+/* Words that take two lines, on a phone: the box is by the first */
+.reminders-told label,
+.reminders-shares label {
+  align-items: flex-start;
+}
+
+.reminders-assigned,
+.reminders-shared {
+  margin-top: 2px;
+  margin-top: calc((1lh - 18px) / 2);
 }
 
 .reminders-at {
@@ -2881,6 +2910,12 @@ dialog input:focus {
 
   .touch-picking #fab {
     display: none;
+  }
+
+  /* An open menu is over the +, as in Google Tasks: a task's menu low on the screen can
+     reach down to it (see placeMenu in script.js) */
+  body:has(.menu-open) #fab {
+    z-index: 1;
   }
 }
 
