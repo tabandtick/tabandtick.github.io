@@ -242,8 +242,8 @@ select public.make_owner('c1000000-0000-0000-0000-000000000001', 'sam@owner.exam
 reset role;
 select pg_temp.check(pg_temp.owner_now() = 'sam' and pg_temp.roles() = 'alex editor, kit editor, pat editor, sam owner', 'Kit makes Sam the owner');
 select pg_temp.server();
-select pg_temp.check(not exists (select 1 from public.claim_owner_notices(20)) and not exists (select 1 from public.owner_notices),
-  'Sam has turned being told of shared lists off: not told, and the notice is gone');
+select pg_temp.check(not exists (select 1 from public.claim_owner_notices(20)), 'Sam has turned being told of shared lists off: not told');
+select pg_temp.check(not exists (select 1 from public.owner_notices), '...and the notice is gone'); -- (its own statement, to see what the claim deleted)
 -- Two more lists, each handed over, the first long ago
 reset role;
 select pg_temp.be('alex');
@@ -273,7 +273,8 @@ select public.make_owner('c1000000-0000-0000-0000-000000000003', 'alex@owner.exa
 reset role;
 update public.owner_notices set user_id = 'c0000000-0000-0000-0000-000000000003' where list_id = 'c1000000-0000-0000-0000-000000000003'; -- as if Kit's were still waiting
 select pg_temp.server();
-select pg_temp.check(not exists (select 1 from public.claim_owner_notices(20)) and not exists (select 1 from public.owner_notices), 'someone no longer the owner isn''t told they are');
+select pg_temp.check(not exists (select 1 from public.claim_owner_notices(20)), 'someone no longer the owner isn''t told they are');
+select pg_temp.check(not exists (select 1 from public.owner_notices), '...and the notice is gone');
 
 -- Deleting a list deletes its notice
 reset role;

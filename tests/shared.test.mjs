@@ -708,6 +708,12 @@ check('no errors so far in Sam’s page', sam.errors, []);
 // it back. Not offered for Pat, who hasn't opened it yet.
 const ownerOf = () => sql(`select case owner when '${ids.alex}' then 'alex' when '${ids.sam}' then 'sam' else owner::text end from public.lists where id = '${listId}'`);
 sql(`insert into public.list_members (list_id, email, notify, invited_by) values ('${listId}', 'pat@example.com', false, '${ids.alex}')`);
+// What each page says, kept, as a message shows for only a few seconds
+const keepSaid = `window.said = []; window.realShowMessage = window.realShowMessage || showMessage;
+  showMessage = function(text) { said.push(text); return realShowMessage.apply(this, arguments); }; true`;
+await alex.js(keepSaid);
+await sam.js(keepSaid);
+const said = (p, text) => p.js(`said.indexOf(${JSON.stringify(text)}) >= 0`);
 await alex.js(`hideMessage(); new Promise(function(done) { shared.setRole('${alexShop}', 'sam@example.com', 'viewer', done, done); })`);
 await eventually('(Sam is a viewer again, as Sam’s page and Google list show)', async () => [roleOf('sam@example.com'), await sam.js(`${cardOf('Food shop')}.hasClass('view-only')`),
   !!(await inGoogle('sam', 'Food shop (view only)'))], ['viewer', true, true], 10000);
@@ -734,9 +740,9 @@ await eventually('Alex’s share dialog shows Sam as the owner, and nothing for 
 check('...and Alex is told', await alex.js(`$('#message span').text()`), 'Sam is the owner of “Food shop” now. You’re an editor.');
 await alex.js(`$('#share .close').click(); true`);
 check('Alex’s menu says Leave, not Delete, now', await alex.js(`${cardOf('Food shop')}.find('[data-list-do=delete]').text()`), 'Leave list');
-await eventually('Sam’s page: Sam can change it now, can delete it, and is told', () => sam.js(`(function() { var c = ${cardOf('Food shop')};
-  return [c.hasClass('view-only'), c.find('.list-title').prop('readOnly'), c.find('[data-list-do=delete]').text(), $('#message span').text()]; })()`),
-  [false, false, 'Delete list', 'You’re the owner of “Food shop” now.'], 10000);
+await eventually('Sam’s page: Sam can change it now, can delete it, and is told', async () => [...await sam.js(`(function() { var c = ${cardOf('Food shop')};
+  return [c.hasClass('view-only'), c.find('.list-title').prop('readOnly'), c.find('[data-list-do=delete]').text()]; })()`), await said(sam, 'You’re the owner of “Food shop” now.')],
+  [false, false, 'Delete list', true], 10000);
 await eventually('...and Sam’s Google list is named as the list again, synced both ways from now', async () => [!!(await inGoogle('sam', 'Food shop')), await inGoogle('sam', 'Food shop (view only)'),
   sql(`select view_only from public.google_copies where list_id = '${listId}' and user_id = '${ids.sam}'`)], [true, null, 'f'], 10000);
 await google('sam', 'POST', `lists/${(await inGoogle('sam', 'Food shop')).id}/tasks`, { title: 'Oat milk' });
@@ -752,9 +758,9 @@ check('Sam hands it back to Alex, asked first too', await sam.js(`[$('#dialog')[
 await sam.js(`$('#dialog form')[0].requestSubmit(); true`);
 await eventually('Alex owns it again, and Sam is an editor', () => [ownerOf(), roleOf('alex@example.com'), roleOf('sam@example.com')], ['alex', 'owner', 'editor']);
 await eventually('...as both pages show', async () => [await sam.js(`${cardOf('Food shop')}.find('[data-list-do=delete]').text()`), await alex.js(`${cardOf('Food shop')}.find('[data-list-do=delete]').text()`),
-  await alex.js(`$('#message span').text()`)], ['Leave list', 'Delete list', 'You’re the owner of “Food shop” now.'], 10000);
-await sam.js(`$('#share .close').click(); hideMessage(); true`);
-await alex.js(`hideMessage(); true`);
+  await said(alex, 'You’re the owner of “Food shop” now.'), await said(sam, 'Alex is the owner of “Food shop” now. You’re an editor.')], ['Leave list', 'Delete list', true, true], 10000);
+await sam.js(`$('#share .close').click(); hideMessage(); showMessage = realShowMessage; true`);
+await alex.js(`hideMessage(); showMessage = realShowMessage; true`);
 sql(`delete from public.list_members where list_id = '${listId}' and email = 'pat@example.com'; delete from public.owner_notices;`);
 check('no errors so far in Alex’s or Sam’s page', [...alex.errors, ...sam.errors], []);
 
