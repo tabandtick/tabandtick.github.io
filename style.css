@@ -146,6 +146,20 @@ h1 {
   color: var(--muted);
 }
 
+/* Clears the search: only on a phone (see below) */
+#search .search-clear {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -10px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+}
+
 body:not(.signed-in) #status,
 body:not(.signed-in) #authorize-div {
   margin-left: auto;
@@ -754,10 +768,14 @@ body:has(#cards .card.current.view-only) #fab,
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-#share,
 #siri,
 #reminders {
   width: min(440px, calc(100vw - 32px));
+}
+
+/* A little wider, so the email box holds "Their Google account's email" */
+#share {
+  width: min(480px, calc(100vw - 32px));
 }
 
 /* Reminders: on or off, and when, for the account; being told of tasks given to you; and
@@ -947,6 +965,27 @@ body:has(#cards .card.current.view-only) #fab,
 .share-add button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+/* On a phone the email box has a line of its own, wide enough for an address, with what
+   they can do and Share under it, as Google Docs has */
+@media (max-width: 600px) {
+  #share .share-add {
+    flex-wrap: wrap;
+    gap: 12px 8px;
+  }
+
+  #share .share-add > input {
+    flex-basis: 100%;
+  }
+
+  #share .share-add > .role-menu {
+    margin-left: auto;
+  }
+
+  #share .share-add > button {
+    min-height: 44px;
+  }
 }
 
 /* Whether the people added are emailed, and told in Tab & Tick: ticked to start */
@@ -2458,14 +2497,27 @@ dialog input:focus {
     height: 20px;
   }
 
-  .signed-in #search:focus-within {
+  .signed-in #search:focus-within,
+  .signed-in.searching #search {
     width: calc(100% - 16px);
     background: var(--raised);
   }
 
-  .signed-in #search:focus-within input {
+  .signed-in #search:focus-within input,
+  .signed-in.searching #search input {
     width: auto;
     opacity: 1;
+  }
+
+  /* While there's a search the box stays open, showing its words, with a cross that ends
+     it, rather than the browser's own, which shows only while typing */
+  .signed-in.searching #search .search-clear {
+    display: flex;
+  }
+
+  .signed-in #search input::-webkit-search-cancel-button {
+    display: none;
+    -webkit-appearance: none;
   }
 
   .signed-in #account {

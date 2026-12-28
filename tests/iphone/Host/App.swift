@@ -7,7 +7,8 @@ struct Web: UIViewRepresentable {
     v.scrollView.contentInsetAdjustmentBehavior = .never
     v.scrollView.bounces = false
     if #available(iOS 16.4, *) { v.isInspectable = true }
-    v.load(URLRequest(url: URL(string: "http://127.0.0.1:" + (ProcessInfo.processInfo.environment["PORT"] ?? "0") + "/")!)); return v
+    let env = ProcessInfo.processInfo.environment // PAGE: what's after the address, if anything (see run.mjs)
+    v.load(URLRequest(url: URL(string: "http://127.0.0.1:" + (env["PORT"] ?? "0") + "/" + (env["PAGE"] ?? ""))!)); return v
   }
   func updateUIView(_ v: WKWebView, context: Context) {}
 }
