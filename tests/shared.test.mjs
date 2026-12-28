@@ -701,6 +701,18 @@ await eventually('Sam ticks Flour, renames the list and adds a task in Google Ta
 }, [true, false, false, shownBefore], 12000);
 check('...and nobody else had any of it', [stored(), await seen(alex, 'Food shop')], [storedBefore, alexBefore]);
 
+// Who a task is for still shows to Sam, in its details too, as an editor sees it, but Sam can't change it
+sql(`set tabandtick.by = '${ids.alex}'; update public.tasks set assignee = '${ids.alex}' where list_id = '${listId}' and title = 'Flour (plain)';`);
+await eventually('Alex takes Flour: Sam’s page shows it’s Alex’s', () => whoOf(sam, 'Flour (plain)'), 'Alex', 6000);
+await sam.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.focus(); true`);
+check('...in its details too, as Sam opens it, with nothing to change it with', await sam.js(`(function() {
+  var r = ${row('Food shop', 'Flour (plain)')}.parent(), chip = r.find('.pick-person');
+  return [r.children('.details').is(':visible'), r.find('.assign-line').is(':visible'), chip.find('.person-label').text(), chip.prop('disabled'), r.find('.clear-person').is(':visible')];
+})()`), [true, true, 'Alex', true, false]);
+await sam.js(`document.activeElement.blur(); true`);
+sql(`set tabandtick.by = '${ids.alex}'; update public.tasks set assignee = null where list_id = '${listId}' and title = 'Flour (plain)';`);
+await eventually('...and Flour is no one’s again', () => whoOf(sam, 'Flour (plain)'), '', 6000);
+
 // Alex's Assign offers only those who can change the list
 await alex.js(`hideMessage(); true`);
 await eventually('Alex’s Assign offers only Alex now', () => alex.js(`(function() {

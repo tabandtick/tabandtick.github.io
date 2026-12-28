@@ -2946,6 +2946,23 @@ check('swiping between lists: no page errors', pageErrors, []);
   await until('!busy()');
   check('...which Google has, under their task', [await js('serverErrors'), await js(`server.filter(function(t) { return t.parent === 'g2'; }).length`)], [[], 4]);
 
+  // A subtask's deadline shows there, next to its date, as under it in the list: red once it's gone
+  const deadlineIn = n => { const d = dayIso(n).slice(0, 10).split('-'); return { date: { year: +d[0], month: +d[1], day: +d[2] } }; };
+  await begin(family.map(t => t.id === 'g3' ? { ...t, due: dayIso(1), deadline: deadlineIn(-1) } : t.id === 'g4' ? { ...t, deadline: deadlineIn(30) } : t));
+  await tap(...await at('Bravo'));
+  const subDates = () => js(`$('.on-page .page-sub').map(function() { var u = $(this).find('.sub-until'); return [[$(this).find('.title').text(), $(this).find('.sub-when').text(), u.text(), u.hasClass('overdue')]]; }).get()`);
+  check('a subtask’s deadline shows on its task’s page, as in the list: red once it’s gone', await subDates(),
+    [['Sub one', 'Tomorrow', 'Deadline: Yesterday', true], ['Sub two', '', await js(`'Deadline: ' + dayName(dayFrom(30))`), false]]);
+  check('...in the list’s colours, next to its date', await js(`(function() {
+    var sub = function(i) { return $('.on-page .page-sub').eq(i); }, look = function(el) { return el ? getComputedStyle(el).color + ' ' + getComputedStyle(el).fontWeight : 'none'; };
+    var top = function(el) { return el ? Math.round(el.getBoundingClientRect().top) : null; };
+    return [look(sub(0).find('.sub-until')[0]) === look($('#g3').parent().find('.until')[0]), look(sub(1).find('.sub-until')[0]) === look($('#g4').parent().find('.until')[0]),
+      !!sub(0).find('.sub-until').length && top(sub(0).find('.sub-until')[0]) === top(sub(0).find('.sub-when')[0])];
+  })()`), [true, true, true]);
+  await press('.page-sub-tick');
+  check('...and goes once it’s ticked, as its date does', (await subDates())[0], ['Sub one', '', '', false]);
+  await goBack();
+
   await begin();
   await tap(...await at('Bravo'));
   await press('.page-add');
@@ -3018,6 +3035,33 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('Delete goes back to the list, with no keyboard', [await pageNow(), (await s()).order, await js(`$('#message').text()`)], [['', 'BODY', 0], 'Alpha Charlie', 'Task and 2 subtasks deleted. Undo']);
   await js(`undoRemoval(); true`);
   check('...and Undo brings it back there', [(await pageNow())[0], (await s()).order], ['', 'Alpha Bravo -Sub one -Sub two Charlie']);
+
+  // In a list you can only view, the page shows who a task is for, as an editor's does, but
+  // it can't be changed there (see showWho)
+  await begin();
+  await js(`window.sharedWas = { isShared: shared.isShared, viewOnly: shared.viewOnly, who: shared.who, me: shared.me, people: shared.people };
+    shared.isShared = shared.viewOnly = function(l) { return l === 'L2'; };
+    shared.who = function(l, u) { return l === 'L2' && u === 'u2' ? { user: 'u2', name: 'Sam Morgan', email: 'sam@example.com', type: 'user' } : null; };
+    shared.me = function() { return 'me'; };
+    shared.people = function(l, done) { done([]); }; // were Assign to open
+    cardFor('L2').addClass('view-only').find('.claire').append(taskRow({ id: 'v1', title: 'Sam’s task', status: 'needsAction', assignee: 'u2' }, cardFor('L2')),
+      taskRow({ id: 'v2', title: 'Nobody’s task', status: 'needsAction' }, cardFor('L2')));
+    chooseTab('L2'); window.scrollTo(0, 0); true`);
+  const whoLine = () => js(`(function() {
+    var li = $('li.on-page'), line = li.find('.assign-line'), chip = line.find('.pick-person');
+    return [li.children('.todo').val(), line.is(':visible'), chip.find('.person-face .face').length, chip.find('.person-label').text(), chip.prop('disabled'), li.find('.clear-person').is(':visible'), chip.attr('aria-label')];
+  })()`);
+  await tap(...await at('Sam’s task'));
+  check('in a list you can only view, a task’s page shows who it’s for, face and name, as an editor’s does, with no cross', await whoLine(),
+    ['Sam’s task', true, 1, 'Sam', true, false, 'Assigned to Sam Morgan']);
+  await tap(...(await box(`$('li.on-page .pick-person')[0]`)).slice(0, 2));
+  await wait(100);
+  check('...but it can’t be pressed to give it to someone else', await js(`[$('li.on-page .assign').hasClass('menu-open'), $('li.on-page .pick-person').attr('aria-expanded'), $('li.on-page > .todo').val()]`), [false, 'false', 'Sam’s task']);
+  await goBack();
+  await tap(...await at('Nobody’s task'));
+  check('...and one that’s nobody’s shows no one', (await whoLine()).slice(0, 2), ['Nobody’s task', false]);
+  await goBack();
+  await js(`Object.assign(shared, sharedWas); cardFor('L2').removeClass('view-only').find('.claire').empty(); chooseTab('L1'); true`);
 
   // The list loaded again, or changed by someone else, with a page open
   await begin();

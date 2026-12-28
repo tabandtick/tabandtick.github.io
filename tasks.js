@@ -1123,11 +1123,13 @@ function assigneeOf(el) {
 }
 
 // Their face and name under the task, and on the Assign chip; the task's yours or not
-// (see showAssigned). Says whether it's for anyone.
+// (see showAssigned). In a list you can only view, the chip still shows in its details and
+// on its page, as its dates do, but can't be pressed (see lockRow). Says whether it's for anyone.
 function showWho(row, completed) {
   var el = row.children('.todo')[0], person = assigneeOf(el), shared_ = !!(el.card && shared.isShared(el.card[0].list));
-  var name = person && (person.user === shared.me() ? 'You' : firstName(person)), key = person ? person.user : '';
-  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed && !viewOnly(el.card));
+  var name = person && (person.user === shared.me() ? 'You' : firstName(person)), key = person ? person.user : '', fixed = viewOnly(el.card);
+  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed && !fixed)
+    .toggleClass('who-only', shared_ && !completed && fixed && !!person);
   var who = row.children('.meta').find('.who'), chip = row.find('.pick-person');
   if (who[0].drawn !== key) { // not made again each time: its picture would load again
     who[0].drawn = key;
@@ -1135,7 +1137,7 @@ function showWho(row, completed) {
     chip.children('.person-face').empty().append(person ? face(person, 20) : PERSON_ICON);
   }
   who.attr('title', person ? 'Assigned to ' + (person.name || person.email) : null);
-  chip.toggleClass('on', !!person).attr('aria-label', person ? 'Assigned to ' + (person.name || person.email) + ', change' : 'Assign to someone')
+  chip.toggleClass('on', !!person).attr('aria-label', person ? 'Assigned to ' + (person.name || person.email) + (fixed ? '' : ', change') : 'Assign to someone')
     .children('.person-label').text(person ? name : 'Assign');
   row.find('.clear-person').toggle(!!person);
   return !!person;
