@@ -207,8 +207,14 @@ function xcodebuild(how, destination, env = {}) {
 
 const list = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '-j'], { encoding: 'utf8' }))[what];
 if (!await xcodebuild('build-for-testing', 'generic/platform=iOS Simulator')) process.exit(1);
-const runtime = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true })).pop();
-const phones = runtime.supportedDeviceTypes.filter(d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name));
+// The newest iOS that has an iPhone like most people's (an iPhone 18 Pro, say), not only a
+// new kind, such as the iPhone Duo, whose clock is at the side (GitHub's Macs had only that
+// in one iOS 27.2 on 2026-12-28)
+const isPhone = d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name), usual = d => /^iPhone \d+( Pro)?$/.test(d.name);
+const runtimes = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
+console.log('iOS here: ' + runtimes.map(r => r.version + ' (' + r.supportedDeviceTypes.filter(isPhone).map(d => d.name).join(', ') + ')').join('; '));
+const runtime = runtimes.find(r => r.supportedDeviceTypes.some(usual)) || runtimes[0];
+const phones = runtime.supportedDeviceTypes.filter(isPhone);
 const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones.filter(d => /^iPhone \d/.test(d.name))[0] || phones[0];
 if (!phone) { console.log('No iPhone for iOS ' + runtime.version + ': ' + runtime.supportedDeviceTypes.map(d => d.name).join(', ')); process.exit(1); }
 console.log(phone.name + ', iOS ' + runtime.version + ' (of ' + phones.map(d => d.name).join(', ') + ')');
@@ -245,8 +251,9 @@ const added = step => [steps[step]?.task, steps[step]?.typing, steps[step]?.pane
 check('+ opens a panel on top of the keyboard, where Enter goes on to another', added('new-task'), ['Jam', true, true]);
 check('...and Save puts them at the top of the list', [added('new-saved'), steps['new-saved']?.firsts], [['', false, null], ['Tea', 'Jam']]);
 check('a swipe under a list’s last task goes to the list before, as one across it does', [!!steps['new-saved']?.spots?.under, at('swiped-under')], [true, ['L2 L1 L4 L5* L3', false, false]]);
-// testTheMenuSearchAndShare, on My Tasks with 14 tasks
-const menu = step => { const s = steps[step], m = s?.taskMenu; return m && { onScreen: s.bar > 20 && m.top >= s.bar && m.bottom <= s.seen[1], up: m.up, scrolls: m.scrolls }; };
+// testTheMenuSearchAndShare, on My Tasks with 14 tasks. Where a menu fits is for a screen
+// the size of an iPhone 18 Pro's, with the clock at the top.
+const menu = step => { const s = steps[step], m = s?.taskMenu; return m && { onScreen: m.top >= s.bar && m.bottom <= s.seen[1], up: m.up, scrolls: m.scrolls }; };
 const shown = step => steps[step]?.shown || [];
 check('(the clock’s height is known to the page, and the list is long)', [steps['fixes-start']?.bar > 20, shown('fixes-start').length], [true, 14]);
 check('a task’s menu low on the screen opens above it, all on the screen', menu('menu-low'), { onScreen: true, up: true, scrolls: false });
