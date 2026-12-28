@@ -3,10 +3,20 @@
 #
 # Only run when asked for: Actions > iPhone test > Run workflow, or by giving a pull request
 # the label "iphone-test". Its screenshots, of made-up lists, are kept with the run for a week.
+# It's on an iPhone 18 Pro, or as like one as GitHub's Mac has, unless Run workflow is asked
+# for another, such as the iPhone Duo:
+#
+#   gh workflow run iphone-test.yml --ref <branch> -f iphone="iPhone Duo"
 name: iPhone test
+run-name: "iPhone test on ${{ inputs.iphone || 'an iPhone 18 Pro' }}${{ github.event.pull_request && format(' for #{0}', github.event.pull_request.number) || '' }}"
 
 on:
   workflow_dispatch:
+    inputs:
+      iphone:
+        description: The iPhone, as Xcode names it (empty for an iPhone 18 Pro)
+        required: false
+        default: ''
   pull_request:
     types: [labeled]
 
@@ -26,6 +36,8 @@ jobs:
         with:
           node-version: 24
       - run: node tests/iphone/run.mjs "$RUNNER_TEMP/iphone-test"
+        env:
+          IPHONE: ${{ inputs.iphone }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
