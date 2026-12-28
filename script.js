@@ -604,7 +604,7 @@ function movable(row) {
 
 function openMenu(row) {
 	row.addClass('menu-open').children('.more').attr('aria-expanded', 'true');
-	var menu = row.children('.menu').removeClass('up');
+	var menu = row.children('.menu');
 	menu.children('[data-to]').remove();
 	var todo = row.children('.todo');
 	if (todo[0] && movable(row)) {
@@ -613,7 +613,34 @@ function openMenu(row) {
 			return $('<button type="button" role="menuitem"></button>').attr('data-to', list.id).text('Move to ' + list.title);
 		}));
 	}
-	if (menu[0].getBoundingClientRect().bottom > window.innerHeight) menu.addClass('up');
+	placeMenu(menu);
+}
+
+// A menu opens below its button, or above it if it only fits there. On a phone a task's
+// menu, with a Move to for each list, can be too tall for either: then it goes where there's
+// more room, only as tall as that, and scrolls. Never under an iPhone's clock and battery.
+function placeMenu(menu) {
+	menu.removeClass('up').css({ maxHeight: '', overflowY: '', overscrollBehavior: '' }).scrollTop(0);
+	var seen = inSight(), top = seen.top + 8, bottom = seen.bottom - 8, below = menu[0].getBoundingClientRect();
+	if (below.bottom <= bottom) return;
+	var above = menu.addClass('up')[0].getBoundingClientRect();
+	if (above.top >= top && above.bottom <= bottom) return;
+	if (bottom - below.top >= above.bottom - top) menu.removeClass('up');
+	var box = menu[0].getBoundingClientRect(), over = Math.max(0, box.bottom - bottom) + Math.max(0, top - box.top);
+	menu.css({ maxHeight: Math.max(0, box.height - over) + 'px', overflowY: 'auto', overscrollBehavior: 'contain' });
+}
+
+// The part of the window that can be seen: below an iPhone's clock and battery (--top: see
+// index.html) and above its home bar, and above the keyboard while it's up
+function inSight() {
+	var probe = $('<div style="position:fixed;top:var(--top);bottom:env(safe-area-inset-bottom,0px);visibility:hidden"></div>').appendTo('body');
+	var box = probe[0].getBoundingClientRect(), top = box.top, bottom = Math.min(box.bottom, window.innerHeight), seen = window.visualViewport;
+	probe.remove();
+	if (seen) {
+		top = Math.max(top, seen.offsetTop);
+		bottom = Math.min(bottom, seen.offsetTop + seen.height);
+	}
+	return { top: top, bottom: bottom };
 }
 
 function closeMenu() {
@@ -1609,15 +1636,21 @@ $(document).ready(function() {
 	$('#dialog .cancel').click(function() { $('#dialog')[0].close(); });
 	$('#shortcuts .close').click(function() { $('#shortcuts')[0].close(); });
 	var searchTimer;
+	// Escape, or the cross a phone shows while there's a search: everything shows again
+	function clearSearch() {
+		var field = $('#search input').val('');
+		clearTimeout(searchTimer);
+		applySearch();
+		field.blur();
+	}
+	$('#search .search-clear').on('click', clearSearch);
 	$('#search input').on('input', function() {
 		clearTimeout(searchTimer);
 		searchTimer = setTimeout(function() { applySearch(true); }, 120);
 	}).on('keydown', function(event) {
 		if (event.key === 'Escape') {
 			event.stopPropagation();
-			$(this).val('');
-			applySearch();
-			this.blur();
+			clearSearch();
 		} else if (event.key === 'Enter') { // to the first match
 			event.preventDefault();
 			clearTimeout(searchTimer);
