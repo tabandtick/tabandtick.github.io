@@ -205,12 +205,26 @@ check('...with Notify people ticked, as in Google Docs', await alex.js(`[$('#sha
 check('...and that someone added is an editor, unless Alex chooses Viewer', await alex.js(`[$('#share .share-role').val(), $('#share .share-role option').map(function() { return $(this).text(); }).get()]`), ['editor', ['Editor', 'Viewer']]);
 await wait(300);
 check('it lists Alex as the owner', await alex.js(`$('#share .people li').map(function() { return $(this).text(); }).get()`), ['AAlexalex@example.comOwner']);
+// Sam uses Tab & Tick already, with a Google picture: Alex sees both as soon as Sam's
+// added, before Sam opens it, as in Google Docs (…_people_photos.sql)
+const samPhoto = base + 'icons/icon-48.png';
+sql(`update auth.users set raw_user_meta_data = raw_user_meta_data || '{"avatar_url":"${samPhoto}"}' where id = '${ids.sam}'`);
 await alex.js(`$('#share input[type=email]').focus(); true`);
 await alex.type('Sam@Example.com');
 await alex.js(`$('#share form')[0].requestSubmit(); true`);
 await wait(600);
-await eventually('Sam is invited, and shown as not having opened it yet', () => alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
-  ['Alex / alex@example.com', 'sam@example.com / Hasn’t opened it yet']);
+await eventually('Sam is invited, and shown by name and picture at once, with the address, as not having opened it yet', () => alex.js(`$('#share .people li').map(function() {
+  var r = $(this), img = r.children('img.face')[0];
+  return r.find('.name').text() + ' / ' + r.find('.email').text() + ' / ' + (img ? (img.naturalWidth ? img.getAttribute('src') : 'not loaded') : r.children('.face').text());
+}).get()`), ['Alex / alex@example.com / A', 'Sam / sam@example.com · Hasn’t opened it yet / ' + samPhoto]);
+check('...a long address cut short with an ellipsis, but still saying they haven’t opened it', await alex.js(`(function() {
+  var line = $('#share .people li').eq(1).find('.email'), address = line.find('.address'), was = address.text();
+  address.text('someone.with.a.very.long.name.indeed@a-long-company-name.example.com');
+  var a = address[0], l = line[0].getBoundingClientRect(), n = line.find('.not-yet')[0].getBoundingClientRect();
+  var got = [a.scrollWidth > a.clientWidth, getComputedStyle(a).textOverflow, n.left >= l.left && n.right <= l.right + 0.5 && n.width > 0];
+  address.text(was);
+  return got;
+})()`), [true, 'ellipsis', true]);
 check('Alex is told Sam will get an email, and offered the link all the same', await alex.js(`[$('#message span').text(), $('#message button').text()]`),
   ['Shared with Sam@Example.com. They’ll get an email, and a notification if they use Tab & Tick.', 'Copy link']);
 check('...as the server is to tell Sam (…_share_notices.sql)', [sql(`select notify from public.list_members where list_id = '${listId}' and email = 'sam@example.com'`),
@@ -342,6 +356,26 @@ check('...with the app’s own chevron inside it, as when adding someone, and th
   return [getComputedStyle(pick).appearance, i.left >= p.left && i.right <= p.right, getComputedStyle($('#share .share-role')[0]).appearance, $('#share .share-add .role-menu .icon').length,
     $('#share .people .name').map(function() { return Math.round(this.getBoundingClientRect().left - this.parentNode.getBoundingClientRect().left); }).get()];
 })()`), ['none', true, 'none', 1, [0, 0]]);
+// Where the email box is, beside Editor or Viewer and Share or above them, and whether what's
+// in it fits: the words in it to start, and an address
+const shareAdd = () => alex.js(`(function() {
+  var add = $('#share .share-add')[0].getBoundingClientRect(), field = $('#share .share-add input')[0], f = field.getBoundingClientRect(),
+    pick = $('#share .share-add .role-menu')[0].getBoundingClientRect(), icon = $('#share .share-add .role-menu .icon')[0].getBoundingClientRect(),
+    share = $('#share .share-add button')[0].getBoundingClientRect(), style = getComputedStyle(field), ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+  var room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  return { line: f.bottom <= pick.top && f.bottom <= share.top ? 'above' : Math.abs((f.top + f.bottom) - (pick.top + pick.bottom)) < 2 && Math.abs((f.top + f.bottom) - (share.top + share.bottom)) < 2 ? 'beside' : 'neither',
+    wide: f.width >= add.width - 1, together: Math.abs((pick.top + pick.bottom) - (share.top + share.bottom)) < 2 && pick.right <= share.left,
+    fits: [ctx.measureText(field.placeholder).width <= room, ctx.measureText('sam.morgan@example.com').width <= room], chevron: icon.left >= pick.left && icon.right <= pick.right };
+})()`);
+await alex.cdp('Emulation.setDeviceMetricsOverride', { width: 402, height: 874, deviceScaleFactor: 1, mobile: true });
+await wait(300);
+check('on a phone, the email box is on a line of its own, wide enough for an address, with Editor or Viewer and Share under it', await shareAdd(),
+  { line: 'above', wide: true, together: true, fits: [true, true], chevron: true });
+await alex.cdp('Emulation.clearDeviceMetricsOverride');
+await wait(300);
+check('...and on a computer all three are on one line, as before', await shareAdd().then(({ fits, ...rest }) => rest),
+  { line: 'beside', wide: false, together: true, chevron: true });
 await alex.js(`$('#share .close').click(); true`);
 
 // Sharing a Google list Alex already has: it becomes the shared list, with nothing copied
@@ -680,6 +714,18 @@ await eventually('Sam ticks Flour, renames the list and adds a task in Google Ta
   return [g && g.tasks.includes('Flour (plain)'), g && g.tasks.includes('Sneaked in'), !!(await inGoogle('sam', 'Mine now')), await seen(sam, 'Food shop')];
 }, [true, false, false, shownBefore], 12000);
 check('...and nobody else had any of it', [stored(), await seen(alex, 'Food shop')], [storedBefore, alexBefore]);
+
+// Who a task is for still shows to Sam, in its details too, as an editor sees it, but Sam can't change it
+sql(`set tabandtick.by = '${ids.alex}'; update public.tasks set assignee = '${ids.alex}' where list_id = '${listId}' and title = 'Flour (plain)';`);
+await eventually('Alex takes Flour: Sam’s page shows it’s Alex’s', () => whoOf(sam, 'Flour (plain)'), 'Alex', 6000);
+await sam.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.focus(); true`);
+check('...in its details too, as Sam opens it, with nothing to change it with', await sam.js(`(function() {
+  var r = ${row('Food shop', 'Flour (plain)')}.parent(), chip = r.find('.pick-person');
+  return [r.children('.details').is(':visible'), r.find('.assign-line').is(':visible'), chip.find('.person-label').text(), chip.prop('disabled'), r.find('.clear-person').is(':visible')];
+})()`), [true, true, 'Alex', true, false]);
+await sam.js(`document.activeElement.blur(); true`);
+sql(`set tabandtick.by = '${ids.alex}'; update public.tasks set assignee = null where list_id = '${listId}' and title = 'Flour (plain)';`);
+await eventually('...and Flour is no one’s again', () => whoOf(sam, 'Flour (plain)'), '', 6000);
 
 // Alex's Assign offers only those who can change the list
 await alex.js(`hideMessage(); true`);

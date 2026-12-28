@@ -13,10 +13,11 @@ import { short } from './reminders.ts';
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 // An invite to tell of (claim_share_notices): devices are the person's phones and
-// browsers, if they use Tab & Tick; emailed, whether to email them too
+// browsers, if they use Tab & Tick; emailed, whether to email them too; by_photo, the link
+// to the Google picture of whoever shared it ('' if none; missing before …_invite_photo.sql)
 export type ClaimedShare = {
   notice: number; list_id: string; email: string; role: string; list_title: string; by_name: string; by_email: string;
-  emailed: boolean; devices: (Device & { id: string })[] | null;
+  by_photo?: string | null; emailed: boolean; devices: (Device & { id: string })[] | null;
 };
 
 // One email, as Resend takes it (id: so the same one is never sent twice)
@@ -68,33 +69,113 @@ export function shareMessage(c: ClaimedShare): Message {
   return { title: sharedLine(c), body: 'Open it in Tab & Tick.', tag: 'shared-' + short(c.list_id), list: 'cloud:' + c.list_id };
 }
 
-// The email: who shared which list, and what they can do with it, its link, what Tab & Tick
-// is, and why it came. From the person's name, by Tab & Tick's address, and a reply goes to
-// them. Everything they chose (their name, the list's) is escaped in the HTML.
+// Their Google picture's link, if it's one: https, from Google's host for pictures, as the
+// list's people see it (list_people). Anything else ('' if there's none), and the email shows
+// their initial instead: a name and picture can be changed by their owner (user metadata).
+export function googlePhoto(s: string | null | undefined): string {
+  if (!s || s.length > 2000) return '';
+  let u: URL;
+  try { u = new URL(s); } catch { return ''; }
+  const google = u.hostname === 'googleusercontent.com' || u.hostname.endsWith('.googleusercontent.com');
+  return u.protocol === 'https:' && google && !u.username && !u.password && !u.port ? u.href : '';
+}
+
+// The first letter (or digit) of a name, as a capital, for the circle shown without a picture
+export function initial(name: string): string {
+  const first = name.match(/[\p{L}\p{N}]/u)?.[0] || Array.from(name)[0] || '?';
+  return Array.from(first.toUpperCase())[0];
+}
+
+export const COMPANY = 'Tab & Tick is a trading name of STARTBOOK LTD, registered in England and Wales, company number 12743199. ' +
+  'Registered office: 124 City Road, London EC1V 2NX.'; // as the website's footer says
+const LINKS = [['Tab & Tick', SITE], ['Privacy', SITE + 'privacy/'], ['Support', SITE + 'support/']];
+const LOGO = SITE + 'icons/icon-128.png'; // a PNG: Gmail shows no SVG
+
+// Colours, as the app's (style.css), and lighter ones for dark mode where the email's app
+// follows it (Apple Mail; Gmail and Outlook darken it themselves): no background but the
+// button's and the initial's, so none is turned an odd colour
+const INK = '#1f1f1f', GREY = '#444746', LINE = '#dadce0', PURPLE = '#6d4bd8';
+const DARK = '@media (prefers-color-scheme: dark) { .tt-ink { color: #e3e3e3 !important; } .tt-grey { color: #c4c7c5 !important; } ' +
+  '.tt-line { border-color: #5f6368 !important; } .tt-link { color: #bea8fa !important; } }';
+const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
+
+// The email: Tab & Tick's logo; who shared it, with their Google picture (or their initial)
+// beside their name, as in Google Docs; the list in a box, with what they can do with it and
+// its button; what Tab & Tick is; and a footer saying why it came, with Tab & Tick's links
+// and the company's details. From the person's name, by Tab & Tick's address, and a reply
+// goes to them. Everything they chose (their name, picture, the list's name) is escaped in
+// the HTML. Tables and inline styles, so Gmail, Apple Mail and Outlook all show it alike.
 export function inviteEmail(c: ClaimedShare): Email {
   const name = who(c), title = plain(c.list_title, 100), to = c.email, link = joinLink(c.list_id);
   const by = EMAIL.test(c.by_email || '') ? c.by_email : '';
+  const also = by && by !== name ? by : ''; // their address too, if it isn't the name already
   const sender = plain(c.by_name, 60).replace(/["\\<>]/g, '');
   const list = title ? '“' + title + '”' : 'a list';
   const can = c.role === 'viewer' ? 'It’s view only: you can see it, but not change it.' : 'As an editor, you can change it too.';
+  const shared = ' shared a list with you' + (c.role === 'viewer' ? ' to view' : '');
+  const why = 'You got this email because ' + name + ' shared a list with ' + to + ' in Tab & Tick. If you weren’t expecting it, you can ignore it.';
   const text = [
-    name + (by && by !== name ? ' (' + by + ')' : '') + ' shared ' + (title ? 'the list ' : '') + list + ' with you in Tab & Tick. ' + can,
+    name + (also ? ' (' + also + ')' : '') + ' shared ' + (title ? 'the list ' : '') + list + ' with you in Tab & Tick. ' + can,
     'Open it: ' + link,
     'Log in with the Google account for ' + to + ' to open it.',
     'Tab & Tick is a to-do list that works with your Google Tasks: the list goes in your Google Tasks too.',
-    'You got this email because ' + name + ' shared a list with ' + to + ' in Tab & Tick. If you weren’t expecting it, you can ignore it.',
+    why,
+    LINKS.map(([what, where]) => what + ': ' + where).join('\n'),
+    COMPANY,
   ].join('\n\n') + '\n';
-  const p = 'margin:0 0 16px';
-  const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>' +
-    '<body style="margin:0;padding:24px 16px;background:#ffffff;color:#1f1f1f;font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5">' +
-    '<div style="max-width:480px;margin:0 auto">' +
-    '<p style="' + p + '"><strong>' + escape(name) + '</strong>' + (by && by !== name ? ' (' + escape(by) + ')' : '') + ' shared ' + (title ? 'the list <strong>' + escape(list) + '</strong>' : 'a list') +
-    ' with you in Tab &amp; Tick. ' + escape(can) + '</p>' +
-    '<p style="margin:0 0 24px"><a href="' + escape(link) + '" style="display:inline-block;padding:10px 24px;border-radius:20px;background:#6d4bd8;color:#ffffff;font-weight:600;text-decoration:none">Open the list</a></p>' +
-    '<p style="' + p + '">Log in with the Google account for ' + escape(to) + ' to open it.</p>' +
-    '<p style="' + p + ';color:#444746">Tab &amp; Tick is a to-do list that works with your Google Tasks: the list goes in your Google Tasks too.</p>' +
-    '<p style="margin:0;color:#444746;font-size:13px">You got this email because ' + escape(name) + ' shared a list with ' + escape(to) + ' in Tab &amp; Tick. If you weren’t expecting it, you can ignore it.</p>' +
-    '</div></body></html>';
+
+  const photo = googlePhoto(c.by_photo);
+  const face = photo
+    ? '<img src="' + escape(photo) + '" width="40" height="40" alt="" style="display:block;width:40px;height:40px;border:0;border-radius:50%">'
+    : '<table ' + TABLE + '><tr><td width="40" height="40" align="center" valign="middle" bgcolor="' + PURPLE + '" style="width:40px;height:40px;border-radius:50%;' +
+      'background:' + PURPLE + ';color:#ffffff;font-family:' + FONT + ';font-size:18px;font-weight:600;line-height:40px;text-align:center">' + escape(initial(name)) + '</td></tr></table>';
+  const ink = (style = '') => 'class="tt-ink" style="color:' + INK + style + '"';
+  const grey = (style = '') => 'class="tt-grey" style="color:' + GREY + style + '"';
+  const a = (href: string, words: string) => '<a class="tt-link" href="' + escape(href) + '" style="color:' + PURPLE + ';text-decoration:none">' + escape(words) + '</a>';
+  const html = [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">',
+    '<title>' + escape(sharedLine(c)) + '</title><style>' + DARK + '</style></head>',
+    '<body style="margin:0;padding:0">',
+    '<table ' + TABLE + ' width="100%"><tr><td align="center" style="padding:24px 16px">',
+    '<!--[if mso]><table ' + TABLE + ' width="520"><tr><td><![endif]-->', // Outlook on Windows knows no max-width
+    '<table ' + TABLE + ' width="100%" style="max-width:520px;font-family:' + FONT + ';font-size:15px;line-height:22px">',
+    // Tab & Tick's logo
+    '<tr><td style="padding:0 0 28px"><table ' + TABLE + '><tr>',
+    '<td width="40" valign="middle"><img src="' + escape(LOGO) + '" width="40" height="40" alt="Tab &amp; Tick" style="display:block;width:40px;height:40px;border:0"></td>',
+    '<td valign="middle" ' + ink(';padding-left:8px;font-family:' + FONT + ';font-size:20px;line-height:28px;font-weight:600') + '>Tab &amp; Tick</td>',
+    '</tr></table></td></tr>',
+    // Who shared it, with their picture
+    '<tr><td style="padding:0 0 20px"><table ' + TABLE + '><tr>',
+    '<td width="40" valign="middle" style="width:40px">' + face + '</td>',
+    '<td valign="middle" style="padding-left:12px;font-family:' + FONT + '">',
+    '<div ' + ink(';font-size:15px;line-height:20px') + '><strong>' + escape(name) + '</strong>' + escape(shared) + '</div>',
+    also ? '<div ' + grey(';font-size:13px;line-height:18px') + '>' + escape(also) + '</div>' : '',
+    '</td></tr></table></td></tr>',
+    // The list, in a box, with its button
+    '<tr><td style="padding:0 0 20px"><table ' + TABLE + ' width="100%" class="tt-line" style="border:1px solid ' + LINE + ';border-radius:12px;border-collapse:separate">',
+    '<tr><td ' + ink(';padding:20px 20px 4px;font-family:' + FONT + ';font-size:18px;line-height:24px;font-weight:600') + '>' + escape(title || 'Untitled list') + '</td></tr>',
+    '<tr><td ' + grey(';padding:0 20px 16px;font-family:' + FONT + ';font-size:14px;line-height:20px') + '>' + escape(can) + '</td></tr>',
+    '<tr><td style="padding:0 20px 20px"><table ' + TABLE + '><tr>',
+    '<td bgcolor="' + PURPLE + '" style="border-radius:20px;mso-padding-alt:10px 24px">',
+    '<a href="' + escape(link) + '" style="display:inline-block;padding:10px 24px;border-radius:20px;background:' + PURPLE +
+      ';color:#ffffff;font-family:' + FONT + ';font-size:15px;line-height:20px;font-weight:600;text-decoration:none">Open the list</a>',
+    '</td></tr></table></td></tr>',
+    '</table></td></tr>',
+    // Logging in, and what Tab & Tick is
+    '<tr><td ' + ink(';padding:0 0 12px;font-family:' + FONT) + '>Log in with the Google account for ' + escape(to) + ' to open it.</td></tr>',
+    '<tr><td ' + grey(';padding:0 0 28px;font-family:' + FONT) + '>Tab &amp; Tick is a to-do list that works with your Google Tasks: the list goes in your Google Tasks too.</td></tr>',
+    // The footer: why it came, the links, and the company
+    '<tr><td class="tt-line" style="border-top:1px solid ' + LINE + ';padding:16px 0 0;font-family:' + FONT + ';font-size:12px;line-height:18px">',
+    '<p ' + grey(';margin:0 0 8px') + '>' + escape(why) + '</p>',
+    '<p ' + grey(';margin:0 0 8px') + '>' + LINKS.map(([what, where]) => a(where, what)).join(' &middot; ') + '</p>',
+    '<p ' + grey(';margin:0') + '>' + escape(COMPANY) + '</p>',
+    '</td></tr>',
+    '</table>',
+    '<!--[if mso]></td></tr></table><![endif]-->',
+    '</td></tr></table></body></html>',
+  ].join('');
   return {
     id: 'share-' + c.notice, from: '"' + (sender ? sender + ' (via Tab & Tick)' : 'Tab & Tick') + '" <' + FROM + '>', to, ...(by ? { reply_to: by } : {}),
     subject: sharedLine(c), text, html,

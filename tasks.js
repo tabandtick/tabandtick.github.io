@@ -1125,11 +1125,13 @@ function assigneeOf(el) {
 }
 
 // Their face and name under the task, and on the Assign chip; the task's yours or not
-// (see showAssigned). Says whether it's for anyone.
+// (see showAssigned). In a list you can only view, the chip still shows in its details and
+// on its page, as its dates do, but can't be pressed (see lockRow). Says whether it's for anyone.
 function showWho(row, completed) {
   var el = row.children('.todo')[0], person = assigneeOf(el), shared_ = !!(el.card && shared.isShared(el.card[0].list));
-  var name = person && (person.user === shared.me() ? 'You' : firstName(person)), key = person ? person.user : '';
-  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed && !viewOnly(el.card));
+  var name = person && (person.user === shared.me() ? 'You' : firstName(person)), key = person ? person.user : '', fixed = viewOnly(el.card);
+  row.toggleClass('mine', !!person && person.user === shared.me()).toggleClass('can-assign', shared_ && !completed && !fixed)
+    .toggleClass('who-only', shared_ && !completed && fixed && !!person);
   var who = row.children('.meta').find('.who'), chip = row.find('.pick-person');
   if (who[0].drawn !== key) { // not made again each time: its picture would load again
     who[0].drawn = key;
@@ -1137,7 +1139,7 @@ function showWho(row, completed) {
     chip.children('.person-face').empty().append(person ? face(person, 20) : PERSON_ICON);
   }
   who.attr('title', person ? 'Assigned to ' + (person.name || person.email) : null);
-  chip.toggleClass('on', !!person).attr('aria-label', person ? 'Assigned to ' + (person.name || person.email) + ', change' : 'Assign to someone')
+  chip.toggleClass('on', !!person).attr('aria-label', person ? 'Assigned to ' + (person.name || person.email) + (fixed ? '' : ', change') : 'Assign to someone')
     .children('.person-label').text(person ? name : 'Assign');
   row.find('.clear-person').toggle(!!person);
   return !!person;
@@ -1156,6 +1158,9 @@ function openAssign(row) {
     }));
     closeMenu();
     pick.addClass('menu-open').children('.pick-person').attr('aria-expanded', 'true');
+    // Above, if it would go past the foot of the window, as a task's menu does (see openMenu):
+    // on a wide screen the lists' area scrolls sideways, and so cuts off what goes past its foot
+    menu.removeClass('up').toggleClass('up', menu[0].getBoundingClientRect().bottom > window.innerHeight);
   }, function(status) { showFailure('Could not load who’s in this list.', status); });
 }
 
@@ -1709,6 +1714,9 @@ function shareList(id, connected) {
       people.empty().append($.map(all, function(p) {
         var row = $('<li></li>').append(face(p, 36), $('<span class="who"></span>').append(
           $('<span class="name"></span>').text(p.name || p.email),
+          // Someone added who uses Tab & Tick, so has a name already: their address too, as in Google Docs
+          p.pending && p.name ? $('<span class="email invited"></span>').append(
+            $('<span class="address"></span>').text(p.email), $('<span class="not-yet"></span>').text(' · Hasn’t opened it yet')) :
           p.pending ? $('<span class="email"></span>').text('Hasn’t opened it yet') :
           p.name && p.email ? $('<span class="email"></span>').text(p.email) : null));
         var role = ROLES[p.role];
@@ -1998,7 +2006,9 @@ function showSharers(card, who) {
   var said = names.length ? 'Shared with ' + names.join(', ') + (here.length ? '. ' + here.join(', ') + (here.length === 1 ? ' has' : ' have') + ' it open now' : '') : null;
   card.find('.sharers').empty().attr({ title: said, 'aria-label': said })
     .append($.map(shown, function(p) { return face(p, 28).toggleClass('here', !!open[p.email])[0]; }))
-    .append(more > 0 ? $('<span class="face more-people" aria-hidden="true"></span>').text('+' + more) : null);
+    .append(more > 0 ? $('<span class="face more-people" aria-hidden="true"></span>').text('+' + more) : null)
+    // ...or, where there's less room, the first face and how many more (see .card-name in style.css)
+    .append(others.length > 2 ? $('<span class="face more-people fewer" aria-hidden="true"></span>').text('+' + (others.length - 1)) : null);
 }
 
 // Who has a shared list open has changed, or the task one of them is typing in
