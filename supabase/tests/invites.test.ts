@@ -2,11 +2,15 @@
 // functions/reminders): the notification, the email, Resend, and what's sent for what the
 // database hands over, with Resend and the push services only listening. Which invites the
 // database hands over (Notify people, the limits, the switch) is share_notices.sql's.
+// Also telling someone they've been made a list's owner (a notification alone): which are
+// handed over is make_owner.sql's.
 // Needs nothing else running:
 //   deno test -A supabase/tests/invites.test.ts
 
 import { assert, assertEquals, assertStringIncludes } from 'jsr:@std/assert@1';
-import { type ClaimedShare, type Email, inviteEmail, joinLink, resend, type ShareDeps, sendShares, shareMessage } from '../functions/_shared/invites.ts';
+import {
+  type ClaimedOwner, type ClaimedShare, type Email, inviteEmail, joinLink, type OwnerDeps, ownerMessage, resend, type ShareDeps, sendOwners, sendShares, shareMessage,
+} from '../functions/_shared/invites.ts';
 import { b64url, type Device, type Message } from '../functions/_shared/push.ts';
 
 const LIST = 'b0000000-0000-0000-0000-000000000001';
@@ -146,12 +150,58 @@ Deno.test('invites are claimed until none are left, and not after the time is up
   assertEquals([asked.length, pushed], [3, []]);
 });
 
+// ---- Being made a list's owner
+
+const made = (extra: Partial<ClaimedOwner> = {}): ClaimedOwner => ({
+  notice: 1, list_id: LIST, list_title: 'Chores', by_name: 'Alex Morgan', by_email: 'alex@example.com', devices: [], ...extra,
+});
+
+Deno.test('being made the owner: the notification says who made you the owner of which list; tapped, it opens the list', () => {
+  const m = ownerMessage(made());
+  assertEquals({ ...m, tag: '' }, { title: 'Alex Morgan made you the owner of “Chores”', body: 'Open it in Tab & Tick.', tag: '', list: 'cloud:' + LIST });
+  assert(/^owner-[0-9a-f]{8}$/.test(m.tag), m.tag); // the list's, so being made its owner again replaces it
+  assert(m.tag !== shareMessage(invite()).tag, 'not the same as its share notice');
+  assert(ownerMessage(made({ list_id: 'another' })).tag !== m.tag);
+  assertEquals(ownerMessage(made({ by_name: '', list_title: '  ' })).title, 'alex@example.com made you the owner of a list');
+  assertEquals(ownerMessage(made({ by_name: '', by_email: '' })).title, 'Someone made you the owner of “Chores”');
+  assertEquals(ownerMessage(made({ by_name: 'Eve\r\nBoss', list_title: 'x'.repeat(300) })).title, 'Eve Boss made you the owner of “' + 'x'.repeat(99) + '…”');
+});
+
+function owners(claims: ClaimedOwner[][], outcomes: Record<string, string> = {}) {
+  const pushed: string[] = [], forgotten: string[] = [], asked: number[] = [];
+  const d: OwnerDeps = {
+    claim: (n) => { asked.push(n); return Promise.resolve(claims.shift() || []); },
+    forget: (ids) => { forgotten.push(...ids); return Promise.resolve(); },
+    send: (device: Device, message: Message) => {
+      pushed.push(device.kind + ' ' + device.address + ': ' + message.title);
+      if (outcomes[device.address] === 'throws') return Promise.reject(new Error('no'));
+      return Promise.resolve((outcomes[device.address] || 'sent') as 'sent');
+    },
+  };
+  return { d, pushed, forgotten, asked };
+}
+
+Deno.test('being made the owner: each of their phones and browsers is told, until none are left; a phone that’s gone is forgotten; nothing is emailed', async () => {
+  const { d, pushed, forgotten, asked } = owners([
+    [made({ notice: 1, devices: [phone('tok-sam'), phone('https://fcm.googleapis.com/sam', 'web'), phone('old', 'android')] })],
+    [made({ notice: 2, list_id: 'b0000000-0000-0000-0000-000000000002', list_title: 'Garden', by_name: 'Sam', devices: [phone('tok-kit'), phone('broken')] })],
+  ], { old: 'gone', broken: 'throws' });
+  assertEquals(await sendOwners(d), { pushed: 3, notices: 2 });
+  assertEquals(asked, [20, 20, 20]);
+  assertEquals(pushed, ['ios tok-sam: Alex Morgan made you the owner of “Chores”', 'web https://fcm.googleapis.com/sam: Alex Morgan made you the owner of “Chores”',
+    'android old: Alex Morgan made you the owner of “Chores”', 'ios tok-kit: Sam made you the owner of “Garden”', 'ios broken: Sam made you the owner of “Garden”']);
+  assertEquals(forgotten, ['dev-old']);
+  d.until = Date.now() - 1;
+  assertEquals(await sendOwners(d), { pushed: 0, notices: 0 });
+  assertEquals(asked.length, 3);
+});
+
 // ---- The function itself, as deployed: whether it emails follows RESEND_API_KEY, read on
 // each run, so setting the secret later starts emails then, with none from before
 
 type Handler = (req: Request) => Promise<Response>;
 const calls: { name: string; body: unknown }[] = [];
-let shareClaims: unknown[][] = [];
+let shareClaims: unknown[][] = [], ownerClaims: unknown[][] = [];
 const supabase = Deno.serve({ port: 0, hostname: '127.0.0.1', onListen() {} }, async (req) => {
   const url = new URL(req.url), body = req.method === 'GET' ? null : await req.json().catch(() => null);
   const rpc = url.pathname.match(/^\/rest\/v1\/rpc\/(\w+)$/);
@@ -159,6 +209,7 @@ const supabase = Deno.serve({ port: 0, hostname: '127.0.0.1', onListen() {} }, a
     calls.push({ name: rpc[1], body });
     if (rpc[1] === 'reminders_key') return Response.json('key-1');
     if (rpc[1] === 'claim_share_notices') return Response.json(shareClaims.shift() || []);
+    if (rpc[1] === 'claim_owner_notices') return Response.json(ownerClaims.shift() || []);
     return Response.json([]);
   }
   calls.push({ name: req.method + ' ' + url.pathname + decodeURIComponent(url.search), body });
@@ -211,7 +262,7 @@ async function run(handler: Handler) {
 }
 
 Deno.test({
-  name: 'the function: no key, no emails, nor any kept for later; with it, emails go; one Resend refuses is marked not emailed',
+  name: 'the function: no key, no emails, nor any kept for later; with it, emails go; one Resend refuses is marked not emailed; then someone made an owner is told',
   sanitizeOps: false, sanitizeResources: false, // the fake Supabase stays up for the whole file
   fn: async () => {
     const handler = await reminders();
@@ -233,6 +284,15 @@ Deno.test({
     await run(handler);
     assertEquals(calls.filter((c) => c.name.startsWith('PATCH')), [{ name: 'PATCH /rest/v1/share_notices_sent?id=in.(7)', body: { emailed: false } }]);
     Deno.env.delete('RESEND_API_KEY');
+    resendStatus = 200;
+
+    // Someone made a list's owner: after the invites, their browser is told, and nothing's emailed
+    ownerClaims = [[made({ notice: 8, devices: [web] as ClaimedOwner['devices'] })]];
+    await run(handler);
+    const order = calls.map((c) => c.name).filter((n) => n.startsWith('claim_'));
+    assertEquals(order.indexOf('claim_owner_notices') > order.lastIndexOf('claim_share_notices') && order.indexOf('claim_owner_notices') < order.indexOf('claim_reminders'), true, order.join(' '));
+    assertEquals(calls.filter((c) => c.name === 'claim_owner_notices').map((c) => c.body), [{ how_many: 20 }, { how_many: 20 }]);
+    assertEquals(outside.map((o) => o.url), [web.address]);
     await supabase.shutdown();
   },
 });

@@ -1,6 +1,7 @@
 // Telling someone a list has been shared with them (…_share_notices.sql): an email to the
 // address, through Resend, and, if they use Tab & Tick, a notification on the phones and
-// browsers that take their reminders. Used by functions/reminders, and the tests.
+// browsers that take their reminders. Also telling someone they've been made a list's owner
+// (…_make_owner.sql): a notification alone. Used by functions/reminders, and the tests.
 //
 // The database hands over the invites to tell of now, within its limits, and says which
 // to email: none until the function has Resend's key, and then none are kept to send
@@ -147,4 +148,57 @@ export async function sendShares(d: ShareDeps): Promise<{ pushed: number; emaile
     if (unsent.length) await d.unsent(unsent);
   }
   return { pushed, emailed, invites };
+}
+
+// ---- Telling someone they've been made a list's owner (make_owner, …_make_owner.sql), on
+// the phones and browsers that take their reminders. The database hands over only those
+// to send (not if they've turned being told of shared lists off), each once; one that
+// couldn't be sent isn't tried again, as the list is theirs all the same.
+
+export type ClaimedOwner = {
+  notice: number; list_id: string; list_title: string; by_name: string; by_email: string; devices: (Device & { id: string })[] | null;
+};
+
+export type OwnerDeps = {
+  claim: (howMany: number) => Promise<ClaimedOwner[]>;
+  forget: (devices: string[]) => PromiseLike<unknown>;  // the device no longer takes them
+  send: (device: Device, message: Message) => Promise<Outcome | 'off'>;
+  until?: number; // stop claiming after this time (ms)
+};
+
+// "Alex Morgan made you the owner of “Chores”"
+export function ownerLine(c: ClaimedOwner): string {
+  const title = plain(c.list_title, 100);
+  const by = plain(c.by_name, 60) || plain(c.by_email, 100) || 'Someone';
+  return by + ' made you the owner of ' + (title ? '“' + title + '”' : 'a list');
+}
+
+// The notification: tapped, it opens the list. Its tag is the list's, so being made its
+// owner again replaces it.
+export function ownerMessage(c: ClaimedOwner): Message {
+  return { title: ownerLine(c), body: 'Open it in Tab & Tick.', tag: 'owner-' + short(c.list_id), list: 'cloud:' + c.list_id };
+}
+
+// Tells everyone made an owner, until there's nothing more to tell
+export async function sendOwners(d: OwnerDeps): Promise<{ pushed: number; notices: number }> {
+  let pushed = 0, notices = 0;
+  for (;;) {
+    if (d.until && Date.now() > d.until) break;
+    const claimed = await d.claim(20);
+    if (!claimed.length) break; // nothing more to send: the claim goes on past any it can't
+    notices += claimed.length;
+    const gone = new Set<string>();
+    for (const c of claimed) {
+      const message = ownerMessage(c);
+      for (const device of c.devices || []) {
+        if (gone.has(device.id)) continue;
+        const outcome = await d.send({ kind: device.kind, address: device.address, keys: device.keys }, message)
+          .catch((error) => { console.error('owner send', error); return 'failed' as const; });
+        if (outcome === 'gone') gone.add(device.id);
+        if (outcome === 'sent') pushed++;
+      }
+    }
+    if (gone.size) await d.forget([...gone]);
+  }
+  return { pushed, notices };
 }

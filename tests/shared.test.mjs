@@ -335,7 +335,7 @@ await wait(500);
 check('Alex sees Sam has joined', await alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
   ['Alex / alex@example.com', 'Sam / sam@example.com']);
 check('...as an editor, which Alex, the owner, can change by Sam’s name', await alex.js(`(function() { var pick = $('#share .people li').eq(1).find('.role-pick'); return [pick.val(), pick.find('option').map(function() { return $(this).text(); }).get()]; })()`),
-  ['editor', ['Editor', 'Viewer', 'Remove access']]);
+  ['editor', ['Editor', 'Viewer', 'Make owner', 'Remove access']]);
 check('...with the app’s own chevron inside it, as when adding someone, and the names lined up on the left, not centred', await alex.js(`(function() {
   var row = $('#share .people li').eq(1), pick = row.find('.role-pick')[0], icon = row.find('.role-menu .icon')[0];
   var p = pick.getBoundingClientRect(), i = icon.getBoundingClientRect();
@@ -702,6 +702,61 @@ await eventually('Sam’s page can change it again, and Sam’s Google list is n
 await sam.js(`hideMessage(); ${row('Food shop', 'Flour (plain)')}.siblings('input[type=checkbox]').click(); true`);
 await eventually('Sam ticks Flour: Alex sees it', () => seen(alex, 'Food shop'), alexBefore.split(', ').filter(t => t !== 'Flour (plain)').join(', '), 10000);
 check('no errors so far in Sam’s page', sam.errors, []);
+
+// ---- Make owner (…_make_owner.sql), as in Google Docs: Alex hands Food shop to Sam, a viewer
+// again, once Alex has said so; Sam can change it then, and say who can do what; Sam hands
+// it back. Not offered for Pat, who hasn't opened it yet.
+const ownerOf = () => sql(`select case owner when '${ids.alex}' then 'alex' when '${ids.sam}' then 'sam' else owner::text end from public.lists where id = '${listId}'`);
+sql(`insert into public.list_members (list_id, email, notify, invited_by) values ('${listId}', 'pat@example.com', false, '${ids.alex}')`);
+await alex.js(`hideMessage(); new Promise(function(done) { shared.setRole('${alexShop}', 'sam@example.com', 'viewer', done, done); })`);
+await eventually('(Sam is a viewer again, as Sam’s page and Google list show)', async () => [roleOf('sam@example.com'), await sam.js(`${cardOf('Food shop')}.hasClass('view-only')`),
+  !!(await inGoogle('sam', 'Food shop (view only)'))], ['viewer', true, true], 10000);
+await alex.js(`hideMessage(); shareList('${alexShop}'); true`);
+await eventually('(Alex’s share dialog lists them)', peopleNow, ['Alex / Owner', 'Sam / viewer', 'pat@example.com / editor']);
+check('Alex can make Sam the owner, who has opened it, but not Pat, who hasn’t yet', await alex.js(`$('#share .people li').map(function() {
+  return $(this).find('.role-pick option').map(function() { return $(this).text(); }).get().join(', ');
+}).get()`), ['', 'Editor, Viewer, Make owner, Remove access', 'Editor, Viewer, Remove access']);
+await alex.js(`$('#share .people li').eq(1).find('.role-pick').val('owner').trigger('change'); true`);
+check('choosing Make owner asks first, saying what it means, over the share dialog', await alex.js(`[$('#dialog')[0].open, $('#dialog h2').text(), $('#dialog p').text(), $('#dialog .ok').text(),
+  $('#dialog .ok').hasClass('danger'), $('#share')[0].open, $('#share .people li').eq(1).find('.role-pick').val()]`),
+  [true, 'Make Sam the owner?', '“Food shop” will be Sam’s: only Sam will be able to say who can do what in it, or delete it. You’ll be an editor, and only Sam can make you the owner again.',
+    'Make owner', false, true, 'viewer']);
+await alex.js(`$('#dialog .cancel').click(); true`);
+await wait(500);
+check('Cancel changes nothing', [await alex.js(`$('#dialog')[0].open`), await alex.js(`$('#share')[0].open`), ownerOf(), roleOf('sam@example.com'), roleOf('alex@example.com'),
+  sql(`select count(*) from public.owner_notices`)], [false, true, 'alex', 'viewer', 'owner', '0']);
+await alex.js(`$('#share .people li').eq(1).find('.role-pick').val('owner').trigger('change'); true`);
+await alex.js(`$('#dialog form')[0].requestSubmit(); true`);
+await eventually('Make owner: Sam owns Food shop, and Alex is an editor', () => [ownerOf(), roleOf('sam@example.com'), roleOf('alex@example.com'), roleOf('pat@example.com')],
+  ['sam', 'owner', 'editor', 'editor']);
+check('...and Sam is to be told, by Alex', sql(`select count(*) from public.owner_notices where list_id = '${listId}' and user_id = '${ids.sam}' and by_user = '${ids.alex}'`), '1');
+await eventually('Alex’s share dialog shows Sam as the owner, and nothing for Alex to change', peopleNow, ['Sam / Owner', 'Alex / Editor', 'pat@example.com / Editor']);
+check('...and Alex is told', await alex.js(`$('#message span').text()`), 'Sam is the owner of “Food shop” now. You’re an editor.');
+await alex.js(`$('#share .close').click(); true`);
+check('Alex’s menu says Leave, not Delete, now', await alex.js(`${cardOf('Food shop')}.find('[data-list-do=delete]').text()`), 'Leave list');
+await eventually('Sam’s page: Sam can change it now, can delete it, and is told', () => sam.js(`(function() { var c = ${cardOf('Food shop')};
+  return [c.hasClass('view-only'), c.find('.list-title').prop('readOnly'), c.find('[data-list-do=delete]').text(), $('#message span').text()]; })()`),
+  [false, false, 'Delete list', 'You’re the owner of “Food shop” now.'], 10000);
+await eventually('...and Sam’s Google list is named as the list again, synced both ways from now', async () => [!!(await inGoogle('sam', 'Food shop')), await inGoogle('sam', 'Food shop (view only)'),
+  sql(`select view_only from public.google_copies where list_id = '${listId}' and user_id = '${ids.sam}'`)], [true, null, 'f'], 10000);
+await google('sam', 'POST', `lists/${(await inGoogle('sam', 'Food shop')).id}/tasks`, { title: 'Oat milk' });
+await sam.js(`hideMessage(); refreshAll(); true`);
+await eventually('what Sam adds in Google Tasks now reaches the list, and Alex', async () => [stored().split(', ').includes('Oat milk'), ((await seen(alex, 'Food shop')) || '').split(', ').includes('Oat milk')],
+  [true, true], 12000);
+const samPeople = () => sam.js(`$('#share .people li').map(function() { var r = $(this); return r.find('.name').text() + ' / ' + (r.find('.role-pick').val() || r.find('.role').text()); }).get()`);
+await sam.js(`shareList(${cardOf('Food shop')}[0].list); true`);
+await eventually('Sam’s share dialog: Sam says who can do what now, and can add people', async () => [await samPeople(), await sam.js(`$('#share .share-add').is(':visible')`)],
+  [['Sam / Owner', 'Alex / editor', 'pat@example.com / editor'], true]);
+await sam.js(`$('#share .people li').eq(1).find('.role-pick').val('owner').trigger('change'); true`);
+check('Sam hands it back to Alex, asked first too', await sam.js(`[$('#dialog')[0].open, $('#dialog h2').text()]`), [true, 'Make Alex the owner?']);
+await sam.js(`$('#dialog form')[0].requestSubmit(); true`);
+await eventually('Alex owns it again, and Sam is an editor', () => [ownerOf(), roleOf('alex@example.com'), roleOf('sam@example.com')], ['alex', 'owner', 'editor']);
+await eventually('...as both pages show', async () => [await sam.js(`${cardOf('Food shop')}.find('[data-list-do=delete]').text()`), await alex.js(`${cardOf('Food shop')}.find('[data-list-do=delete]').text()`),
+  await alex.js(`$('#message span').text()`)], ['Leave list', 'Delete list', 'You’re the owner of “Food shop” now.'], 10000);
+await sam.js(`$('#share .close').click(); hideMessage(); true`);
+await alex.js(`hideMessage(); true`);
+sql(`delete from public.list_members where list_id = '${listId}' and email = 'pat@example.com'; delete from public.owner_notices;`);
+check('no errors so far in Alex’s or Sam’s page', [...alex.errors, ...sam.errors], []);
 
 // Sam leaves; Alex deletes
 await sam.js(`shared.remove(${cardOf('Food shop')}[0].list); true`);
