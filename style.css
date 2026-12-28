@@ -1584,7 +1584,8 @@ li.no-notes .notes-line {
   flex: none;
 }
 
-li:not(.can-assign) .assign-line {
+/* Assign, where it can be: or who it's for, read-only, in a list you can only view (see showWho) */
+li:not(.can-assign, .who-only) .assign-line {
   display: none;
 }
 
@@ -3132,6 +3133,22 @@ ul.list li.on-page > .links {
 
 .sub-when.overdue {
   color: var(--red);
+}
+
+/* Its deadline, next to its date, as under it in the list: red once that day has gone */
+.page-sub-open .sub-when {
+  margin-right: 10px;
+}
+
+.page-sub-open .sub-until {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.page-sub-open .sub-until.overdue {
+  color: var(--red);
+  font-weight: 600;
 }
 
 .page-add {

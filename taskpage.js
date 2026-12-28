@@ -249,15 +249,19 @@ var taskPage = (function() {
       p.where.find('span').text(parent.length ? 'Subtask of ' + ($.trim(parent.val()) || 'new task') : '');
     }
     var subs = subtaskRows(todo).get();
+    // Each one's date and deadline as its row says them under it in the list (see renderMeta)
     var drawn = $.map(subs, function(sub) {
-      var t = $(sub).children('.todo');
-      return { key: taskKey(t[0]), title: $.trim(t.val()), done: t.hasClass('checked'), when: t.hasClass('checked') ? '' : $(sub).find('.when').text(), late: $(sub).find('.when').hasClass('overdue') };
+      var t = $(sub).children('.todo'), done = t.hasClass('checked'), when = $(sub).find('.when'), until = $(sub).find('.until');
+      return { key: taskKey(t[0]), title: $.trim(t.val()), done: done, when: done ? '' : when.text(), late: when.hasClass('overdue'),
+        until: done ? '' : until.text(), gone: until.hasClass('overdue') };
     });
     if (differs(p.subs, drawn)) {
       p.subs.children('.page-sub-list').empty().append($.map(drawn, function(sub) {
         return $('<div class="page-sub"></div>').toggleClass('done', sub.done).attr('data-key', sub.key).append(
           $('<button type="button" class="page-sub-tick" role="checkbox"></button>').attr({ 'aria-checked': String(sub.done), 'aria-label': (sub.done ? 'Reopen ' : 'Complete ') + (sub.title || 'new task') }),
-          $('<button type="button" class="page-sub-open"></button>').append($('<span class="title"></span>').text(sub.title || 'No title'), sub.when ? $('<span class="sub-when"></span>').toggleClass('overdue', sub.late).text(sub.when) : null));
+          $('<button type="button" class="page-sub-open"></button>').append($('<span class="title"></span>').text(sub.title || 'No title'),
+            sub.when ? $('<span class="sub-when"></span>').toggleClass('overdue', sub.late).text(sub.when) : null,
+            sub.until ? $('<span class="sub-until"></span>').toggleClass('overdue', sub.gone).text(sub.until) : null));
       }));
     }
     var adds = !li.hasClass('subtask') && !ticked && !el.assigned && !viewOnly(el.card);
