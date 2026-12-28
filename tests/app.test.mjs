@@ -1120,7 +1120,7 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
 
 // ---- A list you can only view keeps a fair share of its heading for its name: when the
 // card is narrow, View only shows just its eye (still read out, and said on hover), with
-// fewer faces, then no Share (the faces open the same). Only then is the name cut short, with "…"
+// fewer faces, then Share shows just its icon (still read out). Only then is the name cut short, with "…"
 {
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await wait(200);
@@ -1140,19 +1140,21 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
     var card = cardFor('V1'), label = card.find('.view-label')[0], title = card.find('.list-title')[0], words = card.find('.view-words')[0];
     return { label: Math.round(label.getBoundingClientRect().width), words: !!words && getComputedStyle(words).position === 'static',
       faces: card.find('.sharers').children(':visible').map(function() { return $(this).text(); }).get(), share: card.find('.card-head .share').is(':visible'),
+      shareWidth: Math.round(card.find('.card-head .share')[0].getBoundingClientRect().width),
       title: Math.round(title.getBoundingClientRect().width), fits: title.scrollWidth <= title.clientWidth };
   })()`);
   let h = await head();
   check('a list you can only view, among three in a 1440px window: View only shows just its eye, still said on hover and read out', [h.label <= 32, await js(`cardFor('V1').find('.view-label').attr('title')`), await js(`cardFor('V1').find('.view-label').text()`)],
     [true, 'You can see this list, but not change it', 'View only']);
-  check('...with the first face and how many more, and no Share: the faces open the same', [h.faces, h.share, await js(`cardFor('V1').find('.sharers').is(':visible')`)], [['S', '+2'], false, true]);
-  check('...so its name has room, and is all there', [h.title >= 180, h.fits], [true, true]);
+  check('...with the first face and how many more, and Share as just its icon, still named Share', [h.faces, h.share, h.shareWidth <= 32, await js(`cardFor('V1').find('.card-head .share').attr('aria-label')`)],
+    [['S', '+2'], true, true, 'Share']);
+  check('...so its name has room, and is all there', h.fits, true);
   await js(`cardFor('V1').find('.list-title').val('Family calendar, with everyone’s birthdays and the school holidays'); true`);
   h = await head();
   check('...and a name too long for it is cut short with “…”', [h.fits, await js(`getComputedStyle(cardFor('V1').find('.list-title')[0]).textOverflow`)], [false, 'ellipsis']);
   await js(`cardFor('V1').find('.list-title').val('Family calendar').end().css('min-width', '460px'); true`);
   h = await head();
-  check('a little wider, Share is back, with View only still just its eye and fewer faces', [h.label <= 32, h.faces, h.share], [true, ['S', '+2'], true]);
+  check('a little wider, Share is in words again, with View only still just its eye and fewer faces', [h.label <= 32, h.faces, h.share, h.shareWidth > 40], [true, ['S', '+2'], true, true]);
   await js(`cardFor('V1').css('min-width', '700px'); true`);
   h = await head();
   check('wider still, all of it: View only in words, the three faces, and Share', [h.label > 60, h.words, h.faces, h.share, h.fits], [true, true, ['S', 'J', 'P'], true, true]);
@@ -1275,7 +1277,10 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('with a server from before that switch, none shown for lists shared with you', (await sharesNow())[0], false);
   await reopen(`serverSays = { on: true, at: 450, assigned: true, shared: true, allowed: true }`);
   check('...with one: being told when someone shares a list with you, on to start, out of shared lists too', await sharesNow(), [true, true]);
-  check('...with its own label', await js(`$('#reminders .reminders-shared').closest('label').text().trim()`), 'Tell me when someone shares a list with me');
+  check('...with its own label, which says it’s for being made a list’s owner too', await js(`$('#reminders .reminders-shared').closest('label').text().trim()`), 'Tell me when someone shares a list with me or makes me its owner');
+  check('...and where its words take two lines, as on a phone, its box stays full size, by the first line', await js(`(function() {
+    var d = $('#reminders').css('width', '300px'), box = d.find('.reminders-shared')[0].getBoundingClientRect(), words = d.find('.reminders-shared').closest('label')[0].getBoundingClientRect();
+    var r = [Math.round(box.width), Math.round(box.height), words.height > 30, box.top - words.top < 6]; d.css('width', ''); return r; })()`), [18, 18, true, true]);
   await js(`told = []; serverSays = { on: true, at: 450, assigned: true, shared: false, allowed: true }; true`);
   await click(...(await box(`$('#reminders .reminders-shared')[0]`)).slice(0, 2));
   await wait(50);
@@ -1598,6 +1603,17 @@ check('dragging by the handle with a finger moves the task', (await s()).order, 
     await menuAt('Task 12', 400), { row: true, onScreen: true, up: false, scrolls: true, first: true, last: true });
   check('...high on the screen, it opens below the task, whole', await menuAt('Task 3', 100), { row: true, onScreen: true, up: false, scrolls: false, first: true, last: true });
   check('...and low down, above it, whole', await menuAt('Task 20', 860), { row: true, onScreen: true, up: true, scrolls: false, first: true, last: true });
+  // As in Google Tasks, an open menu is over the + where they meet, and the + is back on top once it's closed
+  await menuAt('Task 12', 400);
+  check('a task’s menu that reaches down to the + is over it, not under it', await js(`(function() {
+    var m = $('.menu-open > .menu')[0].getBoundingClientRect(), f = $('#fab')[0].getBoundingClientRect();
+    var x = (Math.max(m.left, f.left) + Math.min(m.right, f.right)) / 2, y = (Math.max(m.top, f.top) + Math.min(m.bottom, f.bottom)) / 2;
+    return [$('#fab').is(':visible'), m.right > f.left + 8 && m.bottom > f.top + 8, $(document.elementFromPoint(x, y)).closest('.menu-open > .menu').length];
+  })()`), [true, true, 1]);
+  check('...and with the menu closed, the + is on top again', await js(`(function() {
+    closeMenu(); var f = $('#fab')[0].getBoundingClientRect();
+    return $(document.elementFromPoint(f.left + f.width / 2, f.top + f.height / 2)).closest('#fab').length;
+  })()`), 1);
   await js(`closeMenu(); lists.splice(listsWere); document.documentElement.style.removeProperty('--top'); if (!wasCurrent) $('#cards .card').first().removeClass('current');
     document.body.style.paddingBottom = ''; window.scrollTo(0, 0); true`);
   await cdp('Emulation.clearDeviceMetricsOverride');
