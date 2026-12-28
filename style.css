@@ -872,10 +872,23 @@ body:has(#cards .card.current.view-only) #fab,
 .reminders-on,
 .reminders-assigned,
 .reminders-shared {
+  flex: none; /* full size, even by words that take two lines */
   width: 18px;
   height: 18px;
   margin: 0;
   accent-color: var(--accent);
+}
+
+/* Words that take two lines, on a phone: the box is by the first */
+.reminders-told label,
+.reminders-shares label {
+  align-items: flex-start;
+}
+
+.reminders-assigned,
+.reminders-shared {
+  margin-top: 2px;
+  margin-top: calc((1lh - 18px) / 2);
 }
 
 .reminders-at {
