@@ -26,15 +26,19 @@ addEventListener('error', function(e) { tell('error', e.message); });
 document.addEventListener('touchstart', function() { tell('touched', ''); }, true);
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
 </script>`;
+// With ?fixes (testTheMenuSearchAndShare), My Tasks has 14 tasks, every task shows its menu
+// button, and Shopping can be shared, with made-up people.
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
+  var FIXES = location.search === '?fixes';
+  var LONG = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen'];
   var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
   var made = 0, LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
   window.send = function(method, path, body, done) {
     var m = path.match(/lists\\/([^/?]+)\\/tasks/), answer = body || {};
     if (path.indexOf('users/@me/lists?') === 0) answer = { items: LISTS };
     else if (path === 'users/@me/lists/@default') answer = LISTS[0];
-    else if (m && method === 'GET') answer = { items: /showCompleted=true/.test(path) ? [] : ['One', 'Two', 'Three'].map(function(n, i) {
-      return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: '000' + i, updated: new Date().toISOString() };
+    else if (m && method === 'GET') answer = { items: /showCompleted=true/.test(path) ? [] : (FIXES && m[1] === 'L1' ? LONG : ['One', 'Two', 'Three']).map(function(n, i) {
+      return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: String(i).padStart(4, '0'), updated: new Date().toISOString() };
     }) };
     if (method === 'POST') answer = $.extend({ id: 'new' + made++ }, body);
     setTimeout(function() { if (done) done(answer); }, 5);
@@ -43,16 +47,47 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   cloud.reminders = function(email, body, done) { if (done) done({ on: true, at: 540, allowed: true }); };
   window.currentAccount = function() { return 'alex@example.com'; };
   shared.start = function(done) { if (done) done(); };
+  if (FIXES) {
+    // On a phone only the task being edited shows its menu button (style.css): here they all
+    // do, so a finger can open the menu of a task low on the screen, in the middle, and high up
+    $('<style>ul.list li > .more { visibility: visible !important; }</style>').appendTo('head');
+    // Shopping as a shared list of yours, without Tab & Tick's server
+    auth.canShare = true;
+    var realShare = shareList;
+    shareList = function(id) {
+      var list = findList(id);
+      if (list) { list.shared = true; list.owned = true; }
+      return realShare(id, true);
+    };
+    shared.people = function(id, done) {
+      if (done) done([{ id: 'alex@example.com', user: 'u1', name: 'Alex Morgan', email: 'alex@example.com', role: 'owner', type: 'user', photo: '' },
+        { id: 'jo@example.com', user: 'u2', name: 'Jo Bloggs', email: 'jo@example.com', role: 'writer', type: 'user', photo: '' }]);
+    };
+  }
   loggedOut(false);
   showHome(false);
   start();
   var said = '';
   // The middle of something on the page, if it's there. An iPhone gives places on the page from
   // the top of what's in view, even when it has slid the page up for its keyboard.
-  function spot(what) {
-    var el = $(what).filter(':visible')[0], r = el && el.getBoundingClientRect();
+  function spot(what) { return spotOf($(what).filter(':visible')[0]); }
+  function spotOf(el) {
+    var r = el && el.getBoundingClientRect();
     return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) : '';
   }
+  // The height of the clock and battery at the top, as the page is told it
+  var probe = $('<div style="position:fixed;top:0;height:env(safe-area-inset-top);visibility:hidden"></div>').appendTo('body'), bar = probe[0].offsetHeight;
+  probe.remove();
+  // A task's open menu, and in it an item, if the whole of it can be seen there
+  function taskMenu() { return $('ul.list li.menu-open > .menu')[0]; }
+  function inMenu(what) {
+    var m = taskMenu(), el = m && $(m).children(what).filter(':visible')[0];
+    if (!el) return '';
+    var r = el.getBoundingClientRect(), b = m.getBoundingClientRect();
+    return r.top >= b.top && r.bottom <= b.bottom ? spotOf(el) : '';
+  }
+  // The menu buttons of the current list's tasks
+  function moreButtons() { return $('.card.current .claire > li:not(.no-match) > .more').get(); }
   setInterval(function() {
     var now = JSON.stringify({
       tabs: $('#list-tabs .tab[data-list]').map(function() {
@@ -73,15 +108,50 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         under: (function() { // halfway down from the list's last task to the bottom of the screen
           var r = $('.card.current')[0]?.getBoundingClientRect();
           return r && r.bottom < innerHeight - 100 ? Math.round(innerWidth / 2) + ' ' + Math.round((r.bottom + innerHeight) / 2) : '';
-        })() },
-      line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length
+        })(),
+        heading: spot('#header h1'),
+        // A task's menu button: the lowest clear of the + button, the one nearest the middle of the screen, and the first
+        low: spotOf(moreButtons().filter(function(el) { var r = el.getBoundingClientRect(); return r.top > bar && r.bottom < $('#fab')[0].getBoundingClientRect().top - 8; }).pop()),
+        mid: spotOf(moreButtons().sort(function(a, b) {
+          var at = function(el) { var r = el.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - innerHeight / 2); };
+          return at(a) - at(b);
+        })[0]),
+        high: spotOf(moreButtons()[0]),
+        menuTop: inMenu('[data-move=top]'), menuDown: inMenu('[data-move=down]'), menuBox: spotOf(taskMenu()),
+        search: spot('#search'), clear: spot('#search .search-clear'),
+        listMore: spot('.card.current .card-head .more'), shareItem: spot('.card.current .card-head .menu [data-list-do=share]'),
+        email: spot('#share .share-add input'), role: spot('#share .share-add select') },
+      line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length,
+      // For testTheMenuSearchAndShare
+      bar: bar, scrollY: Math.round(scrollY), shown: $('.card.current .claire > li:not(.no-match) > .todo').map(function() { return this.value; }).get(),
+      taskMenu: (function() {
+        var m = taskMenu();
+        if (!m) return null;
+        var b = m.getBoundingClientRect(), last = $(m).children(':visible').last()[0].getBoundingClientRect();
+        return { top: Math.round(b.top), bottom: Math.round(b.bottom), up: $(m).hasClass('up'), scrolls: m.scrollHeight > m.clientHeight + 1, scrolled: Math.round(m.scrollTop),
+          lastSeen: last.top >= b.top - 1 && last.bottom <= b.bottom + 1, task: $(m).siblings('.todo').val() };
+      })(),
+      search: (function() {
+        var box = $('#search')[0].getBoundingClientRect(), field = $('#search input')[0];
+        return { words: field.value, open: box.width > 200, cross: $('#search .search-clear').is(':visible'), focused: document.activeElement === field };
+      })(),
+      share: (function() {
+        var d = $('#share')[0];
+        if (!d || !d.open) return null;
+        var add = $('#share .share-add')[0].getBoundingClientRect(), field = $('#share .share-add input')[0], f = field.getBoundingClientRect(), pick = $('#share .share-add .role-menu')[0].getBoundingClientRect();
+        var style = getComputedStyle(field), ctx = (window.measure = window.measure || document.createElement('canvas').getContext('2d'));
+        ctx.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+        var room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { ownLine: f.bottom <= pick.top, wide: f.width >= add.width - 1, fits: [field.scrollWidth <= field.clientWidth + 1, ctx.measureText(field.value || field.placeholder).width <= room],
+          value: field.value, role: $('#share .share-role').val(), picking: document.activeElement === $('#share .share-role')[0] };
+      })()
     });
     if (now !== said) tell('page', said = now);
   }, 100);
 }, 500); });</script>`;
 
 let page = null, touched = false, lineSeen = false, heldSeen = false;
-const steps = {}, errors = [];
+const steps = {}, errors = [], saw = {};
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname), asked = url.search.slice(1);
@@ -91,6 +161,8 @@ const server = createServer((req, res) => {
       let answer = '';
       if (path === '/test/page') { page = JSON.parse(body); lineSeen ||= page.line; heldSeen ||= page.tabs.some(t => t.held); }
       else if (path === '/test/touched') { if (req.method === 'POST') touched = true; else answer = touched ? 'yes' : ''; }
+      else if (path === '/test/reset') page = null, touched = false; // the app's about to start again
+      else if (path === '/test/saw') { const [what, value] = asked.split('='); saw[what] = decodeURIComponent(value || ''); console.log('  saw ' + what + ': ' + saw[what]); }
       else if (path === '/test/error') errors.push(body);
       else if (path === '/test/log') console.log('  (' + body + ')');
       else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }
@@ -173,6 +245,27 @@ const added = step => [steps[step]?.task, steps[step]?.typing, steps[step]?.pane
 check('+ opens a panel on top of the keyboard, where Enter goes on to another', added('new-task'), ['Jam', true, true]);
 check('...and Save puts them at the top of the list', [added('new-saved'), steps['new-saved']?.firsts], [['', false, null], ['Tea', 'Jam']]);
 check('a swipe under a list’s last task goes to the list before, as one across it does', [!!steps['new-saved']?.spots?.under, at('swiped-under')], [true, ['L2 L1 L4 L5* L3', false, false]]);
+// testTheMenuSearchAndShare, on My Tasks with 14 tasks
+const menu = step => { const s = steps[step], m = s?.taskMenu; return m && { onScreen: s.bar > 20 && m.top >= s.bar && m.bottom <= s.seen[1], up: m.up, scrolls: m.scrolls }; };
+const shown = step => steps[step]?.shown || [];
+check('(the clock’s height is known to the page, and the list is long)', [steps['fixes-start']?.bar > 20, shown('fixes-start').length], [true, 14]);
+check('a task’s menu low on the screen opens above it, all on the screen', menu('menu-low'), { onScreen: true, up: true, scrolls: false });
+check('...and its Move to top works', [shown('menu-low-moved')[0], steps['menu-low-moved']?.menu], [steps['menu-low']?.taskMenu?.task, 0]);
+check('in the middle of the screen, with no room for all of it either way, it stays on the screen and scrolls', [menu('menu-mid')?.onScreen, menu('menu-mid')?.scrolls], [true, true]);
+check('...a finger scrolls it to its last item, and not the page', [steps['menu-mid-scrolled']?.taskMenu?.scrolled > 0, steps['menu-mid-scrolled']?.taskMenu?.lastSeen, steps['menu-mid-scrolled']?.scrollY === steps['menu-mid']?.scrollY, menu('menu-mid-scrolled')?.onScreen],
+  [true, true, true, true]);
+check('...and its Move down works', shown('menu-mid-moved').indexOf(steps['menu-mid']?.taskMenu?.task) - shown('menu-mid').indexOf(steps['menu-mid']?.taskMenu?.task), 1);
+check('high on the screen it opens below the task, all on the screen', menu('menu-high'), { onScreen: true, up: false, scrolls: false });
+check('...and its Move down works', [shown('menu-high-moved')[1], steps['menu-high-moved']?.menu], [steps['menu-high']?.taskMenu?.task, 0]);
+const search = step => steps[step] && { ...steps[step].search, shown: shown(step).length };
+check('typing in the search opens it, with a cross, and only matching tasks show', search('search-typed'), { words: 'tw', open: true, cross: true, focused: true, shown: 2 });
+check('...and tapping somewhere else leaves it open, with the words and the cross', search('search-left'), { words: 'tw', open: true, cross: true, focused: false, shown: 2 });
+check('...and the cross clears it: every task shows, and the box is its icon again', search('search-cleared'), { words: '', open: false, cross: false, focused: false, shown: 14 });
+const share = step => steps[step]?.share;
+check('in the share dialog the email box is on a line of its own, the whole width, and a typed address fits', share('share-typed'),
+  { ownLine: true, wide: true, fits: [true, true], value: 'sam.morgan@example.com', role: 'editor', picking: false });
+check('...and tapping Editor opens the phone’s list of what they can do', [saw.picker === 'wheel' || saw.picker === 'menu', share('share-picker')?.picking], [true, true]);
+check('...where Viewer can be chosen', share('share-chose')?.role, 'viewer');
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');
