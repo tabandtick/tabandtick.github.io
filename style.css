@@ -725,6 +725,54 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   display: inline-flex;
 }
 
+/* The list's name, and what's by it: View only, the faces of who else has it, and Share.
+   On a narrow card what's by it gives way first, so the name keeps a fair share of the
+   heading, and only then is it cut short with "…" (see .list-title). On a list you can
+   only view: View only shows just its eye (its words still read out, and said on hover),
+   with fewer faces; then no Share, as the faces open the same. */
+.card-name {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  container: card-name / inline-size;
+}
+
+.card-head .sharers .fewer {
+  display: none;
+}
+
+@container card-name (width < 450px) {
+  .card.view-only .view-label {
+    padding: 4px 6px;
+  }
+
+  .card.view-only .view-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  /* The first face, and how many more (see showSharers) */
+  .card.view-only .sharers:has(> .fewer) > .face:not(:first-child, .fewer) {
+    display: none;
+  }
+
+  .card.view-only .sharers .fewer {
+    display: grid;
+  }
+}
+
+@container card-name (width < 340px) {
+  .card.view-only .card-head .share {
+    display: none;
+  }
+}
+
 .card.view-only .new-task,
 .card.view-only .empty p,
 .card.view-only .empty-new,
@@ -1122,16 +1170,36 @@ main {
   align-items: start;
 }
 
-/* Side by side, sharing the width, at least 372px each; more scroll sideways */
+/* Side by side, sharing the width, at least 372px each, as in Google Tasks. More than fit
+   scroll sideways in the lists' own area, not the whole page, so the bar above and the
+   sidebar stay put (see scrollLists in script.js for dragging a list to its edge). What
+   scrolls cuts off anything outside it, such as a menu by the foot of a list, so it
+   reaches the foot of the window and, below the lists, over the page's margin. */
 @media (min-width: 961px) {
   #cards {
     display: flex;
     align-items: flex-start;
+    overflow-x: auto;
+    margin: 0 -16px -100px; /* to the edges of main's padding, and over its margin below */
+    padding: 0 16px 100px;
   }
 
-  .card {
+  .signed-in:not(.assigned-view) #cards:has(> .card),
+  .signed-in.assigned-view #cards:has(> .card.in-view) {
+    min-height: calc(100vh - 64px - var(--top)); /* below the bar at the top */
+    min-height: calc(100dvh - 64px - var(--top));
+  }
+
+  /* ...and while a task or a list is dragged, what's moved past its foot doesn't make it
+     scroll up and down */
+  body.dragging-list #cards,
+  #cards:has(li.dragging) {
+    overflow-y: hidden;
+  }
+
+  #cards > .card {
     flex: 1 1 0;
-    min-width: 372px;
+    min-width: 372px; /* not the 0 below, for narrower windows */
   }
 }
 
@@ -1266,6 +1334,7 @@ main {
   background: none;
   font-size: 18px;
   font-weight: 400;
+  text-overflow: ellipsis; /* if it's too long for the room it has, as in Google Tasks (but not while it's typed in) */
 }
 
 .list-title:hover,
@@ -1668,6 +1737,12 @@ li:not(.can-assign, .who-only) .assign-line {
 
 .assign.menu-open .people-menu {
   display: block;
+}
+
+/* ...or above it, if there isn't room below (see openAssign) */
+.people-menu.up {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .people-menu button {
