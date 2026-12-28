@@ -601,7 +601,7 @@ async function shoot(deviceName, state, themeName) {
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     const ls = {
       'tabandtick-logged-out': '1', 'tabandtick-tab': state.tab || 'L1', 'tabandtick-view': '',
-      'tabandtick-account': 'alex@example.com',
+      'tabandtick-account': JSON.stringify('alex@example.com'),
       'tabandtick-accounts': JSON.stringify([{ email: 'alex@example.com', name: 'Alex Morgan', picture: '' }, { email: 'alex.morgan@work.example', name: 'Alex Morgan (work)', picture: '' }]),
       ['tabandtick-seen:alex@example.com:L2']: String(Date.now() - 2 * 864e5),
       ['tabandtick-reminders:alex@example.com']: JSON.stringify({ on: true, at: 540, assigned: true, shared: true }),
