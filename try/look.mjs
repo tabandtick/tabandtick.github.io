@@ -26,7 +26,7 @@ const server = createServer((req, res) => {
   if (path.startsWith('look-out/')) { // the screenshots, for the review sheets
     const f = join(out, path.slice('look-out/'.length));
     if (!f.startsWith(out) || !existsSync(f)) { res.writeHead(404); return res.end(); }
-    res.writeHead(200, { 'Content-Type': 'image/png' });
+    res.writeHead(200, { 'Content-Type': f.endsWith('.html') ? 'text/html; charset=utf-8' : 'image/png' });
     return res.end(readFileSync(f));
   }
   let file = join(repo, path);
@@ -238,7 +238,7 @@ function afterSetup() {
 // ---- The checks, in the page. Each gives { check, where, what }.
 
 function checks(opts) {
-  var out = [], W = innerWidth, H = innerHeight, de = document.documentElement;
+  var out = [], de = document.documentElement, W = de.clientWidth, H = innerHeight;
   function desc(el) {
     if (!el || el.nodeType !== 1) return '?';
     var s = el.tagName.toLowerCase();
@@ -266,7 +266,18 @@ function checks(opts) {
     range.selectNodeContents(node);
     var rects = Array.prototype.filter.call(range.getClientRects(), function(r) { return r.width > 1 && r.height > 1; });
     if (!rects.length) continue;
-    texts.push({ node: node, el: parent, rects: rects, text: node.data.trim().slice(0, 50) });
+    var shown = rects.map(function(r) { // as much of it as isn't hidden by a box it's in (an ellipsis, say)
+      var c = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      for (var a = parent; a && a !== document.body; a = a.parentElement) {
+        var acs = getComputedStyle(a);
+        if (acs.overflowX === 'visible' && acs.overflowY === 'visible') continue;
+        var ab = a.getBoundingClientRect(), l = ab.left + a.clientLeft, t = ab.top + a.clientTop;
+        if (acs.overflowX !== 'visible') { c.left = Math.max(c.left, l); c.right = Math.min(c.right, l + a.clientWidth); }
+        if (acs.overflowY !== 'visible') { c.top = Math.max(c.top, t); c.bottom = Math.min(c.bottom, t + a.clientHeight); }
+      }
+      return c;
+    }).filter(function(c) { return c.right - c.left > 1 && c.bottom - c.top > 1; });
+    texts.push({ node: node, el: parent, rects: rects, shown: shown, text: node.data.trim().slice(0, 50) });
   }
 
   // (a) an icon over words in the same button, chip, label or row
@@ -280,7 +291,7 @@ function checks(opts) {
     texts.forEach(function(t) {
       if (!box.contains(t.node) || icon.contains(t.node)) return;
       if (icon.classList.contains('face') && t.el.closest('.face')) return; // faces in a row overlap on purpose
-      t.rects.forEach(function(tr) {
+      t.shown.forEach(function(tr) {
         var i = inter(r, tr);
         if (i && i.w > 1.5 && i.h > 1.5) add('icon-over-text', icon, '"' + t.text + '" (' + t.el.tagName.toLowerCase() + ') overlapped ' + Math.round(i.w) + 'x' + Math.round(i.h) + 'px, icon at ' + r2(r) + ', text at ' + r2(tr));
       });
@@ -351,6 +362,13 @@ function checks(opts) {
     var room = f.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), need = c.measureText(text).width;
     if (need > room + 1) add('select-text-cut', f, '"' + text + '" needs ' + Math.round(need) + 'px, has ' + Math.round(room));
   });
+  document.querySelectorAll('input[type=text], input[type=email], input[type=search], textarea').forEach(function(f) {
+    if (skip(f) || !vis(f) || f.value || !f.placeholder) return;
+    var cs = getComputedStyle(f), c = document.createElement('canvas').getContext('2d');
+    c.font = cs.font;
+    var room = f.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), need = c.measureText(f.placeholder).width;
+    if (need > room + 1 && f.tagName !== 'TEXTAREA') add('placeholder-cut', f, '"' + f.placeholder + '" needs ' + Math.round(need) + 'px, has ' + Math.round(room));
+  });
   document.querySelectorAll('input[type=text], input[type=email], input[type=search]').forEach(function(f) {
     if (skip(f) || !vis(f) || !f.readOnly || !f.value) return;
     if (f.scrollWidth > f.clientWidth + 1) add('readonly-field-cut', f, '"' + f.value.slice(0, 40) + '" needs ' + f.scrollWidth + 'px, has ' + f.clientWidth);
@@ -359,7 +377,7 @@ function checks(opts) {
   // (d) side by side things that overlap: chips in a row, buttons in a bar
   var seen = new Set();
   document.querySelectorAll('body *').forEach(function(p) {
-    if (skip(p) || seen.has(p) || !vis(p)) return;
+    if (skip(p) || seen.has(p) || !vis(p) || p.closest('svg')) return;
     var kids = Array.prototype.filter.call(p.children, function(k) {
       if (!vis(k)) return false;
       var cs = getComputedStyle(k);
@@ -379,13 +397,18 @@ function checks(opts) {
   document.querySelectorAll('body *').forEach(function(el) {
     if (skip(el) || !vis(el)) return;
     var cs = getComputedStyle(el);
-    if (cs.position !== 'absolute' || el.classList.contains('face')) return;
+    if (cs.position !== 'absolute' || el.classList.contains('face') || el.closest('svg') || el.matches('.menu, .people-menu, nav#side, dialog, #message, #pick-bar, .panel-scrim')) return;
     var r = el.getBoundingClientRect();
     if (!onScreen(r) || r.width < 4 || r.height < 4 || r.width > W * 0.8) return;
     var p = el.parentElement;
     texts.forEach(function(t) {
       if (!p.contains(t.node) || el.contains(t.node)) return;
-      t.rects.forEach(function(tr) { var i = inter(r, tr); if (i && i.w > 2 && i.h > 2) add('absolute-over-text', el, '"' + t.text + '" under it by ' + Math.round(i.w) + 'x' + Math.round(i.h) + 'px'); });
+      t.shown.forEach(function(tr) {
+        var i = inter(r, tr);
+        if (!i || i.w <= 2 || i.h <= 2) return;
+        var x = Math.max(r.left, tr.left) + i.w / 2, y = Math.max(r.top, tr.top) + i.h / 2, top = document.elementFromPoint(x, y);
+        if (top && (top === el || el.contains(top))) add('absolute-over-text', el, '"' + t.text + '" under it by ' + Math.round(i.w) + 'x' + Math.round(i.h) + 'px');
+      });
     });
   });
 
@@ -420,7 +443,7 @@ function checks(opts) {
     fg.a *= opacityOf(t.el);
     var c = over(fg, bg), l1 = lum(c), l2 = lum(bg), ratio = (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
     var disabled = !!t.el.closest(':disabled, [aria-disabled=true]');
-    if (ratio < 3) add(disabled ? 'low-contrast-disabled' : 'low-contrast', t.el, '"' + t.text + '" ' + ratio.toFixed(2) + ':1, ' + getComputedStyle(t.el).color + ' on ' + 'rgb(' + [bg.r, bg.g, bg.b].map(Math.round).join(',') + ')');
+    if (ratio < 3 && !disabled) add('low-contrast', t.el, '"' + t.text + '" ' + ratio.toFixed(2) + ':1, ' + getComputedStyle(t.el).color + ' on ' + 'rgb(' + [bg.r, bg.g, bg.b].map(Math.round).join(',') + ')');
   });
   if (opts.dark) {
     document.querySelectorAll('body *').forEach(function(el) {
@@ -507,6 +530,7 @@ const showCard = id => `(function() { var c = cardFor('${id}')[0]; if (c && !tas
 // Each: steps of [js, wait after], on which devices, its list's tab, and more
 const STATES = [
   { name: 'list', tab: 'L1', full: true, chose: true },
+  { name: 'list-all', tab: 'L1', full: true, allLists: true, on: ['computer'] },
   { name: 'completed', tab: 'L1', full: true, steps: [[`toggleDone(cardFor('L1'))`, 900], [`(function() { var d = cardFor('L1').find('.done')[0]; d.scrollIntoView({ block: 'end' }); })()`, 300]] },
   { name: 'scrolled', tab: 'L1', on: PHONES, steps: [[`window.scrollTo(0, 260)`, 300]] },
   { name: 'details-all', tab: 'L2', chose: true, steps: [[details('s3'), 700]] },
@@ -533,7 +557,7 @@ const STATES = [
   { name: 'share-owner-typed', tab: 'L2', steps: [[`shareList('L2')`, 400], [`$('#share input[type=email]').val('someone.new@example.com').trigger('input'); $('#share .share-role').val('viewer')`, 300]] },
   { name: 'share-editor', tab: 'L6', steps: [[`shareList('L6')`, 500]] },
   { name: 'share-viewer', tab: 'L4', steps: [[`shareList('L4')`, 500]] },
-  { name: 'share-unshared', tab: 'L3', steps: [[`shareList('L3')`, 500]] },
+  { name: 'new-shared-dialog', tab: 'L1', steps: [[`askSharedList()`, 500]] },
   { name: 'reminders', tab: 'L1', chose: true, steps: [[`reminders.show()`, 700]] },
   { name: 'siri', tab: 'L1', steps: [[`showSiri()`, 400], [`$('#siri .make').click()`, 400]] },
   { name: 'shortcuts', tab: 'L1', on: COMPUTERS, steps: [[`showShortcuts()`, 400]] },
@@ -583,7 +607,12 @@ async function shoot(deviceName, state, themeName) {
       ['tabandtick-reminders:alex@example.com']: JSON.stringify({ on: true, at: 540, assigned: true, shared: true }),
     };
     if (theme.chosen) ls['tabandtick-theme'] = theme.chosen;
-    if (state.hidden) ls['tabandtick-hidden:alex@example.com'] = JSON.stringify(state.hidden);
+    let hidden = state.hidden;
+    if (!hidden && deviceName === 'computer' && !state.allLists && !state.static && !state.home) { // three lists, as they fit side by side (see list-all for six)
+      const shown = [...new Set([state.tab || 'L1', 'L1', 'L2', 'L4'])].slice(0, 3);
+      hidden = LISTS.map(l => l.id).filter(id => !shown.includes(id));
+    }
+    if (hidden) ls['tabandtick-hidden:alex@example.com'] = JSON.stringify(hidden);
     await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
       ${device.app && !state.static ? `window.tabandtickApp = { platform: ${JSON.stringify(device.app)}, version: '1.1.33', post: function() {} };` : ''}
       try { localStorage.clear(); var ls = ${JSON.stringify(ls)}; for (var k in ls) localStorage.setItem(k, ls[k]); } catch (e) {}
@@ -695,13 +724,15 @@ for (const r of results) {
 }
 for (const [k, ths] of byState) {
   const [dev] = k.split('/'), d = DEVICES[dev];
-  const scale = d.w > 900 ? 0.5 : 1;
+  const scale = d.w > 900 ? 0.5 : d.w > 600 ? 0.75 : 1;
   const w = Math.round(d.w * scale), h = Math.round(d.h * scale);
-  const html = `<body style="margin:0;background:#888;display:flex;gap:6px;font:12px sans-serif">` + ths.map(t =>
-    `<div><div style="background:#000;color:#fff;padding:2px 4px">${k} — ${t}</div><img src="${base}look-out/${k}--${t}.png" style="display:block;width:${w}px;height:${h}px"></div>`).join('') + '</body>';
+  const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#888;display:flex;gap:6px;font:12px sans-serif">` + ths.map(t =>
+    `<div><div style="background:#000;color:#fff;padding:2px 4px">${k} — ${t}</div><img src="/look-out/${k}--${t}.png" style="display:block;width:${w}px;height:${h}px"></div>`).join('') + '</body>';
   await sheetPage.cdp('Emulation.setDeviceMetricsOverride', { width: ths.length * (w + 6), height: h + 18, deviceScaleFactor: 1, mobile: false });
-  await sheetPage.cdp('Page.navigate', { url: 'data:text/html,' + encodeURIComponent(html) });
-  await wait(500);
+  writeFileSync(join(out, 'sheet.html'), html);
+  await sheetPage.cdp('Page.navigate', { url: base + 'look-out/sheet.html?' + encodeURIComponent(k) });
+  await sheetPage.js(`Promise.all(Array.from(document.images).map(function(i) { return i.complete ? 1 : new Promise(function(r) { i.onload = i.onerror = r; }); }))`);
+  await wait(200);
   const shot = await sheetPage.cdp('Page.captureScreenshot', { format: 'png' });
   const file = join(out, 'sheets', k.replace('/', '--') + '.png');
   mkdirSync(dirname(file), { recursive: true });
