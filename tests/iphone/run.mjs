@@ -67,7 +67,9 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   loggedOut(false);
   showHome(false);
   start();
-  var said = '';
+  // What the page last said, when, and how many times: a report can be lost, or come after a
+  // later one, so each is numbered, and the same is said again every half a second
+  var said = '', saidAt = 0, sent = 0, me = String(Math.random()).slice(2);
   // The middle of something on the page, if it's there. An iPhone gives places on the page from
   // the top of what's in view, even when it has slid the page up for its keyboard.
   function spot(what) { return spotOf($(what).filter(':visible')[0]); }
@@ -176,7 +178,8 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
           value: field.value, role: $('#share .share-role').val(), picking: document.activeElement === $('#share .share-role')[0] };
       })()
     });
-    if (now !== said && tell('page', now)) said = now; // or again next time
+    if (now === said && Date.now() - saidAt < 500) return;
+    if (tell('page', '{"me":"' + me + '","n":' + (++sent) + ',' + now.slice(1))) said = now, saidAt = Date.now(); // or again next time
   }, 100);
 }, 500); });</script>`;
 
@@ -189,7 +192,11 @@ const server = createServer((req, res) => {
     let body = '';
     req.on('data', d => body += d).on('end', () => {
       let answer = '';
-      if (path === '/test/page') { page = JSON.parse(body); lineSeen ||= page.line; heldSeen ||= page.tabs.some(t => t.held); }
+      if (path === '/test/page') { // the latest from this page, or the first from a new one
+        const got = JSON.parse(body);
+        lineSeen ||= got.line; heldSeen ||= got.tabs.some(t => t.held);
+        if (!page || got.me !== page.me || got.n > page.n) page = got;
+      }
       else if (path === '/test/touched') { if (req.method === 'POST') touched = true; else answer = touched ? 'yes' : ''; }
       else if (path === '/test/reset') page = null, touched = false; // the app's about to start again
       else if (path === '/test/saw') { const [what, value] = asked.split('='); saw[what] = decodeURIComponent(value || ''); console.log('  saw ' + what + ': ' + saw[what]); }
@@ -198,7 +205,7 @@ const server = createServer((req, res) => {
       else if (path === '/test/native') native = body; // what the app sees of the phone (Host/App.swift)
       else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }
       else if (path === '/test/spot') answer = page?.spots[asked] || '';
-      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], tabs: undefined, spots: undefined, phone: undefined })); }
+      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], me: undefined, n: undefined, tabs: undefined, spots: undefined, phone: undefined })); }
       res.end(answer);
     });
     return;
