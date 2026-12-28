@@ -1706,6 +1706,9 @@ function shareList(id, connected) {
       people.empty().append($.map(all, function(p) {
         var row = $('<li></li>').append(face(p, 36), $('<span class="who"></span>').append(
           $('<span class="name"></span>').text(p.name || p.email),
+          // Someone added who uses Tab & Tick, so has a name already: their address too, as in Google Docs
+          p.pending && p.name ? $('<span class="email invited"></span>').append(
+            $('<span class="address"></span>').text(p.email), $('<span class="not-yet"></span>').text(' · Hasn’t opened it yet')) :
           p.pending ? $('<span class="email"></span>').text('Hasn’t opened it yet') :
           p.name && p.email ? $('<span class="email"></span>').text(p.email) : null));
         var role = ROLES[p.role];
