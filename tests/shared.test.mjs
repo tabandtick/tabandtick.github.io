@@ -205,12 +205,26 @@ check('...with Notify people ticked, as in Google Docs', await alex.js(`[$('#sha
 check('...and that someone added is an editor, unless Alex chooses Viewer', await alex.js(`[$('#share .share-role').val(), $('#share .share-role option').map(function() { return $(this).text(); }).get()]`), ['editor', ['Editor', 'Viewer']]);
 await wait(300);
 check('it lists Alex as the owner', await alex.js(`$('#share .people li').map(function() { return $(this).text(); }).get()`), ['AAlexalex@example.comOwner']);
+// Sam uses Tab & Tick already, with a Google picture: Alex sees both as soon as Sam's
+// added, before Sam opens it, as in Google Docs (…_people_photos.sql)
+const samPhoto = base + 'icons/icon-48.png';
+sql(`update auth.users set raw_user_meta_data = raw_user_meta_data || '{"avatar_url":"${samPhoto}"}' where id = '${ids.sam}'`);
 await alex.js(`$('#share input[type=email]').focus(); true`);
 await alex.type('Sam@Example.com');
 await alex.js(`$('#share form')[0].requestSubmit(); true`);
 await wait(600);
-await eventually('Sam is invited, and shown as not having opened it yet', () => alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
-  ['Alex / alex@example.com', 'sam@example.com / Hasn’t opened it yet']);
+await eventually('Sam is invited, and shown by name and picture at once, with the address, as not having opened it yet', () => alex.js(`$('#share .people li').map(function() {
+  var r = $(this), img = r.children('img.face')[0];
+  return r.find('.name').text() + ' / ' + r.find('.email').text() + ' / ' + (img ? (img.naturalWidth ? img.getAttribute('src') : 'not loaded') : r.children('.face').text());
+}).get()`), ['Alex / alex@example.com / A', 'Sam / sam@example.com · Hasn’t opened it yet / ' + samPhoto]);
+check('...a long address cut short with an ellipsis, but still saying they haven’t opened it', await alex.js(`(function() {
+  var line = $('#share .people li').eq(1).find('.email'), address = line.find('.address'), was = address.text();
+  address.text('someone.with.a.very.long.name.indeed@a-long-company-name.example.com');
+  var a = address[0], l = line[0].getBoundingClientRect(), n = line.find('.not-yet')[0].getBoundingClientRect();
+  var got = [a.scrollWidth > a.clientWidth, getComputedStyle(a).textOverflow, n.left >= l.left && n.right <= l.right + 0.5 && n.width > 0];
+  address.text(was);
+  return got;
+})()`), [true, 'ellipsis', true]);
 check('Alex is told Sam will get an email, and offered the link all the same', await alex.js(`[$('#message span').text(), $('#message button').text()]`),
   ['Shared with Sam@Example.com. They’ll get an email, and a notification if they use Tab & Tick.', 'Copy link']);
 check('...as the server is to tell Sam (…_share_notices.sql)', [sql(`select notify from public.list_members where list_id = '${listId}' and email = 'sam@example.com'`),

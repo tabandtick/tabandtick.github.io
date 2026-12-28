@@ -1151,6 +1151,23 @@ body:has(#cards .card.current.view-only) #fab,
   font-size: 13px;
 }
 
+/* Someone added who has a name already (they use Tab & Tick) but hasn't opened it: their
+   address, cut short if it's long, then that they haven't, always shown in full */
+#share .people .email.invited {
+  display: flex;
+}
+
+#share .people .email.invited .address {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#share .people .email.invited .not-yet {
+  flex: none;
+  white-space: pre;
+}
+
 
 /* ---- The list */
 
