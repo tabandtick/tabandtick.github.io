@@ -1275,6 +1275,9 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await reopen(`serverSays = { on: true, at: 450, assigned: true, shared: true, allowed: true }`);
   check('...with one: being told when someone shares a list with you, on to start, out of shared lists too', await sharesNow(), [true, true]);
   check('...with its own label, which says it’s for being made a list’s owner too', await js(`$('#reminders .reminders-shared').closest('label').text().trim()`), 'Tell me when someone shares a list with me or makes me its owner');
+  check('...and where its words take two lines, as on a phone, its box stays full size, by the first line', await js(`(function() {
+    var d = $('#reminders').css('width', '300px'), box = d.find('.reminders-shared')[0].getBoundingClientRect(), words = d.find('.reminders-shared').closest('label')[0].getBoundingClientRect();
+    var r = [Math.round(box.width), Math.round(box.height), words.height > 30, box.top - words.top < 6]; d.css('width', ''); return r; })()`), [18, 18, true, true]);
   await js(`told = []; serverSays = { on: true, at: 450, assigned: true, shared: false, allowed: true }; true`);
   await click(...(await box(`$('#reminders .reminders-shared')[0]`)).slice(0, 2));
   await wait(50);
