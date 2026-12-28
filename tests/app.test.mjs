@@ -1051,6 +1051,112 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('putting lists in order: no page errors', pageErrors, []);
 }
 
+// ---- Many lists on a computer, side by side: each at least 372px wide, as in Google Tasks,
+// and those that don't fit scroll sideways in the lists' own area, not the whole page
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  const showOnly = n => js(`lists = $.grep(listsWere, function(l) { return l.id === 'L1'; }).concat($.map([1, 2, 3, 4].slice(0, ${n} - 1), function(n) { return { id: 'W' + n, title: 'Wide list ' + n }; }));
+    showLists(); window.scrollTo(0, 0); $('#cards')[0].scrollLeft = 0; true`).then(() => wait(300));
+  await js(`window.sideWas = $('#lists').children().detach(); window.getWas = window.answerGet; window.listsWere = lists;
+    answerGet = function(path) { return /^lists\\/W\\d\\/tasks/.test(path) ? { items: [] } : null; }; true`);
+  const layout = () => js(`(function() {
+    var cards = $('#cards')[0], page = document.documentElement;
+    return [$('#cards > .card:visible').map(function() { return Math.round(this.getBoundingClientRect().width); }).get(), cards.scrollWidth > cards.clientWidth + 1, page.scrollWidth <= page.clientWidth];
+  })()`);
+  await showOnly(5);
+  let [widths, scrolls, pageFits] = await layout();
+  check('five lists in a 1280px window: each at least 372px wide', [widths.length, widths.every(w => w >= 372)], [5, true]);
+  check('...those that don’t fit scroll sideways in the lists’ area, and the page doesn’t', [scrolls, pageFits], [true, true]);
+  check('...scrolled to the end, the last list’s menu button is in the window, and the bar at the top and the lists down the side stay put', await js(`(function() {
+    var cards = $('#cards')[0]; cards.scrollLeft = cards.scrollWidth;
+    var more = $('#cards > .card').last().find('.card-head .more')[0].getBoundingClientRect();
+    return [cards.scrollLeft > 0, more.right <= document.documentElement.clientWidth, $('#header')[0].getBoundingClientRect().left, $('#side')[0].getBoundingClientRect().left, window.scrollX];
+  })()`), [true, true, 0, 0, 0]);
+  // Dragging a list by its heading to the window's edge brings more into view: the lists, not the page
+  await js(`$('#cards')[0].scrollLeft = 0; true`);
+  const edge = await js(`document.documentElement.clientWidth`) - 20;
+  const [hx, hy] = await box(`cardFor('L1').find('.list-title')[0]`);
+  await mouse('mousePressed', hx, hy);
+  for (const x of [hx + 20, hx + 200, edge]) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: hy, button: 'left', buttons: 1 });
+  await wait(400);
+  const along = await js(`[$('#cards')[0].scrollLeft > 50, window.scrollX]`);
+  await key('Escape');
+  await mouse('mouseReleased', edge, hy);
+  check('a list dragged by its heading to the edge of the window scrolls the lists along, not the page, and Escape leaves it', [along, await js(`$('#cards .card').map(function() { return this.list; }).get().join(' ')`)],
+    [[true, 0], 'L1 W1 W2 W3 W4']);
+  // With short lists, what scrolls still reaches the foot of the window, so a list's menu isn't cut off there, and the page is no taller
+  await js(`$('#cards')[0].scrollLeft = 0; cardFor('L1').hide(); true`);
+  await click(...(await box(`cardFor('W1').find('.card-head .more')[0]`)).slice(0, 2));
+  check('with short lists, the lists’ area reaches the foot of the window, so a list’s menu isn’t cut off, and the page doesn’t scroll up and down', await js(`(function() {
+    var b = cardFor('W1').find('.card-head .menu button:visible').last()[0], r = b.getBoundingClientRect(), page = document.documentElement;
+    var at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return [Math.round($('#cards')[0].getBoundingClientRect().bottom) >= innerHeight, at === b || $.contains(b, at), page.scrollHeight <= page.clientHeight];
+  })()`), [true, true, true]);
+  await js(`closeMenu(); cardFor('L1').show(); true`);
+  // Three lists on a wider screen share it, as they did, with nothing to scroll
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await showOnly(3);
+  [widths, scrolls, pageFits] = await layout();
+  check('three lists in a 1440px window share its width, at 372–380px each, with nothing to scroll', [widths.length, widths.every(w => w >= 372 && w <= 380), new Set(widths).size, scrolls, pageFits], [3, true, 1, false, true]);
+  // Narrower windows and phones are as they were: one list above another, or one at a time
+  for (const [width, mobile] of [[800, false], [390, true]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile });
+    await wait(200);
+    check(`...and ${width}px wide, the lists don’t scroll sideways in an area of their own`, await js(`getComputedStyle($('#cards')[0]).overflowX`), 'visible');
+  }
+  await js(`lists = listsWere; $('#cards > .card').filter(function() { return /^W/.test(this.list); }).remove(); $('#lists').empty().append(sideWas); showTabs();
+    answerGet = getWas; true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('many lists side by side: no page errors', pageErrors, []);
+}
+
+// ---- A list you can only view keeps a fair share of its heading for its name: when the
+// card is narrow, View only shows just its eye (still read out, and said on hover), with
+// fewer faces, then no Share (the faces open the same). Only then is the name cut short, with "…"
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  await js(`window.sideWas = $('#lists').children().detach(); window.getWas = window.answerGet; window.listsWere = lists;
+    window.sharedWas = { people: shared.people, me: shared.me, viewOnly: shared.viewOnly, can: $('body').hasClass('can-share') };
+    $('body').addClass('can-share'); // as when logged in where lists can be shared
+    window.FAMILY = [{ user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user' }, { user: 'v2', name: 'Sam Lee', email: 'sam@example.com', type: 'user' },
+      { user: 'v3', name: 'Jo Lee', email: 'jo@example.com', type: 'user' }, { user: 'v4', name: 'Pat Lee', email: 'pat@example.com', type: 'user' }];
+    shared.people = function(l, done) { setTimeout(function() { done(FAMILY); }, 0); };
+    shared.me = function() { return 'me'; };
+    shared.viewOnly = function(l) { return l === 'V1' || sharedWas.viewOnly(l); };
+    answerGet = function(path) { return /^lists\\/[VW]1\\/tasks/.test(path) ? { items: [] } : null; };
+    lists = $.grep(listsWere, function(l) { return l.id === 'L1'; }).concat([{ id: 'W1', title: 'Wide list 1' }, { id: 'V1', title: 'Family calendar', shared: true, viewOnly: true }]);
+    showLists(); window.scrollTo(0, 0); true`);
+  await wait(300);
+  const head = () => js(`(function() {
+    var card = cardFor('V1'), label = card.find('.view-label')[0], title = card.find('.list-title')[0], words = card.find('.view-words')[0];
+    return { label: Math.round(label.getBoundingClientRect().width), words: !!words && getComputedStyle(words).position === 'static',
+      faces: card.find('.sharers').children(':visible').map(function() { return $(this).text(); }).get(), share: card.find('.card-head .share').is(':visible'),
+      title: Math.round(title.getBoundingClientRect().width), fits: title.scrollWidth <= title.clientWidth };
+  })()`);
+  let h = await head();
+  check('a list you can only view, among three in a 1440px window: View only shows just its eye, still said on hover and read out', [h.label <= 32, await js(`cardFor('V1').find('.view-label').attr('title')`), await js(`cardFor('V1').find('.view-label').text()`)],
+    [true, 'You can see this list, but not change it', 'View only']);
+  check('...with the first face and how many more, and no Share: the faces open the same', [h.faces, h.share, await js(`cardFor('V1').find('.sharers').is(':visible')`)], [['S', '+2'], false, true]);
+  check('...so its name has room, and is all there', [h.title >= 180, h.fits], [true, true]);
+  await js(`cardFor('V1').find('.list-title').val('Family calendar, with everyone’s birthdays and the school holidays'); true`);
+  h = await head();
+  check('...and a name too long for it is cut short with “…”', [h.fits, await js(`getComputedStyle(cardFor('V1').find('.list-title')[0]).textOverflow`)], [false, 'ellipsis']);
+  await js(`cardFor('V1').find('.list-title').val('Family calendar').end().css('min-width', '460px'); true`);
+  h = await head();
+  check('a little wider, Share is back, with View only still just its eye and fewer faces', [h.label <= 32, h.faces, h.share], [true, ['S', '+2'], true]);
+  await js(`cardFor('V1').css('min-width', '700px'); true`);
+  h = await head();
+  check('wider still, all of it: View only in words, the three faces, and Share', [h.label > 60, h.words, h.faces, h.share, h.fits], [true, true, ['S', 'J', 'P'], true, true]);
+  await js(`cardFor('V1').css('min-width', ''); lists = listsWere; shared.people = sharedWas.people; shared.me = sharedWas.me; shared.viewOnly = sharedWas.viewOnly;
+    $('body').toggleClass('can-share', sharedWas.can); cardFor('V1').remove(); cardFor('W1').remove(); $('#lists').empty().append(sideWas); showTabs(); answerGet = getWas; true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('a list you can only view, narrow: no page errors', pageErrors, []);
+}
+
 // ---- Reminders, on the day a task is due, at 9:00 to start: the server sends them to each
 // phone and browser that's said it takes them (reminders.js); the extension reminds by
 // itself (background.js), and sw.js shows them in a browser
