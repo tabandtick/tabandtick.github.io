@@ -1051,6 +1051,115 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('putting lists in order: no page errors', pageErrors, []);
 }
 
+// ---- Many lists on a computer, side by side: each at least 372px wide, as in Google Tasks,
+// and those that don't fit scroll sideways in the lists' own area, not the whole page
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  const showOnly = n => js(`lists = $.grep(listsWere, function(l) { return l.id === 'L1'; }).concat($.map([1, 2, 3, 4].slice(0, ${n} - 1), function(n) { return { id: 'W' + n, title: 'Wide list ' + n }; }));
+    showLists(); window.scrollTo(0, 0); $('#cards')[0].scrollLeft = 0; true`).then(() => wait(300));
+  await js(`window.sideWas = $('#lists').children().detach(); window.getWas = window.answerGet; window.listsWere = lists;
+    answerGet = function(path) { return /^lists\\/W\\d\\/tasks/.test(path) ? { items: [] } : null; }; true`);
+  const layout = () => js(`(function() {
+    var cards = $('#cards')[0], page = document.documentElement, was = cards.scrollLeft;
+    cards.scrollLeft = was + 10; // only where it scrolls
+    var scrolls = cards.scrollLeft !== was;
+    cards.scrollLeft = was;
+    return [$('#cards > .card:visible').map(function() { return Math.round(this.getBoundingClientRect().width); }).get(), scrolls, page.scrollWidth <= page.clientWidth];
+  })()`);
+  await showOnly(5);
+  let [widths, scrolls, pageFits] = await layout();
+  check('five lists in a 1280px window: each at least 372px wide', [widths.length, widths.every(w => w >= 372)], [5, true]);
+  check('...those that don’t fit scroll sideways in the lists’ area, and the page doesn’t', [scrolls, pageFits], [true, true]);
+  check('...scrolled to the end, the last list’s menu button is in the window, and the bar at the top and the lists down the side stay put', await js(`(function() {
+    var cards = $('#cards')[0]; cards.scrollLeft = cards.scrollWidth;
+    var more = $('#cards > .card').last().find('.card-head .more')[0].getBoundingClientRect();
+    return [cards.scrollLeft > 0, more.right <= document.documentElement.clientWidth, $('#header')[0].getBoundingClientRect().left, $('#side')[0].getBoundingClientRect().left, window.scrollX];
+  })()`), [true, true, 0, 0, 0]);
+  // Dragging a list by its heading to the window's edge brings more into view: the lists, not the page
+  await js(`$('#cards')[0].scrollLeft = 0; true`);
+  const edge = await js(`document.documentElement.clientWidth`) - 20;
+  const [hx, hy] = await box(`cardFor('L1').find('.list-title')[0]`);
+  await mouse('mousePressed', hx, hy);
+  for (const x of [hx + 20, hx + 200, edge]) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: hy, button: 'left', buttons: 1 });
+  await wait(400);
+  const along = await js(`[$('#cards')[0].scrollLeft > 50, window.scrollX]`);
+  await key('Escape');
+  await mouse('mouseReleased', edge, hy);
+  check('a list dragged by its heading to the edge of the window scrolls the lists along, not the page, and Escape leaves it', [along, await js(`$('#cards .card').map(function() { return this.list; }).get().join(' ')`)],
+    [[true, 0], 'L1 W1 W2 W3 W4']);
+  // With short lists, what scrolls still reaches the foot of the window, so a list's menu isn't cut off there, and the page is no taller
+  await js(`$('#cards')[0].scrollLeft = 0; cardFor('L1').hide(); true`);
+  await click(...(await box(`cardFor('W1').find('.card-head .more')[0]`)).slice(0, 2));
+  check('with short lists, the lists’ area reaches the foot of the window, so a list’s menu isn’t cut off, and the page doesn’t scroll up and down', await js(`(function() {
+    var b = cardFor('W1').find('.card-head .menu button:visible').last()[0], r = b.getBoundingClientRect(), page = document.documentElement;
+    var at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return [Math.round($('#cards')[0].getBoundingClientRect().bottom) >= innerHeight, at === b || $.contains(b, at), page.scrollHeight <= page.clientHeight];
+  })()`), [true, true, true]);
+  await js(`closeMenu(); cardFor('L1').show(); true`);
+  // Three lists on a wider screen share it, as they did, with nothing to scroll
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await showOnly(3);
+  [widths, scrolls, pageFits] = await layout();
+  check('three lists in a 1440px window share its width, at 372–380px each, with nothing to scroll', [widths.length, widths.every(w => w >= 372 && w <= 380), new Set(widths).size, scrolls, pageFits], [3, true, 1, false, true]);
+  // Narrower windows and phones are as they were: one list above another, or one at a time
+  for (const [width, mobile] of [[800, false], [390, true]]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile });
+    await wait(200);
+    check(`...and ${width}px wide, the lists don’t scroll sideways in an area of their own`, await js(`getComputedStyle($('#cards')[0]).overflowX`), 'visible');
+  }
+  await js(`lists = listsWere; $('#cards > .card').filter(function() { return /^W/.test(this.list); }).remove(); $('#lists').empty().append(sideWas); showTabs();
+    answerGet = getWas; true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('many lists side by side: no page errors', pageErrors, []);
+}
+
+// ---- A list you can only view keeps a fair share of its heading for its name: when the
+// card is narrow, View only shows just its eye (still read out, and said on hover), with
+// fewer faces, then no Share (the faces open the same). Only then is the name cut short, with "…"
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await wait(200);
+  await js(`window.sideWas = $('#lists').children().detach(); window.getWas = window.answerGet; window.listsWere = lists;
+    window.sharedWas = { people: shared.people, me: shared.me, viewOnly: shared.viewOnly, can: $('body').hasClass('can-share') };
+    $('body').addClass('can-share'); // as when logged in where lists can be shared
+    window.FAMILY = [{ user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user' }, { user: 'v2', name: 'Sam Lee', email: 'sam@example.com', type: 'user' },
+      { user: 'v3', name: 'Jo Lee', email: 'jo@example.com', type: 'user' }, { user: 'v4', name: 'Pat Lee', email: 'pat@example.com', type: 'user' }];
+    shared.people = function(l, done) { setTimeout(function() { done(FAMILY); }, 0); };
+    shared.me = function() { return 'me'; };
+    shared.viewOnly = function(l) { return l === 'V1' || sharedWas.viewOnly(l); };
+    answerGet = function(path) { return /^lists\\/[VW]1\\/tasks/.test(path) ? { items: [] } : null; };
+    lists = $.grep(listsWere, function(l) { return l.id === 'L1'; }).concat([{ id: 'W1', title: 'Wide list 1' }, { id: 'V1', title: 'Family calendar', shared: true, viewOnly: true }]);
+    showLists(); window.scrollTo(0, 0); true`);
+  await wait(300);
+  const head = () => js(`(function() {
+    var card = cardFor('V1'), label = card.find('.view-label')[0], title = card.find('.list-title')[0], words = card.find('.view-words')[0];
+    return { label: Math.round(label.getBoundingClientRect().width), words: !!words && getComputedStyle(words).position === 'static',
+      faces: card.find('.sharers').children(':visible').map(function() { return $(this).text(); }).get(), share: card.find('.card-head .share').is(':visible'),
+      title: Math.round(title.getBoundingClientRect().width), fits: title.scrollWidth <= title.clientWidth };
+  })()`);
+  let h = await head();
+  check('a list you can only view, among three in a 1440px window: View only shows just its eye, still said on hover and read out', [h.label <= 32, await js(`cardFor('V1').find('.view-label').attr('title')`), await js(`cardFor('V1').find('.view-label').text()`)],
+    [true, 'You can see this list, but not change it', 'View only']);
+  check('...with the first face and how many more, and no Share: the faces open the same', [h.faces, h.share, await js(`cardFor('V1').find('.sharers').is(':visible')`)], [['S', '+2'], false, true]);
+  check('...so its name has room, and is all there', [h.title >= 180, h.fits], [true, true]);
+  await js(`cardFor('V1').find('.list-title').val('Family calendar, with everyone’s birthdays and the school holidays'); true`);
+  h = await head();
+  check('...and a name too long for it is cut short with “…”', [h.fits, await js(`getComputedStyle(cardFor('V1').find('.list-title')[0]).textOverflow`)], [false, 'ellipsis']);
+  await js(`cardFor('V1').find('.list-title').val('Family calendar').end().css('min-width', '460px'); true`);
+  h = await head();
+  check('a little wider, Share is back, with View only still just its eye and fewer faces', [h.label <= 32, h.faces, h.share], [true, ['S', '+2'], true]);
+  await js(`cardFor('V1').css('min-width', '700px'); true`);
+  h = await head();
+  check('wider still, all of it: View only in words, the three faces, and Share', [h.label > 60, h.words, h.faces, h.share, h.fits], [true, true, ['S', 'J', 'P'], true, true]);
+  await js(`cardFor('V1').css('min-width', ''); lists = listsWere; shared.people = sharedWas.people; shared.me = sharedWas.me; shared.viewOnly = sharedWas.viewOnly;
+    $('body').toggleClass('can-share', sharedWas.can); cardFor('V1').remove(); cardFor('W1').remove(); $('#lists').empty().append(sideWas); showTabs(); answerGet = getWas; true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('a list you can only view, narrow: no page errors', pageErrors, []);
+}
+
 // ---- Reminders, on the day a task is due, at 9:00 to start: the server sends them to each
 // phone and browser that's said it takes them (reminders.js); the extension reminds by
 // itself (background.js), and sw.js shows them in a browser
@@ -1340,6 +1449,34 @@ await js(`$('#search input').focus().val('zebra'); applySearch(); true`);
 check('a list with no matches says so', [await visible(), await js(`$('#cards .card').first().find('.no-matches').is(':visible')`)], ['', true]);
 await key('Escape');
 check('Escape clears the search and shows everything', [await visible(), await js(`$('#search input').val()`)], ['Alpha Bravo -Buy milk -Bake bread Charlie Delta', '']);
+// On a phone the search box is only its icon until it's tapped. Left with words in it, it
+// stays open, showing them, with a cross that ends the search.
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 402, height: 874, deviceScaleFactor: 1, mobile: true });
+  await js(`window.wasCurrent = $('#cards .card').first().hasClass('current'); $('#cards .card').first().addClass('current'); true`);
+  await wait(300);
+  const searchBox = () => js(`(function() {
+    var field = $('#search input'), cross = $('#search .search-clear:visible')[0];
+    return { open: $('#search')[0].getBoundingClientRect().width > 300, words: field.val(), shown: field.css('opacity') === '1' && field[0].getBoundingClientRect().width > 100,
+      cross: !!cross && cross.getBoundingClientRect().right <= $('#search')[0].getBoundingClientRect().right };
+  })()`);
+  const closed = { open: false, words: '', shown: false, cross: false }, open = { open: true, words: 'milk', shown: true, cross: true };
+  check('(on a phone, search is its icon)', await searchBox(), closed);
+  await js(`$('#search input').focus(); true`);
+  await type('milk'); await wait(400);
+  check('on a phone, searching opens the box, with a cross to clear it', await searchBox(), open);
+  await js(`document.activeElement.blur(); true`); await wait(400);
+  check('...and left, it stays open with the words, as the list is still searched', [await searchBox(), await visible()], [open, 'Bravo -Buy milk Charlie']);
+  const cross = await js(`(function() { var b = $('#search .search-clear:visible')[0]; if (!b) return null; var r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  if (cross) await click(...cross);
+  await wait(400);
+  check('...and the cross ends the search: everything shows, and the box is its icon again', [await searchBox(), await visible(), await js(`$('body').hasClass('searching')`)],
+    [closed, 'Alpha Bravo -Buy milk -Bake bread Charlie Delta', false]);
+  await js(`if (!wasCurrent) $('#cards .card').first().removeClass('current'); true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('on a computer there’s no cross of our own, the browser having one', await js(`$('#search input').val('milk'); applySearch(); var r = $('#search .search-clear').is(':visible'); $('#search input').val(''); applySearch(); r`), false);
+}
 
 // ---- What screen readers are told
 await reset([{ id: 'r1', title: 'Plan the party', position: '1' }, { id: 'r2', title: 'Order the cake', position: '2', due: dayIso(1) },
@@ -1431,6 +1568,40 @@ check('dragging by the handle with a finger moves the task', (await s()).order, 
   check('a quick swipe still scrolls the page, and drags and picks nothing', [await js('window.scrollY > 0'), (await s()).order, (await s()).picked], [true, was.join(' '), '']);
   await js(`if (!wasCurrent) $('#cards .card').first().removeClass('current'); document.body.style.paddingBottom = ''; window.scrollTo(0, 0); true`);
   await cdp('Emulation.clearDeviceMetricsOverride');
+}
+// A task's menu on a phone, with a Move to for each list, can be taller than the room above
+// the task and below it. It stays on the screen all the same, clear of an iPhone's clock and
+// battery: where there's more room, as tall as that, scrolling.
+{
+  await reset(Array.from({ length: 24 }, (_, i) => ({ id: 'q' + i, title: 'Task ' + (i + 1), position: String(i + 1).padStart(2, '0') })));
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
+  await js(`window.wasCurrent = $('#cards .card').first().hasClass('current'); $('#cards .card').first().addClass('current');
+    window.listsWere = lists.length; ['Shopping', 'Work', 'Holiday ideas', 'Book club', 'Garden', 'Christmas'].forEach(function(title, i) { lists.push({ id: 'M' + i, title: title }); });
+    document.documentElement.style.setProperty('--top', '62px'); // as an app on an iPhone's home screen: see index.html
+    document.body.style.paddingBottom = '2000px'; $('#message').hide(); document.activeElement.blur(); true`);
+  await wait(300);
+  // The menu of a task that's y down the screen: where it is, and whether its first and last items can be seen
+  const menuAt = (title, y) => js(`(function() {
+    closeMenu(); window.scrollTo(0, 0); window.scrollTo(0, ${rowOf(title)}.getBoundingClientRect().top - ${y}); openMenu($(${rowOf(title)}));
+    var menu = $('.menu-open > .menu'), box = menu[0].getBoundingClientRect(), items = menu.children(':visible');
+    var seen = function(el) { var r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; };
+    var at = { row: Math.abs(${rowOf(title)}.getBoundingClientRect().top - ${y}) < 2, onScreen: box.top >= 62 && box.bottom <= innerHeight, up: menu.hasClass('up'),
+      scrolls: menu[0].scrollHeight > menu[0].clientHeight + 1, first: seen(items.first()[0]) };
+    menu[0].scrollTop = menu[0].scrollHeight;
+    at.last = seen(items.last()[0]);
+    return at;
+  })()`);
+  check('on a phone, a task’s long menu in the middle of the screen stays on it, below the clock, and scrolls to its last item',
+    await menuAt('Task 12', 400), { row: true, onScreen: true, up: false, scrolls: true, first: true, last: true });
+  check('...high on the screen, it opens below the task, whole', await menuAt('Task 3', 100), { row: true, onScreen: true, up: false, scrolls: false, first: true, last: true });
+  check('...and low down, above it, whole', await menuAt('Task 20', 860), { row: true, onScreen: true, up: true, scrolls: false, first: true, last: true });
+  await js(`closeMenu(); lists.splice(listsWere); document.documentElement.style.removeProperty('--top'); if (!wasCurrent) $('#cards .card').first().removeClass('current');
+    document.body.style.paddingBottom = ''; window.scrollTo(0, 0); true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('on a computer, a menu with room below the task opens there, as before', await js(`(function() {
+    openMenu($(${rowOf('Task 1')})); var menu = $('.menu-open > .menu'), r = [menu.hasClass('up'), menu[0].style.maxHeight, menu[0].getBoundingClientRect().top > ${rowOf('Task 1')}.getBoundingClientRect().top];
+    closeMenu(); return r; })()`), [false, '', true]);
 }
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 
@@ -2884,6 +3055,23 @@ check('swiping between lists: no page errors', pageErrors, []);
   await until('!busy()');
   check('...which Google has, under their task', [await js('serverErrors'), await js(`server.filter(function(t) { return t.parent === 'g2'; }).length`)], [[], 4]);
 
+  // A subtask's deadline shows there, next to its date, as under it in the list: red once it's gone
+  const deadlineIn = n => { const d = dayIso(n).slice(0, 10).split('-'); return { date: { year: +d[0], month: +d[1], day: +d[2] } }; };
+  await begin(family.map(t => t.id === 'g3' ? { ...t, due: dayIso(1), deadline: deadlineIn(-1) } : t.id === 'g4' ? { ...t, deadline: deadlineIn(30) } : t));
+  await tap(...await at('Bravo'));
+  const subDates = () => js(`$('.on-page .page-sub').map(function() { var u = $(this).find('.sub-until'); return [[$(this).find('.title').text(), $(this).find('.sub-when').text(), u.text(), u.hasClass('overdue')]]; }).get()`);
+  check('a subtask’s deadline shows on its task’s page, as in the list: red once it’s gone', await subDates(),
+    [['Sub one', 'Tomorrow', 'Deadline: Yesterday', true], ['Sub two', '', await js(`'Deadline: ' + dayName(dayFrom(30))`), false]]);
+  check('...in the list’s colours, next to its date', await js(`(function() {
+    var sub = function(i) { return $('.on-page .page-sub').eq(i); }, look = function(el) { return el ? getComputedStyle(el).color + ' ' + getComputedStyle(el).fontWeight : 'none'; };
+    var top = function(el) { return el ? Math.round(el.getBoundingClientRect().top) : null; };
+    return [look(sub(0).find('.sub-until')[0]) === look($('#g3').parent().find('.until')[0]), look(sub(1).find('.sub-until')[0]) === look($('#g4').parent().find('.until')[0]),
+      !!sub(0).find('.sub-until').length && top(sub(0).find('.sub-until')[0]) === top(sub(0).find('.sub-when')[0])];
+  })()`), [true, true, true]);
+  await press('.page-sub-tick');
+  check('...and goes once it’s ticked, as its date does', (await subDates())[0], ['Sub one', '', '', false]);
+  await goBack();
+
   await begin();
   await tap(...await at('Bravo'));
   await press('.page-add');
@@ -2956,6 +3144,33 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('Delete goes back to the list, with no keyboard', [await pageNow(), (await s()).order, await js(`$('#message').text()`)], [['', 'BODY', 0], 'Alpha Charlie', 'Task and 2 subtasks deleted. Undo']);
   await js(`undoRemoval(); true`);
   check('...and Undo brings it back there', [(await pageNow())[0], (await s()).order], ['', 'Alpha Bravo -Sub one -Sub two Charlie']);
+
+  // In a list you can only view, the page shows who a task is for, as an editor's does, but
+  // it can't be changed there (see showWho)
+  await begin();
+  await js(`window.sharedWas = { isShared: shared.isShared, viewOnly: shared.viewOnly, who: shared.who, me: shared.me, people: shared.people };
+    shared.isShared = shared.viewOnly = function(l) { return l === 'L2'; };
+    shared.who = function(l, u) { return l === 'L2' && u === 'u2' ? { user: 'u2', name: 'Sam Morgan', email: 'sam@example.com', type: 'user' } : null; };
+    shared.me = function() { return 'me'; };
+    shared.people = function(l, done) { done([]); }; // were Assign to open
+    cardFor('L2').addClass('view-only').find('.claire').append(taskRow({ id: 'v1', title: 'Sam’s task', status: 'needsAction', assignee: 'u2' }, cardFor('L2')),
+      taskRow({ id: 'v2', title: 'Nobody’s task', status: 'needsAction' }, cardFor('L2')));
+    chooseTab('L2'); window.scrollTo(0, 0); true`);
+  const whoLine = () => js(`(function() {
+    var li = $('li.on-page'), line = li.find('.assign-line'), chip = line.find('.pick-person');
+    return [li.children('.todo').val(), line.is(':visible'), chip.find('.person-face .face').length, chip.find('.person-label').text(), chip.prop('disabled'), li.find('.clear-person').is(':visible'), chip.attr('aria-label')];
+  })()`);
+  await tap(...await at('Sam’s task'));
+  check('in a list you can only view, a task’s page shows who it’s for, face and name, as an editor’s does, with no cross', await whoLine(),
+    ['Sam’s task', true, 1, 'Sam', true, false, 'Assigned to Sam Morgan']);
+  await tap(...(await box(`$('li.on-page .pick-person')[0]`)).slice(0, 2));
+  await wait(100);
+  check('...but it can’t be pressed to give it to someone else', await js(`[$('li.on-page .assign').hasClass('menu-open'), $('li.on-page .pick-person').attr('aria-expanded'), $('li.on-page > .todo').val()]`), [false, 'false', 'Sam’s task']);
+  await goBack();
+  await tap(...await at('Nobody’s task'));
+  check('...and one that’s nobody’s shows no one', (await whoLine()).slice(0, 2), ['Nobody’s task', false]);
+  await goBack();
+  await js(`Object.assign(shared, sharedWas); cardFor('L2').removeClass('view-only').find('.claire').empty(); chooseTab('L1'); true`);
 
   // The list loaded again, or changed by someone else, with a page open
   await begin();
@@ -3543,6 +3758,10 @@ check('the menu offers another account', await js(`$('#add-account').is(':visibl
 await js(`choose = 'sam@example.com'; $('#add-account').click(); true`);
 await wait(400);
 check('adding one shows its lists, and lists the first', await accountsNow(), { lists: 'sam’s list', others: ['alex@example.com'], me: 'sam@example.com', all: ['alex@example.com', 'sam@example.com'] });
+check('...with its name and email lined up on the left in the menu, not centred as the name under an assigned task is', await js(`(function() {
+  var who = getComputedStyle($('#other-accounts .other-account .who')[0]);
+  return [who.alignItems === 'center', who.marginRight, who.flexDirection];
+})()`), [false, '0px', 'column']);
 check('...having asked which account, and for lasting permission', await js('lastConfig.prompt'), 'select_account consent');
 await js(`showList('sam-list', false); true`);
 await wait(200);

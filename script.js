@@ -604,7 +604,7 @@ function movable(row) {
 
 function openMenu(row) {
 	row.addClass('menu-open').children('.more').attr('aria-expanded', 'true');
-	var menu = row.children('.menu').removeClass('up');
+	var menu = row.children('.menu');
 	menu.children('[data-to]').remove();
 	var todo = row.children('.todo');
 	if (todo[0] && movable(row)) {
@@ -613,7 +613,34 @@ function openMenu(row) {
 			return $('<button type="button" role="menuitem"></button>').attr('data-to', list.id).text('Move to ' + list.title);
 		}));
 	}
-	if (menu[0].getBoundingClientRect().bottom > window.innerHeight) menu.addClass('up');
+	placeMenu(menu);
+}
+
+// A menu opens below its button, or above it if it only fits there. On a phone a task's
+// menu, with a Move to for each list, can be too tall for either: then it goes where there's
+// more room, only as tall as that, and scrolls. Never under an iPhone's clock and battery.
+function placeMenu(menu) {
+	menu.removeClass('up').css({ maxHeight: '', overflowY: '', overscrollBehavior: '' }).scrollTop(0);
+	var seen = inSight(), top = seen.top + 8, bottom = seen.bottom - 8, below = menu[0].getBoundingClientRect();
+	if (below.bottom <= bottom) return;
+	var above = menu.addClass('up')[0].getBoundingClientRect();
+	if (above.top >= top && above.bottom <= bottom) return;
+	if (bottom - below.top >= above.bottom - top) menu.removeClass('up');
+	var box = menu[0].getBoundingClientRect(), over = Math.max(0, box.bottom - bottom) + Math.max(0, top - box.top);
+	menu.css({ maxHeight: Math.max(0, box.height - over) + 'px', overflowY: 'auto', overscrollBehavior: 'contain' });
+}
+
+// The part of the window that can be seen: below an iPhone's clock and battery (--top: see
+// index.html) and above its home bar, and above the keyboard while it's up
+function inSight() {
+	var probe = $('<div style="position:fixed;top:var(--top);bottom:env(safe-area-inset-bottom,0px);visibility:hidden"></div>').appendTo('body');
+	var box = probe[0].getBoundingClientRect(), top = box.top, bottom = Math.min(box.bottom, window.innerHeight), seen = window.visualViewport;
+	probe.remove();
+	if (seen) {
+		top = Math.max(top, seen.offsetTop);
+		bottom = Math.min(bottom, seen.offsetTop + seen.height);
+	}
+	return { top: top, bottom: bottom };
 }
 
 function closeMenu() {
@@ -994,10 +1021,17 @@ function askNewList() {
 
 var drag = null;
 
+// How far the lists have been scrolled sideways: on a wide screen, in their own area (see
+// #cards in style.css), and the page as well, in case it ever is
+function scrolledSideways() {
+	return $('#cards')[0].scrollLeft + window.scrollX;
+}
+
 function dropPlace(x, y, dx) {
+	var area = $('#cards')[0].getBoundingClientRect(); // a list scrolled partly out of it is cut off there
 	var card = $('#cards .card').filter(function() {
 		var box = this.getBoundingClientRect();
-		return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+		return x >= Math.max(box.left, area.left) && x <= Math.min(box.right, area.right) && y >= box.top && y <= box.bottom;
 	});
 	if (!card.length || !card[0].loaded || viewOnly(card)) card = drag.card; // nothing goes in a list you can only view
 	var other = !card.is(drag.card);
@@ -1037,14 +1071,15 @@ function dropPlace(x, y, dx) {
 	var box = below[0] || above[0] ? (below[0] || above[0]).getBoundingClientRect() : list;
 	// The task it goes after in another list: the nearest open one that isn't a subtask
 	var after = above.add(above.prevAll()).not('.subtask').children('.todo[id]').not('.checked').last().attr('id');
-	return { card: card, other: other, below: below, parent: parent, after: after, adopt: adopt, top: below.length || !above.length ? box.top : box.bottom, left: list.left, right: list.right };
+	return { card: card, other: other, below: below, parent: parent, after: after, adopt: adopt, top: below.length || !above.length ? box.top : box.bottom,
+		left: Math.max(list.left, area.left), right: Math.min(list.right, area.right) };
 }
 
 function dragMove(event) {
 	if (!drag) return;
 	if (!drag.moved && Math.abs(event.clientY - drag.y) < 5 && Math.abs(event.clientX - drag.x) < 5) return;
 	if (!drag.moved) {
-		drag.scrolledX = window.scrollX;
+		drag.scrolledX = scrolledSideways();
 		drag.scrolledY = window.scrollY;
 		drag.lowest = document.documentElement.scrollHeight - window.innerHeight; // before the row's moved, which can lengthen the page
 	}
@@ -1053,7 +1088,7 @@ function dragMove(event) {
 	drag.rows.addClass('dragging');
 	if (event.clientY < 60) window.scrollBy(0, -12);
 	if (event.clientY > window.innerHeight - 60) window.scrollTo(window.scrollX, Math.min(window.scrollY + 12, Math.max(drag.lowest, window.scrollY)));
-	drag.rows.css('transform', 'translate(' + (event.clientX - drag.x + window.scrollX - drag.scrolledX) + 'px, ' + (event.clientY - drag.y + window.scrollY - drag.scrolledY) + 'px)');
+	drag.rows.css('transform', 'translate(' + (event.clientX - drag.x + scrolledSideways() - drag.scrolledX) + 'px, ' + (event.clientY - drag.y + window.scrollY - drag.scrolledY) + 'px)');
 	var place = drag.place = dropPlace(event.clientX, event.clientY, event.clientX - drag.x);
 	$('#cards .card.drop-into').not(place && place.into ? place.card : null).removeClass('drop-into');
 	if (!place || place.into) {
@@ -1176,7 +1211,7 @@ function followPointer() {
 		d.dy = 0;
 		d.el.style.transform = 'translateX(' + d.dx + 'px) scale(1.06)';
 	} else {
-		d.dx = d.x - d.fromX + window.scrollX - d.scrolledX;
+		d.dx = d.x - d.fromX + scrolledSideways() - d.scrolledX;
 		d.dy = d.y - d.fromY + window.scrollY - d.scrolledY;
 		d.el.style.transform = 'translate(' + d.dx + 'px, ' + d.dy + 'px)';
 	}
@@ -1208,13 +1243,14 @@ function showListPlace() {
 	line.show();
 }
 
-// The finger or pointer by an edge: more lists come into view, for as long as it's there
+// The finger or pointer by an edge: more lists come into view, for as long as it's there.
+// The cards scroll in their own area (see #cards in style.css), not the page.
 function scrollLists() {
-	var d = listDrag, strip = $('#list-tabs')[0], box = d.tab ? strip.getBoundingClientRect() : { left: $('#cards')[0].getBoundingClientRect().left + window.scrollX, right: window.innerWidth };
-	var by = d.x < box.left + 40 ? -8 : d.x > box.right - 40 ? 8 : 0;
+	var d = listDrag, strip = $('#list-tabs')[0], cards = $('#cards')[0], box = (d.tab ? strip : cards).getBoundingClientRect();
+	var by = d.x < box.left + 40 ? -8 : d.x > Math.min(box.right, window.innerWidth) - 40 ? 8 : 0;
 	if (!by) return;
 	if (d.tab) strip.scrollLeft += by;
-	else window.scrollTo(Math.min(window.scrollX + by, Math.max(d.furthest, window.scrollX)), window.scrollY); // no further than the lists go
+	else cards.scrollLeft = Math.min(cards.scrollLeft + by, Math.max(d.furthest, cards.scrollLeft)); // no further than the lists go
 	followPointer();
 	showListPlace();
 }
@@ -1227,9 +1263,10 @@ function listDragMove(x, y) {
 		d.moved = true;
 		if ($.contains(document.getElementById('cards'), document.activeElement)) document.activeElement.blur(); // saves what's being typed
 		closeMenu();
-		d.scrolledX = d.tab ? $('#list-tabs')[0].scrollLeft : window.scrollX;
+		d.scrolledX = d.tab ? $('#list-tabs')[0].scrollLeft : scrolledSideways();
 		d.scrolledY = window.scrollY;
-		d.furthest = document.documentElement.scrollWidth - window.innerWidth; // before the card's moved, which can widen the page
+		var cards = $('#cards')[0];
+		d.furthest = cards.scrollWidth - cards.clientWidth; // before the card's moved, which can widen what scrolls
 		$(d.el).addClass('list-dragged');
 		$('body').addClass('dragging-list');
 		d.timer = setInterval(scrollLists, 16);
@@ -1609,15 +1646,21 @@ $(document).ready(function() {
 	$('#dialog .cancel').click(function() { $('#dialog')[0].close(); });
 	$('#shortcuts .close').click(function() { $('#shortcuts')[0].close(); });
 	var searchTimer;
+	// Escape, or the cross a phone shows while there's a search: everything shows again
+	function clearSearch() {
+		var field = $('#search input').val('');
+		clearTimeout(searchTimer);
+		applySearch();
+		field.blur();
+	}
+	$('#search .search-clear').on('click', clearSearch);
 	$('#search input').on('input', function() {
 		clearTimeout(searchTimer);
 		searchTimer = setTimeout(function() { applySearch(true); }, 120);
 	}).on('keydown', function(event) {
 		if (event.key === 'Escape') {
 			event.stopPropagation();
-			$(this).val('');
-			applySearch();
-			this.blur();
+			clearSearch();
 		} else if (event.key === 'Enter') { // to the first match
 			event.preventDefault();
 			clearTimeout(searchTimer);

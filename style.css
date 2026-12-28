@@ -146,6 +146,20 @@ h1 {
   color: var(--muted);
 }
 
+/* Clears the search: only on a phone (see below) */
+#search .search-clear {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -10px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+}
+
 body:not(.signed-in) #status,
 body:not(.signed-in) #authorize-div {
   margin-left: auto;
@@ -711,6 +725,54 @@ ul.list li:has(> .face.editor):not(.selected, .picked) {
   display: inline-flex;
 }
 
+/* The list's name, and what's by it: View only, the faces of who else has it, and Share.
+   On a narrow card what's by it gives way first, so the name keeps a fair share of the
+   heading, and only then is it cut short with "…" (see .list-title). On a list you can
+   only view: View only shows just its eye (its words still read out, and said on hover),
+   with fewer faces; then no Share, as the faces open the same. */
+.card-name {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  container: card-name / inline-size;
+}
+
+.card-head .sharers .fewer {
+  display: none;
+}
+
+@container card-name (width < 450px) {
+  .card.view-only .view-label {
+    padding: 4px 6px;
+  }
+
+  .card.view-only .view-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  /* The first face, and how many more (see showSharers) */
+  .card.view-only .sharers:has(> .fewer) > .face:not(:first-child, .fewer) {
+    display: none;
+  }
+
+  .card.view-only .sharers .fewer {
+    display: grid;
+  }
+}
+
+@container card-name (width < 340px) {
+  .card.view-only .card-head .share {
+    display: none;
+  }
+}
+
 .card.view-only .new-task,
 .card.view-only .empty p,
 .card.view-only .empty-new,
@@ -754,10 +816,14 @@ body:has(#cards .card.current.view-only) #fab,
   box-shadow: 0 1px 3px var(--shadow);
 }
 
-#share,
 #siri,
 #reminders {
   width: min(440px, calc(100vw - 32px));
+}
+
+/* A little wider, so the email box holds "Their Google account's email" */
+#share {
+  width: min(480px, calc(100vw - 32px));
 }
 
 /* Reminders: on or off, and when, for the account; being told of tasks given to you; and
@@ -949,6 +1015,27 @@ body:has(#cards .card.current.view-only) #fab,
   cursor: default;
 }
 
+/* On a phone the email box has a line of its own, wide enough for an address, with what
+   they can do and Share under it, as Google Docs has */
+@media (max-width: 600px) {
+  #share .share-add {
+    flex-wrap: wrap;
+    gap: 12px 8px;
+  }
+
+  #share .share-add > input {
+    flex-basis: 100%;
+  }
+
+  #share .share-add > .role-menu {
+    margin-left: auto;
+  }
+
+  #share .share-add > button {
+    min-height: 44px;
+  }
+}
+
 /* Whether the people added are emailed, and told in Tab & Tick: ticked to start */
 .share-notify {
   display: inline-flex;
@@ -1047,10 +1134,7 @@ body:has(#cards .card.current.view-only) #fab,
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: stretch; /* not centred, as a task's .who is */
-  gap: 0;
   min-width: 0;
-  margin: 0;
 }
 
 .people .name,
@@ -1065,6 +1149,23 @@ body:has(#cards .card.current.view-only) #fab,
 .people .loading {
   color: var(--muted);
   font-size: 13px;
+}
+
+/* Someone added who has a name already (they use Tab & Tick) but hasn't opened it: their
+   address, cut short if it's long, then that they haven't, always shown in full */
+#share .people .email.invited {
+  display: flex;
+}
+
+#share .people .email.invited .address {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#share .people .email.invited .not-yet {
+  flex: none;
+  white-space: pre;
 }
 
 
@@ -1086,16 +1187,36 @@ main {
   align-items: start;
 }
 
-/* Side by side, sharing the width, at least 372px each; more scroll sideways */
+/* Side by side, sharing the width, at least 372px each, as in Google Tasks. More than fit
+   scroll sideways in the lists' own area, not the whole page, so the bar above and the
+   sidebar stay put (see scrollLists in script.js for dragging a list to its edge). What
+   scrolls cuts off anything outside it, such as a menu by the foot of a list, so it
+   reaches the foot of the window and, below the lists, over the page's margin. */
 @media (min-width: 961px) {
   #cards {
     display: flex;
     align-items: flex-start;
+    overflow-x: auto;
+    margin: 0 -16px -100px; /* to the edges of main's padding, and over its margin below */
+    padding: 0 16px 100px;
   }
 
-  .card {
+  .signed-in:not(.assigned-view) #cards:has(> .card),
+  .signed-in.assigned-view #cards:has(> .card.in-view) {
+    min-height: calc(100vh - 64px - var(--top)); /* below the bar at the top */
+    min-height: calc(100dvh - 64px - var(--top));
+  }
+
+  /* ...and while a task or a list is dragged, what's moved past its foot doesn't make it
+     scroll up and down */
+  body.dragging-list #cards,
+  #cards:has(li.dragging) {
+    overflow-y: hidden;
+  }
+
+  #cards > .card {
     flex: 1 1 0;
-    min-width: 372px;
+    min-width: 372px; /* not the 0 below, for narrower windows */
   }
 }
 
@@ -1230,6 +1351,7 @@ main {
   background: none;
   font-size: 18px;
   font-weight: 400;
+  text-overflow: ellipsis; /* if it's too long for the room it has, as in Google Tasks (but not while it's typed in) */
 }
 
 .list-title:hover,
@@ -1569,8 +1691,9 @@ li.no-notes .notes-line {
   margin-right: 10px;
 }
 
-/* Who it's for, in a shared list (see showWho): their face and name, as Google Chat shows */
-.who {
+/* Who it's for, in a shared list (see showWho): their face and name, as Google Chat shows.
+   Under the task only: the share dialog and the account menu have a .who of their own */
+.meta .who {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1578,15 +1701,16 @@ li.no-notes .notes-line {
   vertical-align: top;
 }
 
-.who:empty {
+.meta .who:empty {
   display: none;
 }
 
-.who .face {
+.meta .who .face {
   flex: none;
 }
 
-li:not(.can-assign) .assign-line {
+/* Assign, where it can be: or who it's for, read-only, in a list you can only view (see showWho) */
+li:not(.can-assign, .who-only) .assign-line {
   display: none;
 }
 
@@ -1630,6 +1754,12 @@ li:not(.can-assign) .assign-line {
 
 .assign.menu-open .people-menu {
   display: block;
+}
+
+/* ...or above it, if there isn't room below (see openAssign) */
+.people-menu.up {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .people-menu button {
@@ -2460,14 +2590,27 @@ dialog input:focus {
     height: 20px;
   }
 
-  .signed-in #search:focus-within {
+  .signed-in #search:focus-within,
+  .signed-in.searching #search {
     width: calc(100% - 16px);
     background: var(--raised);
   }
 
-  .signed-in #search:focus-within input {
+  .signed-in #search:focus-within input,
+  .signed-in.searching #search input {
     width: auto;
     opacity: 1;
+  }
+
+  /* While there's a search the box stays open, showing its words, with a cross that ends
+     it, rather than the browser's own, which shows only while typing */
+  .signed-in.searching #search .search-clear {
+    display: flex;
+  }
+
+  .signed-in #search input::-webkit-search-cancel-button {
+    display: none;
+    -webkit-appearance: none;
   }
 
   .signed-in #account {
@@ -3134,6 +3277,22 @@ ul.list li.on-page > .links {
 
 .sub-when.overdue {
   color: var(--red);
+}
+
+/* Its deadline, next to its date, as under it in the list: red once that day has gone */
+.page-sub-open .sub-when {
+  margin-right: 10px;
+}
+
+.page-sub-open .sub-until {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.page-sub-open .sub-until.overdue {
+  color: var(--red);
+  font-weight: 600;
 }
 
 .page-add {

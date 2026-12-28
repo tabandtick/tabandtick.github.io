@@ -51,7 +51,18 @@ final class Taps: XCTestCase {
     _ = ask("step?\(name)")
   }
 
+  // Tells run.mjs what was seen outside the page, such as the phone's own list for a <select>
+  func saw(_ what: String, _ value: String) {
+    _ = ask("saw?\(what)=\(value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")")
+  }
+
+  // Everything on the screen called Viewer: the page shows none until the picker is open
+  func viewers() -> [XCUIElement] {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Viewer")).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+  }
+
   func testTabs() {
+    _ = ask("reset")
     app.launchEnvironment["PORT"] = env["PORT"]!
     app.launch()
     for _ in 0..<60 where tab("L1") == .zero { sleep(1) }
@@ -123,5 +134,78 @@ final class Taps: XCTestCase {
     let under = spot("under")
     under.press(forDuration: 0.02, thenDragTo: under.withOffset(CGVector(dx: 220, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
     step("swiped-under")
+  }
+
+  // The task menu, search and the share dialog on a phone (PR #140), on My Tasks with 14
+  // tasks (run.mjs, ?fixes). After testTabs, as they go by name.
+  func testTheMenuSearchAndShare() {
+    _ = ask("reset")
+    app.launchEnvironment["PORT"] = env["PORT"]!
+    app.launchEnvironment["PAGE"] = "?fixes"
+    app.launch()
+    for _ in 0..<60 where tab("L1") == .zero { sleep(1) }
+    for _ in 0..<60 where ask("touched") != "yes" { // on the name at the top, where a touch does nothing
+      spot("heading").tap()
+      sleep(1)
+    }
+    step("fixes-start")
+
+    // A task's menu, opened low on the screen, in the middle, and high up: each time all of it
+    // is on the screen, below the clock, and what's in it can be tapped
+    spot("low").tap()
+    step("menu-low")
+    spot("menuTop").tap()
+    step("menu-low-moved")
+    spot("mid").tap()
+    step("menu-mid")
+    let box = spot("menuBox")
+    box.press(forDuration: 0.05, thenDragTo: box.withOffset(CGVector(dx: 0, dy: -250)), withVelocity: .default, thenHoldForDuration: 0.3)
+    step("menu-mid-scrolled")
+    spot("menuDown").tap()
+    step("menu-mid-moved")
+    spot("high").tap()
+    step("menu-high")
+    spot("menuDown").tap()
+    step("menu-high-moved")
+
+    // Search: left with words in it, the box stays open with them and a cross, which clears it
+    spot("search").tap()
+    sleep(1)
+    app.typeText("tw")
+    step("search-typed")
+    let mine = tab("L1")
+    at(mine.x, mine.y).tap() // its tab: somewhere else to tap
+    step("search-left")
+    spot("clear").tap()
+    step("search-cleared")
+
+    // The share dialog, for Shopping: the email box on a line of its own, and Editor or Viewer under it
+    let shopping = tab("L2")
+    at(shopping.x, shopping.y).tap()
+    sleep(2)
+    spot("listMore").tap()
+    sleep(1)
+    spot("shareItem").tap()
+    sleep(2)
+    spot("email").tap()
+    sleep(1)
+    app.typeText("sam.morgan@example.com")
+    step("share-typed")
+    saw("viewersBefore", String(viewers().count))
+    spot("role").tap()
+    sleep(2)
+    step("share-picker")
+    let wheel = app.pickerWheels.firstMatch
+    if wheel.exists {
+      saw("picker", "wheel")
+      wheel.adjust(toPickerWheelValue: "Viewer")
+      if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+    } else if let viewer = viewers().last {
+      saw("picker", "menu")
+      viewer.tap()
+    } else {
+      saw("picker", "none")
+    }
+    step("share-chose")
   }
 }
