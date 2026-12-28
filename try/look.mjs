@@ -211,7 +211,7 @@ function setup(D) {
   shared.people = function(id, done) { done(P[id] || []); };
   shared.who = function(id, user) { return (P[id] || []).filter(function(p) { return p.user === user; })[0] || null; };
   shared.me = function() { return 'me'; };
-  shared.here = function(id) { return (D.here[id] || []).map(function(h) { return { person: shared.who(id, h.user), row: h.row }; }); };
+  shared.here = function(id) { return (D.here[id] || []).map(function(h) { return { person: shared.who(id, h.user), row: { id: h.row } }; }); };
   shared.showing = shared.editing = shared.poke = shared.told = shared.check = function() {};
   shared.listOrder = function(done) { done(null); };
   shared.setListOrder = function(ids, done) { if (done) done(new Date().toISOString()); };
@@ -233,6 +233,28 @@ function afterSetup() {
   showProfile({ name: 'Alex Morgan', email: 'alex@example.com' });
   if (document.activeElement) document.activeElement.blur();
   hideMessage();
+}
+
+// On a computer, as with a mouse: headless Chrome has none, so (hover: hover) never matches and
+// the handles and ⋮ buttons that show on hover would show on every row. Its rules apply outright.
+function asMouse() {
+  var n = 0;
+  Array.prototype.forEach.call(document.styleSheets, function(sheet) {
+    var rules;
+    try { rules = sheet.cssRules; } catch (e) { return; }
+    for (var i = rules.length - 1; i >= 0; i--) {
+      var r = rules[i];
+      if (!(r instanceof CSSMediaRule)) continue;
+      var c = r.conditionText.replace(/\s+/g, ' ').trim();
+      if (c === '(hover: hover)') {
+        var inner = Array.prototype.map.call(r.cssRules, function(x) { return x.cssText; });
+        sheet.deleteRule(i);
+        inner.reverse().forEach(function(t) { sheet.insertRule(t, i); });
+        n++;
+      } else if (c === '(hover: none)' || c === '(pointer: coarse)') { sheet.deleteRule(i); n++; }
+    }
+  });
+  return n;
 }
 
 // ---- The checks, in the page. Each gives { check, where, what }.
@@ -582,6 +604,7 @@ async function shoot(deviceName, state, themeName) {
   const name = deviceName + '/' + state.name + '--' + themeName;
   const p = await page();
   const { cdp, js } = p;
+  let mouseRules = null;
   try {
     await cdp('Page.enable');
     await cdp('Runtime.enable');
@@ -622,6 +645,7 @@ async function shoot(deviceName, state, themeName) {
     await cdp('Page.navigate', { url: base + (state.url || '') });
     for (let i = 0; i < 100; i++) { if (await js(`document.readyState === 'complete'`).catch(() => false)) break; await wait(100); }
     await wait(400);
+    if (!device.mobile) mouseRules = await js(`(${asMouse})()`);
     if (!state.static && !state.home) {
       await js(`(${setup})(${JSON.stringify(data(state.scenario))}); true`);
       await wait(900);
@@ -649,6 +673,7 @@ async function shoot(deviceName, state, themeName) {
         if (full.result) writeFileSync(join(out, name + '--full.png'), Buffer.from(full.result.data, 'base64'));
       }
     }
+    if (mouseRules !== null) result.state.mouseRules = mouseRules;
     return { name, ...result, errors: p.errors, blocked: p.blocked };
   } finally {
     await p.close().catch(() => {});
