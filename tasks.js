@@ -1156,6 +1156,9 @@ function openAssign(row) {
     }));
     closeMenu();
     pick.addClass('menu-open').children('.pick-person').attr('aria-expanded', 'true');
+    // Above, if it would go past the foot of the window, as a task's menu does (see openMenu):
+    // on a wide screen the lists' area scrolls sideways, and so cuts off what goes past its foot
+    menu.removeClass('up').toggleClass('up', menu[0].getBoundingClientRect().bottom > window.innerHeight);
   }, function(status) { showFailure('Could not load who’s in this list.', status); });
 }
 
@@ -1972,7 +1975,9 @@ function showSharers(card, who) {
   var said = names.length ? 'Shared with ' + names.join(', ') + (here.length ? '. ' + here.join(', ') + (here.length === 1 ? ' has' : ' have') + ' it open now' : '') : null;
   card.find('.sharers').empty().attr({ title: said, 'aria-label': said })
     .append($.map(shown, function(p) { return face(p, 28).toggleClass('here', !!open[p.email])[0]; }))
-    .append(more > 0 ? $('<span class="face more-people" aria-hidden="true"></span>').text('+' + more) : null);
+    .append(more > 0 ? $('<span class="face more-people" aria-hidden="true"></span>').text('+' + more) : null)
+    // ...or, where there's less room, the first face and how many more (see .card-name in style.css)
+    .append(others.length > 2 ? $('<span class="face more-people fewer" aria-hidden="true"></span>').text('+' + (others.length - 1)) : null);
 }
 
 // Who has a shared list open has changed, or the task one of them is typing in
