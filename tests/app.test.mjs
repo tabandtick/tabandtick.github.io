@@ -1340,6 +1340,34 @@ await js(`$('#search input').focus().val('zebra'); applySearch(); true`);
 check('a list with no matches says so', [await visible(), await js(`$('#cards .card').first().find('.no-matches').is(':visible')`)], ['', true]);
 await key('Escape');
 check('Escape clears the search and shows everything', [await visible(), await js(`$('#search input').val()`)], ['Alpha Bravo -Buy milk -Bake bread Charlie Delta', '']);
+// On a phone the search box is only its icon until it's tapped. Left with words in it, it
+// stays open, showing them, with a cross that ends the search.
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 402, height: 874, deviceScaleFactor: 1, mobile: true });
+  await js(`window.wasCurrent = $('#cards .card').first().hasClass('current'); $('#cards .card').first().addClass('current'); true`);
+  await wait(300);
+  const searchBox = () => js(`(function() {
+    var field = $('#search input'), cross = $('#search .search-clear:visible')[0];
+    return { open: $('#search')[0].getBoundingClientRect().width > 300, words: field.val(), shown: field.css('opacity') === '1' && field[0].getBoundingClientRect().width > 100,
+      cross: !!cross && cross.getBoundingClientRect().right <= $('#search')[0].getBoundingClientRect().right };
+  })()`);
+  const closed = { open: false, words: '', shown: false, cross: false }, open = { open: true, words: 'milk', shown: true, cross: true };
+  check('(on a phone, search is its icon)', await searchBox(), closed);
+  await js(`$('#search input').focus(); true`);
+  await type('milk'); await wait(400);
+  check('on a phone, searching opens the box, with a cross to clear it', await searchBox(), open);
+  await js(`document.activeElement.blur(); true`); await wait(400);
+  check('...and left, it stays open with the words, as the list is still searched', [await searchBox(), await visible()], [open, 'Bravo -Buy milk Charlie']);
+  const cross = await js(`(function() { var b = $('#search .search-clear:visible')[0]; if (!b) return null; var r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+  if (cross) await click(...cross);
+  await wait(400);
+  check('...and the cross ends the search: everything shows, and the box is its icon again', [await searchBox(), await visible(), await js(`$('body').hasClass('searching')`)],
+    [closed, 'Alpha Bravo -Buy milk -Bake bread Charlie Delta', false]);
+  await js(`if (!wasCurrent) $('#cards .card').first().removeClass('current'); true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('on a computer there’s no cross of our own, the browser having one', await js(`$('#search input').val('milk'); applySearch(); var r = $('#search .search-clear').is(':visible'); $('#search input').val(''); applySearch(); r`), false);
+}
 
 // ---- What screen readers are told
 await reset([{ id: 'r1', title: 'Plan the party', position: '1' }, { id: 'r2', title: 'Order the cake', position: '2', due: dayIso(1) },
@@ -1431,6 +1459,40 @@ check('dragging by the handle with a finger moves the task', (await s()).order, 
   check('a quick swipe still scrolls the page, and drags and picks nothing', [await js('window.scrollY > 0'), (await s()).order, (await s()).picked], [true, was.join(' '), '']);
   await js(`if (!wasCurrent) $('#cards .card').first().removeClass('current'); document.body.style.paddingBottom = ''; window.scrollTo(0, 0); true`);
   await cdp('Emulation.clearDeviceMetricsOverride');
+}
+// A task's menu on a phone, with a Move to for each list, can be taller than the room above
+// the task and below it. It stays on the screen all the same, clear of an iPhone's clock and
+// battery: where there's more room, as tall as that, scrolling.
+{
+  await reset(Array.from({ length: 24 }, (_, i) => ({ id: 'q' + i, title: 'Task ' + (i + 1), position: String(i + 1).padStart(2, '0') })));
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 1, mobile: true });
+  await js(`window.wasCurrent = $('#cards .card').first().hasClass('current'); $('#cards .card').first().addClass('current');
+    window.listsWere = lists.length; ['Shopping', 'Work', 'Holiday ideas', 'Book club', 'Garden', 'Christmas'].forEach(function(title, i) { lists.push({ id: 'M' + i, title: title }); });
+    document.documentElement.style.setProperty('--top', '62px'); // as an app on an iPhone's home screen: see index.html
+    document.body.style.paddingBottom = '2000px'; $('#message').hide(); document.activeElement.blur(); true`);
+  await wait(300);
+  // The menu of a task that's y down the screen: where it is, and whether its first and last items can be seen
+  const menuAt = (title, y) => js(`(function() {
+    closeMenu(); window.scrollTo(0, 0); window.scrollTo(0, ${rowOf(title)}.getBoundingClientRect().top - ${y}); openMenu($(${rowOf(title)}));
+    var menu = $('.menu-open > .menu'), box = menu[0].getBoundingClientRect(), items = menu.children(':visible');
+    var seen = function(el) { var r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; };
+    var at = { row: Math.abs(${rowOf(title)}.getBoundingClientRect().top - ${y}) < 2, onScreen: box.top >= 62 && box.bottom <= innerHeight, up: menu.hasClass('up'),
+      scrolls: menu[0].scrollHeight > menu[0].clientHeight + 1, first: seen(items.first()[0]) };
+    menu[0].scrollTop = menu[0].scrollHeight;
+    at.last = seen(items.last()[0]);
+    return at;
+  })()`);
+  check('on a phone, a task’s long menu in the middle of the screen stays on it, below the clock, and scrolls to its last item',
+    await menuAt('Task 12', 400), { row: true, onScreen: true, up: false, scrolls: true, first: true, last: true });
+  check('...high on the screen, it opens below the task, whole', await menuAt('Task 3', 100), { row: true, onScreen: true, up: false, scrolls: false, first: true, last: true });
+  check('...and low down, above it, whole', await menuAt('Task 20', 860), { row: true, onScreen: true, up: true, scrolls: false, first: true, last: true });
+  await js(`closeMenu(); lists.splice(listsWere); document.documentElement.style.removeProperty('--top'); if (!wasCurrent) $('#cards .card').first().removeClass('current');
+    document.body.style.paddingBottom = ''; window.scrollTo(0, 0); true`);
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(200);
+  check('on a computer, a menu with room below the task opens there, as before', await js(`(function() {
+    openMenu($(${rowOf('Task 1')})); var menu = $('.menu-open > .menu'), r = [menu.hasClass('up'), menu[0].style.maxHeight, menu[0].getBoundingClientRect().top > ${rowOf('Task 1')}.getBoundingClientRect().top];
+    closeMenu(); return r; })()`), [false, '', true]);
 }
 await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
 

@@ -342,6 +342,26 @@ check('...with the app’s own chevron inside it, as when adding someone, and th
   return [getComputedStyle(pick).appearance, i.left >= p.left && i.right <= p.right, getComputedStyle($('#share .share-role')[0]).appearance, $('#share .share-add .role-menu .icon').length,
     $('#share .people .name').map(function() { return Math.round(this.getBoundingClientRect().left - this.parentNode.getBoundingClientRect().left); }).get()];
 })()`), ['none', true, 'none', 1, [0, 0]]);
+// Where the email box is, beside Editor or Viewer and Share or above them, and whether what's
+// in it fits: the words in it to start, and an address
+const shareAdd = () => alex.js(`(function() {
+  var add = $('#share .share-add')[0].getBoundingClientRect(), field = $('#share .share-add input')[0], f = field.getBoundingClientRect(),
+    pick = $('#share .share-add .role-menu')[0].getBoundingClientRect(), icon = $('#share .share-add .role-menu .icon')[0].getBoundingClientRect(),
+    share = $('#share .share-add button')[0].getBoundingClientRect(), style = getComputedStyle(field), ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+  var room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  return { line: f.bottom <= pick.top && f.bottom <= share.top ? 'above' : Math.abs((f.top + f.bottom) - (pick.top + pick.bottom)) < 2 && Math.abs((f.top + f.bottom) - (share.top + share.bottom)) < 2 ? 'beside' : 'neither',
+    wide: f.width >= add.width - 1, together: Math.abs((pick.top + pick.bottom) - (share.top + share.bottom)) < 2 && pick.right <= share.left,
+    fits: [ctx.measureText(field.placeholder).width <= room, ctx.measureText('sam.morgan@example.com').width <= room], chevron: icon.left >= pick.left && icon.right <= pick.right };
+})()`);
+await alex.cdp('Emulation.setDeviceMetricsOverride', { width: 402, height: 874, deviceScaleFactor: 1, mobile: true });
+await wait(300);
+check('on a phone, the email box is on a line of its own, wide enough for an address, with Editor or Viewer and Share under it', await shareAdd(),
+  { line: 'above', wide: true, together: true, fits: [true, true], chevron: true });
+await alex.cdp('Emulation.clearDeviceMetricsOverride');
+await wait(300);
+check('...and on a computer all three are on one line, with room for the words in the box', await shareAdd(),
+  { line: 'beside', wide: false, together: true, fits: [true, true], chevron: true });
 await alex.js(`$('#share .close').click(); true`);
 
 // Sharing a Google list Alex already has: it becomes the shared list, with nothing copied
