@@ -56,6 +56,19 @@ final class Taps: XCTestCase {
     _ = ask("saw?\(what)=\(value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")")
   }
 
+  // Where the phone's clock is: its status bar, which SpringBoard draws, for run.mjs to print.
+  // Only looking, so nothing here can fail the test.
+  func tellWhereTheClockIs() {
+    XCTExpectFailure("only looking", options: .nonStrict()) {
+      let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+      var found: [String] = []
+      for bar in board.statusBars.allElementsBoundByIndex.prefix(2) where bar.exists { found.append("status bar \(bar.frame)") }
+      let times = board.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "^[0-9]{1,2}:[0-9]{2}.*"))
+      for time in times.allElementsBoundByIndex.prefix(2) where time.exists { found.append("“\(time.label)” \(time.frame)") }
+      saw("statusBar", found.isEmpty ? "none found" : found.joined(separator: "; "))
+    }
+  }
+
   // Everything on the screen called Viewer: the page shows none until the picker is open
   func viewers() -> [XCUIElement] {
     app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Viewer")).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
@@ -73,6 +86,7 @@ final class Taps: XCTestCase {
       sleep(1)
     }
     step("start")
+    tellWhereTheClockIs()
 
     var from = tab("L1"), to = tab("L3")
     at(from.x, from.y).press(forDuration: 0.9, thenDragTo: at(to.x + 10, to.y), withVelocity: .slow, thenHoldForDuration: 0.5)
@@ -103,6 +117,10 @@ final class Taps: XCTestCase {
     step("task-opened")
     spot("tomorrow").tap()
     step("task-date")
+    spot("pageMore").tap() // its menu, and then closed again
+    step("task-menu")
+    spot("pageMore").tap()
+    sleep(1)
     spot("add").tap()
     sleep(1)
     app.typeText("Milk\nEggs\n")

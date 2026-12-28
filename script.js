@@ -1247,10 +1247,9 @@ function showListPlace() {
 // The cards scroll in their own area (see #cards in style.css), not the page.
 function scrollLists() {
 	var d = listDrag, strip = $('#list-tabs')[0], cards = $('#cards')[0], box = (d.tab ? strip : cards).getBoundingClientRect();
-	var by = d.x < box.left + 40 ? -8 : d.x > Math.min(box.right, window.innerWidth) - 40 ? 8 : 0;
+	var by = d.x < box.left + 40 ? -8 : d.x > Math.min(box.right, window.innerWidth) - 40 ? 8 : 0, area = d.tab ? strip : cards;
 	if (!by) return;
-	if (d.tab) strip.scrollLeft += by;
-	else cards.scrollLeft = Math.min(cards.scrollLeft + by, Math.max(d.furthest, cards.scrollLeft)); // no further than the lists go
+	area.scrollLeft = Math.min(area.scrollLeft + by, Math.max(d.furthest, area.scrollLeft)); // no further than the lists go
 	followPointer();
 	showListPlace();
 }
@@ -1265,8 +1264,8 @@ function listDragMove(x, y) {
 		closeMenu();
 		d.scrolledX = d.tab ? $('#list-tabs')[0].scrollLeft : scrolledSideways();
 		d.scrolledY = window.scrollY;
-		var cards = $('#cards')[0];
-		d.furthest = cards.scrollWidth - cards.clientWidth; // before the card's moved, which can widen what scrolls
+		var area = $(d.tab ? '#list-tabs' : '#cards')[0];
+		d.furthest = area.scrollWidth - area.clientWidth; // before the list's moved, which can widen what scrolls
 		$(d.el).addClass('list-dragged');
 		$('body').addClass('dragging-list');
 		d.timer = setInterval(scrollLists, 16);

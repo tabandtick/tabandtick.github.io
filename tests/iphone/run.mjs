@@ -21,7 +21,7 @@ const before = `<script>
 localStorage.clear();
 localStorage.setItem('tabandtick-logged-out', '1');
 window.tabandtickApp = { platform: 'ios', version: '1.1.5', post: function() {} };
-function tell(what, x) { navigator.sendBeacon('/test/' + what, x); }
+function tell(what, x) { return navigator.sendBeacon('/test/' + what, x); } // false if the phone didn't take it
 addEventListener('error', function(e) { tell('error', e.message); });
 document.addEventListener('touchstart', function() { tell('touched', ''); }, true);
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
@@ -67,7 +67,9 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   loggedOut(false);
   showHome(false);
   start();
-  var said = '';
+  // What the page last said, when, and how many times: a report can be lost, or come after a
+  // later one, so each is numbered, and the same is said again every half a second
+  var said = '', saidAt = 0, sent = 0, me = String(Math.random()).slice(2);
   // The middle of something on the page, if it's there. An iPhone gives places on the page from
   // the top of what's in view, even when it has slid the page up for its keyboard.
   function spot(what) { return spotOf($(what).filter(':visible')[0]); }
@@ -75,9 +77,34 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
     var r = el && el.getBoundingClientRect();
     return r ? Math.round(r.left + r.width / 2) + ' ' + Math.round(r.top + r.height / 2) : '';
   }
-  // The height of the clock and battery at the top, as the page is told it
-  var probe = $('<div style="position:fixed;top:0;height:env(safe-area-inset-top);visibility:hidden"></div>').appendTo('body'), bar = probe[0].offsetHeight;
-  probe.remove();
+  // What the phone is, as the page sees it: its window, the room iOS keeps for its clock,
+  // camera and home bar on each side (env(safe-area-inset-*)), and the room the page keeps
+  // at the top (--top: see index.html)
+  function box(css) {
+    var probe = $('<div style="position:fixed;visibility:hidden;' + css + '"></div>').appendTo('body'), r = probe[0].getBoundingClientRect();
+    probe.remove();
+    return r;
+  }
+  function phone() {
+    var a = box('top:0;left:0;width:env(safe-area-inset-left);height:env(safe-area-inset-top)'), b = box('bottom:0;right:0;width:env(safe-area-inset-right);height:env(safe-area-inset-bottom)');
+    return { inner: [innerWidth, innerHeight], screen: [screen.width, screen.height], scale: devicePixelRatio,
+      insets: { top: Math.round(a.height), right: Math.round(b.width), bottom: Math.round(b.height), left: Math.round(a.width) },
+      top: Math.round(box('top:0;height:var(--top)').height) };
+  }
+  // The height of the clock and battery at the top, as the page is told it (0 with the clock at the side)
+  var bar = phone().insets.top;
+  // Anything shown that goes into the room iOS keeps at the left or right, as for the iPhone
+  // Duo's clock at the side: the tabs, +, a task's page and its menu, the new task's panel,
+  // the bar for picked tasks, a task's menu and the share dialog
+  function intoTheSides() {
+    var p = phone(), out = [];
+    $('#header, #list-tabs, .card.current, #fab, .on-page > .more, .on-page .page-back, .on-page .page-tick, ul.list li.menu-open > .menu, .panel-save, #pick-bar, dialog[open]').filter(':visible').each(function() {
+      var r = this.getBoundingClientRect();
+      if (r.width && (r.left < p.insets.left - 1 || r.right > innerWidth - p.insets.right + 1))
+        out.push((this.id ? '#' + this.id : this.tagName.toLowerCase() + '.' + String(this.className).split(' ')[0]) + ' ' + Math.round(r.left) + '-' + Math.round(r.right));
+    });
+    return out;
+  }
   // A task's open menu, and in it an item, if the whole of it can be seen there
   function taskMenu() { return $('ul.list li.menu-open > .menu')[0]; }
   function inMenu(what) {
@@ -89,11 +116,16 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   // The menu buttons of the current list's tasks
   function moreButtons() { return $('.card.current .claire > li:not(.no-match) > .more').get(); }
   setInterval(function() {
+    var strip = $('#list-tabs')[0].getBoundingClientRect();
     var now = JSON.stringify({
+      // Each tab, and the middle of what can be seen of it (a tab half past the end of the
+      // tabs, or under a clock at the side, is touched where it can be seen)
       tabs: $('#list-tabs .tab[data-list]').map(function() {
-        var r = this.getBoundingClientRect();
-        return { list: $(this).attr('data-list'), on: $(this).hasClass('on'), held: $(this).hasClass('list-held'), x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        var r = this.getBoundingClientRect(), left = Math.max(r.left, strip.left), right = Math.min(r.right, strip.right);
+        if (right - left < 10) left = r.left, right = r.right; // out of sight: its middle all the same
+        return { list: $(this).attr('data-list'), on: $(this).hasClass('on'), held: $(this).hasClass('list-held'), x: Math.round((left + right) / 2), y: Math.round(r.top + r.height / 2) };
       }).get(),
+      strip: [Math.round(strip.left), Math.round(strip.right)], phone: phone(), sides: intoTheSides(),
       task: $('li.on-page > .todo').val() || '', typing: $(document.activeElement).is('textarea, input'), picked: $('li.picked > .todo').val() || '',
       due: $('li.on-page .due').val() || '', subtasks: $('.on-page .page-sub .title').map(function() { return $(this).text(); }).get(),
       panel: (function() { // the new task's panel: whether it's all in view, right on the keyboard
@@ -104,7 +136,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         var v = visualViewport, r = function(s) { var el = $(s).filter(':visible')[0]; return el ? el.getBoundingClientRect() : null; }, b = r('.page-back'), f = r('.on-page .page-add'), m = r('.on-page .page-tick');
         return !!b && !!f && !!m && b.top >= 0 && f.top > b.bottom && f.bottom <= m.top && m.bottom <= v.height + 1;
       })(),
-      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), done: spot('#pick-bar [data-pick=done]'), plus: spot('#fab'), save: spot('.panel-save'),
+      spots: { task: spot('.card.current .claire > li:eq(1) > .todo'), title: spot('.on-page > .todo'), tomorrow: spot('.on-page [data-due=1]'), add: spot('.on-page .page-add'), arrow: spot('.page-back'), pageMore: spot('.on-page > .more'), done: spot('#pick-bar [data-pick=done]'), plus: spot('#fab'), save: spot('.panel-save'),
         under: (function() { // halfway down from the list's last task to the bottom of the screen
           var r = $('.card.current')[0]?.getBoundingClientRect();
           return r && r.bottom < innerHeight - 100 ? Math.round(innerWidth / 2) + ' ' + Math.round((r.bottom + innerHeight) / 2) : '';
@@ -128,7 +160,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         var m = taskMenu();
         if (!m) return null;
         var b = m.getBoundingClientRect(), last = $(m).children(':visible').last()[0].getBoundingClientRect();
-        return { top: Math.round(b.top), bottom: Math.round(b.bottom), up: $(m).hasClass('up'), scrolls: m.scrollHeight > m.clientHeight + 1, scrolled: Math.round(m.scrollTop),
+        return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), up: $(m).hasClass('up'), scrolls: m.scrollHeight > m.clientHeight + 1, scrolled: Math.round(m.scrollTop),
           lastSeen: last.top >= b.top - 1 && last.bottom <= b.bottom + 1, task: $(m).siblings('.todo').val() };
       })(),
       search: (function() {
@@ -146,11 +178,12 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
           value: field.value, role: $('#share .share-role').val(), picking: document.activeElement === $('#share .share-role')[0] };
       })()
     });
-    if (now !== said) tell('page', said = now);
+    if (now === said && Date.now() - saidAt < 500) return;
+    if (tell('page', '{"me":"' + me + '","n":' + (++sent) + ',' + now.slice(1))) said = now, saidAt = Date.now(); // or again next time
   }, 100);
 }, 500); });</script>`;
 
-let page = null, touched = false, lineSeen = false, heldSeen = false;
+let page = null, touched = false, lineSeen = false, heldSeen = false, native = '';
 const steps = {}, errors = [], saw = {};
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const server = createServer((req, res) => {
@@ -159,15 +192,20 @@ const server = createServer((req, res) => {
     let body = '';
     req.on('data', d => body += d).on('end', () => {
       let answer = '';
-      if (path === '/test/page') { page = JSON.parse(body); lineSeen ||= page.line; heldSeen ||= page.tabs.some(t => t.held); }
+      if (path === '/test/page') { // the latest from this page, or the first from a new one
+        const got = JSON.parse(body);
+        lineSeen ||= got.line; heldSeen ||= got.tabs.some(t => t.held);
+        if (!page || got.me !== page.me || got.n > page.n) page = got;
+      }
       else if (path === '/test/touched') { if (req.method === 'POST') touched = true; else answer = touched ? 'yes' : ''; }
       else if (path === '/test/reset') page = null, touched = false; // the app's about to start again
       else if (path === '/test/saw') { const [what, value] = asked.split('='); saw[what] = decodeURIComponent(value || ''); console.log('  saw ' + what + ': ' + saw[what]); }
       else if (path === '/test/error') errors.push(body);
       else if (path === '/test/log') console.log('  (' + body + ')');
+      else if (path === '/test/native') native = body; // what the app sees of the phone (Host/App.swift)
       else if (path === '/test/tab') { const t = page && page.tabs.find(t => t.list === asked); if (t) answer = t.x + ' ' + t.y; }
       else if (path === '/test/spot') answer = page?.spots[asked] || '';
-      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], tabs: undefined, spots: undefined })); }
+      else if (path === '/test/step') { steps[asked] = { ...page, lineSeen, heldSeen }; lineSeen = heldSeen = false; console.log(asked + ': ' + order(asked) + JSON.stringify({ ...steps[asked], me: undefined, n: undefined, tabs: undefined, spots: undefined, phone: undefined })); }
       res.end(answer);
     });
     return;
@@ -207,15 +245,18 @@ function xcodebuild(how, destination, env = {}) {
 
 const list = what => JSON.parse(execFileSync('xcrun', ['simctl', 'list', what, '-j'], { encoding: 'utf8' }))[what];
 if (!await xcodebuild('build-for-testing', 'generic/platform=iOS Simulator')) process.exit(1);
-// The newest iOS that has an iPhone like most people's (an iPhone 18 Pro, say), not only a
+// The iPhone asked for (IPHONE="iPhone Duo", say), on the newest iOS that has it. Otherwise
+// the newest iOS that has an iPhone like most people's (an iPhone 18 Pro, say), not only a
 // new kind, such as the iPhone Duo, whose clock is at the side (GitHub's Macs had only that
 // in one iOS 27.2 on 2026-12-28)
 const isPhone = d => d.productFamily === 'iPhone' || /^iPhone/.test(d.name), usual = d => /^iPhone \d+( Pro)?$/.test(d.name);
+const wanted = (process.env.IPHONE || '').trim(), named = d => d.name.toLowerCase() === wanted.toLowerCase();
 const runtimes = list('runtimes').filter(r => r.isAvailable && r.platform === 'iOS').sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
 console.log('iOS here: ' + runtimes.map(r => r.version + ' (' + r.supportedDeviceTypes.filter(isPhone).map(d => d.name).join(', ') + ')').join('; '));
-const runtime = runtimes.find(r => r.supportedDeviceTypes.some(usual)) || runtimes[0];
+const runtime = wanted ? runtimes.find(r => r.supportedDeviceTypes.some(named)) : runtimes.find(r => r.supportedDeviceTypes.some(usual)) || runtimes[0];
+if (!runtime) { console.log('No ' + wanted + ' here: IPHONE should be one of the iPhones above'); process.exit(1); }
 const phones = runtime.supportedDeviceTypes.filter(isPhone);
-const phone = phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones.filter(d => /^iPhone \d/.test(d.name))[0] || phones[0];
+const phone = wanted ? phones.find(named) : phones.filter(d => /^iPhone \d+( Pro)?$/.test(d.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).pop() || phones.filter(d => /^iPhone \d/.test(d.name))[0] || phones[0];
 if (!phone) { console.log('No iPhone for iOS ' + runtime.version + ': ' + runtime.supportedDeviceTypes.map(d => d.name).join(', ')); process.exit(1); }
 console.log(phone.name + ', iOS ' + runtime.version + ' (of ' + phones.map(d => d.name).join(', ') + ')');
 device = execFileSync('xcrun', ['simctl', 'create', 'Tab & Tick test', phone.identifier, runtime.identifier], { encoding: 'utf8' }).trim();
@@ -230,6 +271,16 @@ function check(name, got, want) {
   if (!ok) failed++;
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '\n  got  ' + JSON.stringify(got) + '\n  want ' + JSON.stringify(want)));
 }
+// What the phone is: its size, where iOS keeps room for its clock, camera and home bar, and
+// where its status bar is
+const seen = steps.start?.phone || steps['fixes-start']?.phone;
+console.log('\n' + phone.name + ', iOS ' + runtime.version);
+if (seen) console.log('  the page: a window of ' + seen.inner.join(' × ') + 'pt (the screen ' + seen.screen.join(' × ') + 'pt, at ' + seen.scale + 'x); the room iOS keeps (env(safe-area-inset-*)): ' +
+  Object.entries(seen.insets).map(([side, n]) => side + ' ' + n).join(', ') + '; the page’s own room at the top (--top): ' + seen.top);
+console.log('  the app: ' + (native || 'said nothing'));
+console.log('  the clock: ' + (saw.statusBar || 'not found'));
+console.log('');
+
 const at = step => [order(step).trim(), steps[step]?.heldSeen, steps[step]?.lineSeen];
 check('the touches were all made', ran, true);
 check('(the lists, in Google’s order)', order('start').trim(), 'L1* L2 L3 L4 L5');
@@ -242,6 +293,7 @@ check('held at the edge, the rest come into view, as far as the last', at('held-
 const task = step => [steps[step]?.task, steps[step]?.typing];
 check('tapping a task opens its page, without the keyboard', task('task-opened'), ['Two in L3', false]);
 check('Tomorrow there sets its date, without the keyboard', [task('task-date'), !!steps['task-date']?.due], [['Two in L3', false], true]);
+check('...and its ⋮ opens its menu', [steps['task-menu']?.menu, steps['task-menu']?.taskMenu?.task], [1, 'Two in L3']);
 check('Add subtasks adds them, however fast they’re typed', steps['task-subtasks']?.subtasks, ['Milk', 'Eggs']);
 check('...and the keyboard leaves Back, the field for another and Mark completed in view', [steps['task-subtasks']?.typing, steps['task-subtasks']?.seen[1] < steps['task-subtasks']?.seen[2] - 100, steps['task-subtasks']?.fits], [true, true, true]);
 check('the arrow goes back to the list', task('task-closed'), ['', false]);
@@ -251,18 +303,31 @@ const added = step => [steps[step]?.task, steps[step]?.typing, steps[step]?.pane
 check('+ opens a panel on top of the keyboard, where Enter goes on to another', added('new-task'), ['Jam', true, true]);
 check('...and Save puts them at the top of the list', [added('new-saved'), steps['new-saved']?.firsts], [['', false, null], ['Tea', 'Jam']]);
 check('a swipe under a list’s last task goes to the list before, as one across it does', [!!steps['new-saved']?.spots?.under, at('swiped-under')], [true, ['L2 L1 L4 L5* L3', false, false]]);
-// testTheMenuSearchAndShare, on My Tasks with 14 tasks. Where a menu fits is for a screen
-// the size of an iPhone 18 Pro's, with the clock at the top.
-const menu = step => { const s = steps[step], m = s?.taskMenu; return m && { onScreen: m.top >= s.bar && m.bottom <= s.seen[1], up: m.up, scrolls: m.scrolls }; };
+// testTheMenuSearchAndShare, on My Tasks with 14 tasks. On a screen as tall as an iPhone 18
+// Pro's a task's menu has room for all of it above a task low down, and below one high up. On
+// a shorter one, such as the iPhone Duo's, it can have room for all of it nowhere: then it
+// scrolls, as tall as the room on that side. Either way it's all on the screen, clear of the
+// clock, at the top or at the side, and of the home bar.
+const tall = (seen?.inner[1] || 0) >= 900;
+const menu = (step, whole = tall) => {
+  const s = steps[step], m = s?.taskMenu;
+  if (!m) return m;
+  const p = s.phone, top = Math.max(p.top, s.seen[0]) + 8, bottom = Math.min(p.inner[1] - p.insets.bottom, s.seen[0] + s.seen[1]) - 8;
+  return { onScreen: m.top >= p.top && m.bottom <= s.seen[0] + s.seen[1] && m.left >= p.insets.left && m.right <= p.inner[0] - p.insets.right, up: m.up,
+    ...(whole ? { scrolls: m.scrolls } : {}), fills: !m.scrolls || (m.up ? Math.abs(m.top - top) : Math.abs(m.bottom - bottom)) <= 1 };
+};
 const shown = step => steps[step]?.shown || [];
-check('(the clock’s height is known to the page, and the list is long)', [steps['fixes-start']?.bar > 20, shown('fixes-start').length], [true, 14]);
-check('a task’s menu low on the screen opens above it, all on the screen', menu('menu-low'), { onScreen: true, up: true, scrolls: false });
+const insets = steps['fixes-start']?.phone?.insets || {};
+check('(the page knows where the clock is, at the top or at the side, and the list is long)', [Math.max(insets.top, insets.left, insets.right) > 20, shown('fixes-start').length], [true, 14]);
+check('a task’s menu low on the screen opens above it, all on the screen' + (tall ? '' : ', scrolling if it must in all the room above'), menu('menu-low'),
+  { onScreen: true, up: true, ...(tall ? { scrolls: false } : {}), fills: true });
 check('...and its Move to top works', [shown('menu-low-moved')[0], steps['menu-low-moved']?.menu], [steps['menu-low']?.taskMenu?.task, 0]);
-check('in the middle of the screen, with no room for all of it either way, it stays on the screen and scrolls', [menu('menu-mid')?.onScreen, menu('menu-mid')?.scrolls], [true, true]);
+check('in the middle of the screen, with no room for all of it either way, it stays on the screen and scrolls, as tall as the room it has', [menu('menu-mid', true)?.onScreen, menu('menu-mid', true)?.scrolls, menu('menu-mid')?.fills], [true, true, true]);
 check('...a finger scrolls it to its last item, and not the page', [steps['menu-mid-scrolled']?.taskMenu?.scrolled > 0, steps['menu-mid-scrolled']?.taskMenu?.lastSeen, steps['menu-mid-scrolled']?.scrollY === steps['menu-mid']?.scrollY, menu('menu-mid-scrolled')?.onScreen],
   [true, true, true, true]);
 check('...and its Move down works', shown('menu-mid-moved').indexOf(steps['menu-mid']?.taskMenu?.task) - shown('menu-mid').indexOf(steps['menu-mid']?.taskMenu?.task), 1);
-check('high on the screen it opens below the task, all on the screen', menu('menu-high'), { onScreen: true, up: false, scrolls: false });
+check('high on the screen it opens below the task, all on the screen' + (tall ? '' : ', scrolling if it must in all the room below'), menu('menu-high'),
+  { onScreen: true, up: false, ...(tall ? { scrolls: false } : {}), fills: true });
 check('...and its Move down works', [shown('menu-high-moved')[1], steps['menu-high-moved']?.menu], [steps['menu-high']?.taskMenu?.task, 0]);
 const search = step => steps[step] && { ...steps[step].search, shown: shown(step).length };
 check('typing in the search opens it, with a cross, and only matching tasks show', search('search-typed'), { words: 'tw', open: true, cross: true, focused: true, shown: 2 });
@@ -273,6 +338,10 @@ check('in the share dialog the email box is on a line of its own, the whole widt
   { ownLine: true, wide: true, fits: [true, true], value: 'sam.morgan@example.com', role: 'editor', picking: false });
 check('...and tapping Editor opens the phone’s list of what they can do', [saw.picker === 'wheel' || saw.picker === 'menu', share('share-picker')?.picking], [true, true]);
 check('...where Viewer can be chosen', share('share-chose')?.role, 'viewer');
+// Nothing to tap or read in the room iOS keeps at the left and right, where the iPhone Duo has its clock
+const sideSteps = ['start', 'task-opened', 'task-menu', 'task-held', 'new-task', 'menu-low', 'menu-mid', 'menu-high', 'share-typed', 'share-chose'];
+check('nothing goes under a clock at the side: the tabs, +, a task’s page and its menu, the bar for picked tasks, the panel for a new one, a task’s menu, the share dialog',
+  Object.fromEntries(sideSteps.map(s => [s, steps[s]?.sides])), Object.fromEntries(sideSteps.map(s => [s, []])));
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');
 check('no page errors', errors, []);
 console.log(failed ? failed + ' failed' : 'all passed');

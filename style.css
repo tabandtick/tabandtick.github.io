@@ -49,16 +49,21 @@
   box-sizing: border-box;
 }
 
-/* Room at the top for an iPhone's clock and battery: see the top of script.js */
+/* Room at the top for an iPhone's clock and battery: see the top of script.js. And room at
+   the sides, which iOS keeps for a camera, or a clock at the side, as the iPhone Duo has
+   (466 by 678pt, its clock on the right): what can be tapped or read keeps clear of it, and
+   only backgrounds go to the edges. */
 :root {
   --top: env(safe-area-inset-top, 0px);
+  --left: env(safe-area-inset-left, 0px);
+  --right: env(safe-area-inset-right, 0px);
   -webkit-tap-highlight-color: transparent; /* no tinted flash over the page when a task is tapped on a phone */
 }
 
 body {
   min-height: 100vh;
   margin: 0;
-  padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); /* clear of the notch, sideways */
+  padding: 0 var(--right) 0 var(--left); /* clear of a camera or clock at the side */
   background: var(--page);
   color: var(--text);
   font: 15px/1.45 "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
@@ -834,12 +839,12 @@ body:has(#cards .card.current.view-only) #fab,
 
 #siri,
 #reminders {
-  width: min(440px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 32px - var(--left) - var(--right)));
 }
 
 /* A little wider, so the email box holds "Their Google account's email" */
 #share {
-  width: min(480px, calc(100vw - 32px));
+  width: min(480px, calc(100vw - 32px - var(--left) - var(--right)));
 }
 
 /* Reminders: on or off, and when, for the account; being told of tasks given to you; and
@@ -2234,8 +2239,11 @@ body.dragging-list * {
 
 /* ---- Dialog */
 
+/* In the middle of what's clear at the sides (see :root) */
 dialog {
-  width: min(380px, calc(100vw - 32px));
+  right: var(--right);
+  left: var(--left);
+  width: min(380px, calc(100vw - 32px - var(--left) - var(--right)));
   padding: 24px;
   border: none;
   border-radius: 20px;
@@ -2246,7 +2254,7 @@ dialog {
 
 /* The keyboard shortcuts */
 #shortcuts {
-  width: min(720px, calc(100vw - 32px));
+  width: min(720px, calc(100vw - 32px - var(--left) - var(--right)));
   max-height: calc(100vh - 48px);
 }
 
@@ -2356,8 +2364,8 @@ dialog input:focus {
   position: fixed;
   z-index: 4;
   bottom: 24px;
-  left: 24px;
-  max-width: calc(100vw - 48px);
+  left: calc(24px + var(--left));
+  max-width: calc(100vw - 48px - var(--left) - var(--right));
   padding: 12px 18px;
   border-radius: 10px;
   background: var(--toast);
@@ -2384,7 +2392,7 @@ dialog input:focus {
     display: none;
     z-index: 3;
     top: calc(64px + var(--top));
-    left: 8px;
+    left: calc(8px + var(--left));
     padding: 14px 8px;
     border: 1px solid transparent;
     border-radius: 14px;
@@ -2489,7 +2497,7 @@ dialog input:focus {
   display: none;
   position: fixed;
   z-index: 5;
-  left: 50%;
+  left: calc(50% + (var(--left) - var(--right)) / 2); /* in the middle of what's clear at the sides */
   bottom: 20px;
   transform: translateX(-50%);
   align-items: center;
@@ -2896,7 +2904,7 @@ dialog input:focus {
   .signed-in #fab {
     display: grid;
     position: fixed;
-    right: 16px;
+    right: calc(16px + var(--right));
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     z-index: 4;
     place-items: center;
@@ -2970,7 +2978,7 @@ ul.list li.on-page {
   inset: 0;
   align-content: flex-start;
   margin: 0;
-  padding: 0 0 calc(96px + env(safe-area-inset-bottom, 0px));
+  padding: 0 var(--right) calc(96px + env(safe-area-inset-bottom, 0px)) var(--left); /* clear of a clock at the side */
   border: none;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -3065,7 +3073,7 @@ ul.list li.on-page > .menu {
   position: fixed;
   z-index: 2;
   top: calc(56px + var(--top));
-  right: 12px;
+  right: calc(12px + var(--right));
   bottom: auto;
 }
 
@@ -3365,7 +3373,7 @@ ul.list li.on-page > .links {
   bottom: 0;
   left: 0;
   justify-content: flex-end;
-  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  padding: 12px calc(16px + var(--right)) calc(12px + env(safe-area-inset-bottom, 0px)) calc(16px + var(--left));
   background: var(--menu);
 }
 
@@ -3402,7 +3410,7 @@ ul.list li.on-page > .links {
 ul.list li.on-page.on-panel {
   top: auto;
   max-height: calc(100% - 64px - var(--top));
-  padding: 16px 0 env(safe-area-inset-bottom, 0px);
+  padding: 16px var(--right) env(safe-area-inset-bottom, 0px) var(--left);
   border-radius: 28px 28px 0 0;
   scroll-padding: 16px 0 72px;
   background: var(--menu);
