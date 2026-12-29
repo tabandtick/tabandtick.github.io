@@ -27,13 +27,21 @@ document.addEventListener('touchstart', function() { tell('touched', ''); }, tru
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
 </script>`;
 // With ?fixes (testTheMenuSearchAndShare), My Tasks has 14 tasks, every task shows its menu
-// button, and Shopping can be shared, with made-up people.
+// button, and Shopping can be shared, with made-up people. With ?sharing
+// (testViewOnlyAndMakeOwner), you share Shopping, as its owner, with Jo, who has opened it
+// and has a photo, and Sam, who hasn't yet; and Work is Jo's, and you can only view it.
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
-  var FIXES = location.search === '?fixes';
+  var FIXES = location.search === '?fixes', SHARING = location.search === '?sharing';
   var LONG = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen'];
   var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
   var made = 0, LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
-  window.send = function(method, path, body, done) {
+  var tried = []; // changes asked of Google for a list you can only view, which send() refuses
+  window.send = function(method, path, body, done, failed) {
+    if (method !== 'GET' && changesViewOnly(method, path)) { // as the real send() does
+      tried.push(method + ' ' + path);
+      lastReason = VIEW_ONLY;
+      return setTimeout(function() { if (failed) failed(403); }, 5);
+    }
     var m = path.match(/lists\\/([^/?]+)\\/tasks/), answer = body || {};
     if (path.indexOf('users/@me/lists?') === 0) answer = { items: LISTS };
     else if (path === 'users/@me/lists/@default') answer = LISTS[0];
@@ -63,6 +71,42 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
       if (done) done([{ id: 'alex@example.com', user: 'u1', name: 'Alex Morgan', email: 'alex@example.com', role: 'owner', type: 'user', photo: '' },
         { id: 'jo@example.com', user: 'u2', name: 'Jo Bloggs', email: 'jo@example.com', role: 'writer', type: 'user', photo: '' }]);
     };
+  }
+  var made = [], messages = [];
+  if (SHARING) {
+    // Shopping (L2) and Work (L3) as shared lists, without Tab & Tick's server: yours, and Jo's
+    // that you can only view. Jo's photo is one of the page's own pictures, so nothing comes
+    // from anywhere else.
+    auth.canShare = true;
+    var SHARED = { L2: { owned: true }, L3: { owned: false, view: true } }, PHOTO = '/icons/icon-128.png';
+    var WHO = {
+      L2: [{ id: 'alex@example.com', user: 'u1', name: 'Alex Morgan', email: 'alex@example.com', role: 'owner', type: 'user', photo: '' },
+        { id: 'jo@example.com', user: 'u2', name: 'Jo Bloggs', email: 'jo@example.com', role: 'writer', type: 'user', photo: PHOTO },
+        { id: 'sam@example.com', user: '', name: '', email: 'sam@example.com', role: 'writer', type: 'user', photo: '', pending: true }],
+      L3: [{ id: 'jo@example.com', user: 'u2', name: 'Jo Bloggs', email: 'jo@example.com', role: 'owner', type: 'user', photo: PHOTO },
+        { id: 'alex@example.com', user: 'u1', name: 'Alex Morgan', email: 'alex@example.com', role: 'reader', type: 'user', photo: '' }]
+    };
+    var realWithGoogle = shared.withGoogle;
+    shared.withGoogle = function(googleLists) {
+      return $.map(realWithGoogle(googleLists), function(list) {
+        var s = SHARED[list.id];
+        if (s) $.extend(list, { shared: true, hub: 'hub-' + list.id, canShare: true, owned: s.owned, viewOnly: !!s.view });
+        return list;
+      });
+    };
+    shared.viewOnly = function(list) { var s = SHARED[list]; return !!(s && s.view); };
+    shared.people = function(id, done) { if (done) done($.map(WHO[id] || [], function(p) { return $.extend({}, p); })); };
+    // As the server's make_owner: they're the owner, and you an editor
+    shared.makeOwner = function(id, email, done) {
+      made.push(id + ' ' + email);
+      SHARED[id].owned = false;
+      $.each(WHO[id], function(i, p) { p.role = p.email === email ? 'owner' : p.role === 'owner' ? 'writer' : p.role; });
+      setTimeout(done, 5);
+    };
+    var realShare = shareList;
+    shareList = function(id) { return realShare(id, true); };
+    var realMessage = showMessage;
+    showMessage = function(text) { messages.push(text); return realMessage.apply(this, arguments); };
   }
   loggedOut(false);
   showHome(false);
@@ -115,6 +159,27 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
   }
   // The menu buttons of the current list's tasks
   function moreButtons() { return $('.card.current .claire > li:not(.no-match) > .more').get(); }
+  // Someone in the share dialog, by the name shown
+  function person(name) { return $('#share .people > li').filter(function() { return $(this).find('.name').text() === name; }); }
+  // A face: a photo, once it has loaded, or the initial shown in its place
+  function faceOf(el) { return !el ? '' : el.tagName === 'IMG' ? (el.complete && el.naturalWidth ? 'photo' : 'photo not loaded') : 'initial ' + $(el).text(); }
+  // For testViewOnlyAndMakeOwner: the current list, the share dialog, and the dialog that asks first
+  function sharing() {
+    var card = $('.card.current'), circles = card.find('.claire > li > input[type=checkbox]'), d = $('#dialog')[0];
+    return { viewOnly: card.hasClass('view-only'), eye: card.find('.card-head .view-label').is(':visible'), nameLocked: card.find('.list-title').prop('readOnly'),
+      circles: circles.length, circlesLocked: circles.filter(':disabled').length, ticked: card.find('.claire > li > .todo.checked').length,
+      plus: $('#fab').is(':visible'), pageTick: $('.on-page .page-tick').is(':visible'),
+      menu: card.find('.card-head.menu-open .menu [data-list-do]').filter(':visible').map(function() { return $(this).attr('data-list-do'); }).get(),
+      deleteText: card.find('[data-list-do=delete]').text(),
+      sharers: card.find('.card-head .sharers').children(':visible').map(function() { return this.tagName === 'IMG' ? faceOf(this) : $(this).text(); }).get(),
+      people: $('#share')[0].open ? $('#share .people > li:not(.loading)').map(function() {
+        var pick = $(this).find('.role-pick');
+        return { name: $(this).find('.name').text(), face: faceOf($(this).children('.face')[0]),
+          role: $(this).find('.role').text() || pick.find('option:selected').text(), offers: pick.find('option').map(function() { return $(this).text(); }).get() };
+      }).get() : null,
+      asked: d.open ? { title: $(d).find('h2').text(), text: $(d).find('p').text(), button: $(d).find('.ok').text() } : null,
+      message: $('#message').is(':visible') ? $('#message span').text() : '', messages: messages, made: made, tried: tried };
+  }
   setInterval(function() {
     var strip = $('#list-tabs')[0].getBoundingClientRect();
     var now = JSON.stringify({
@@ -152,7 +217,10 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         menuTop: inMenu('[data-move=top]'), menuDown: inMenu('[data-move=down]'), menuBox: spotOf(taskMenu()),
         search: spot('#search'), clear: spot('#search .search-clear'),
         listMore: spot('.card.current .card-head .more'), shareItem: spot('.card.current .card-head .menu [data-list-do=share]'),
-        email: spot('#share .share-add input'), role: spot('#share .share-add select') },
+        email: spot('#share .share-add input'), role: spot('#share .share-add select'),
+        circle: spot('.card.current .claire > li:eq(1) > input[type=checkbox]'), shareTitle: spot('#share h2'),
+        joPick: spotOf(person('Jo Bloggs').find('.role-pick').filter(':visible')[0]), samPick: spotOf(person('sam@example.com').find('.role-pick').filter(':visible')[0]),
+        dialogOk: spot('#dialog .ok'), dialogCancel: spot('#dialog .cancel') },
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length,
       // For testTheMenuSearchAndShare
       bar: bar, scrollY: Math.round(scrollY), shown: $('.card.current .claire > li:not(.no-match) > .todo').map(function() { return this.value; }).get(),
@@ -176,7 +244,8 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         var room = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         return { ownLine: f.bottom <= pick.top, wide: f.width >= add.width - 1, fits: [field.scrollWidth <= field.clientWidth + 1, ctx.measureText(field.value || field.placeholder).width <= room],
           value: field.value, role: $('#share .share-role').val(), picking: document.activeElement === $('#share .share-role')[0] };
-      })()
+      })(),
+      sharing: SHARING ? sharing() : undefined
     });
     if (now === said && Date.now() - saidAt < 500) return;
     if (tell('page', '{"me":"' + me + '","n":' + (++sent) + ',' + now.slice(1))) said = now, saidAt = Date.now(); // or again next time
@@ -338,8 +407,40 @@ check('in the share dialog the email box is on a line of its own, the whole widt
   { ownLine: true, wide: true, fits: [true, true], value: 'sam.morgan@example.com', role: 'editor', picking: false });
 check('...and tapping Editor opens the phone’s list of what they can do', [saw.picker === 'wheel' || saw.picker === 'menu', share('share-picker')?.picking], [true, true]);
 check('...where Viewer can be chosen', share('share-chose')?.role, 'viewer');
+// testViewOnlyAndMakeOwner (?sharing): Work is Jo's, and you can only view it; you share
+// Shopping, as its owner, with Jo, who has opened it, and Sam, who hasn't yet
+const s = step => steps[step]?.sharing || {};
+const on = step => (steps[step]?.tabs || []).filter(t => t.on).map(t => t.list).join(' ');
+const keyboard = step => !!steps[step] && steps[step].seen[1] < steps[step].seen[2] - 100;
+check('a list you can only view has the eye by its name, its name can’t be changed, its circles can’t be ticked, and there’s no +',
+  [on('viewer-open'), s('viewer-open').viewOnly, s('viewer-open').eye, s('viewer-open').nameLocked, s('viewer-open').circlesLocked === s('viewer-open').circles && s('viewer-open').circles > 0, s('viewer-open').plus],
+  ['L3', true, true, true, true, false]);
+check('...tapping a task’s circle there ticks nothing', [s('viewer-circle').ticked, steps['viewer-circle']?.picked], [0, '']);
+check('...tapping a task opens its page, to read, without its ⋮ menu or Mark completed', [task('viewer-page'), steps['viewer-page']?.spots?.pageMore, s('viewer-page').pageTick],
+  [['Two in L3', false], '', false]);
+check('...and tapping its title there brings no keyboard, so it isn’t changed', [steps['viewer-title']?.task, keyboard('viewer-title')], ['Two in L3', false]);
+check('...its menu has no Rename or Delete all completed tasks, and says Leave list', [s('viewer-menu').menu?.length > 0, s('viewer-menu').menu?.includes('rename'), s('viewer-menu').menu?.includes('delete-done'), s('viewer-menu').deleteText],
+  [true, false, false, 'Leave list']);
+check('...a swipe across it goes to the list before, as in any list', on('viewer-swiped'), 'L2');
+check('...and nothing in it was changed, nor asked of Google', [s('owner-made').tried, ['viewer-open', 'viewer-circle', 'viewer-page', 'viewer-title', 'viewer-closed', 'viewer-menu', 'viewer-swiped'].map(step => s(step).ticked)],
+  [[], [0, 0, 0, 0, 0, 0, 0]]);
+const faces = step => (s(step).people || []).map(p => [p.name, p.face]);
+check('in the share dialog Jo’s photo shows, and those without one have their initial, there and by the list’s name', [faces('share-open'), s('share-open').sharers],
+  [[['Alex Morgan', 'initial A'], ['Jo Bloggs', 'photo'], ['sam@example.com', 'initial S']], ['photo', 'S']]);
+const offers = step => (s(step).people || []).filter(p => p.offers.length).map(p => [p.name, p.offers]);
+check('...Jo, who has opened it, can be made its owner, and Sam, who hasn’t yet, can’t', offers('share-open'),
+  [['Jo Bloggs', ['Editor', 'Viewer', 'Make owner', 'Remove access']], ['sam@example.com', ['Editor', 'Viewer', 'Remove access']]]);
+check('...as the phone’s own list for each shows', saw.ownerPicker === 'menu' ? [saw.joOffers !== '0', saw.samOffers] : saw.ownerPicker, saw.ownerPicker === 'menu' ? [true, '0'] : 'wheel');
+check('choosing Make owner asks first, saying what it means', s('owner-asked').asked, { title: 'Make Jo Bloggs the owner?',
+  text: '“Shopping” will be Jo’s: only Jo will be able to say who can do what in it, or delete it. You’ll be an editor, and only Jo can make you the owner again.', button: 'Make owner' });
+const roles = step => (s(step).people || []).map(p => [p.name, p.role]);
+check('...and Cancel changes nothing: Jo is an editor still, and you its owner', [s('owner-cancelled').asked, s('owner-cancelled').made, roles('owner-cancelled'), s('owner-cancelled').deleteText],
+  [null, [], [['Alex Morgan', 'Owner'], ['Jo Bloggs', 'Editor'], ['sam@example.com', 'Editor']], 'Delete list']);
+check('...Make owner there makes Jo the owner, and you an editor, who can only leave the list', [s('owner-made').asked, s('owner-made').made, roles('owner-made'), s('owner-made').deleteText, s('owner-made').message],
+  [null, ['L2 jo@example.com'], [['Alex Morgan', 'Editor'], ['Jo Bloggs', 'Owner'], ['sam@example.com', 'Editor']], 'Leave list', 'Jo is the owner of “Shopping” now. You’re an editor.']);
+console.log('  (messages shown: ' + JSON.stringify(s('owner-made').messages) + ')');
 // Nothing to tap or read in the room iOS keeps at the left and right, where the iPhone Duo has its clock
-const sideSteps = ['start', 'task-opened', 'task-menu', 'task-held', 'new-task', 'menu-low', 'menu-mid', 'menu-high', 'share-typed', 'share-chose'];
+const sideSteps = ['start', 'task-opened', 'task-menu', 'task-held', 'new-task', 'menu-low', 'menu-mid', 'menu-high', 'share-typed', 'share-chose', 'viewer-open', 'viewer-page', 'share-open', 'owner-asked'];
 check('nothing goes under a clock at the side: the tabs, +, a task’s page and its menu, the bar for picked tasks, the panel for a new one, a task’s menu, the share dialog',
   Object.fromEntries(sideSteps.map(s => [s, steps[s]?.sides])), Object.fromEntries(sideSteps.map(s => [s, []])));
 check('the phone’s own text selection stays away', Object.values(steps).map(s => s.chosen).join(''), '');

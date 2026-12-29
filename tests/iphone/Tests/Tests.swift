@@ -70,8 +70,11 @@ final class Taps: XCTestCase {
   }
 
   // Everything on the screen called Viewer: the page shows none until the picker is open
-  func viewers() -> [XCUIElement] {
-    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Viewer")).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+  func viewers() -> [XCUIElement] { named("Viewer") }
+
+  // Everything on the screen with this name that a finger can reach
+  func named(_ label: String) -> [XCUIElement] {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
   }
 
   func testTabs() {
@@ -225,5 +228,102 @@ final class Taps: XCTestCase {
       saw("picker", "none")
     }
     step("share-chose")
+  }
+
+  // A list you can only view, and making someone else the owner of a list you share, with
+  // their photo in the share dialog (run.mjs, ?sharing). After testTheMenuSearchAndShare, by name.
+  func testViewOnlyAndMakeOwner() {
+    _ = ask("reset")
+    app.launchEnvironment["PORT"] = env["PORT"]!
+    app.launchEnvironment["PAGE"] = "?sharing"
+    app.launch()
+    for _ in 0..<60 where tab("L1") == .zero { sleep(1) }
+    for _ in 0..<60 where ask("touched") != "yes" { // below the tasks, where there's nothing
+      app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)).tap()
+      sleep(1)
+    }
+    step("sharing-start")
+
+    // Work, which is Jo's: you can read it, and swipe on, but change nothing
+    open("L3")
+    step("viewer-open")
+    spot("circle").tap()
+    step("viewer-circle")
+    if ask("spot?arrow") != "" { spot("arrow").tap(); sleep(1) } // if the tap opened its page
+    spot("task").tap()
+    step("viewer-page")
+    spot("title").tap()
+    step("viewer-title")
+    spot("arrow").tap()
+    step("viewer-closed")
+    spot("listMore").tap()
+    step("viewer-menu")
+    spot("listMore").tap() // closed again
+    sleep(1)
+    let row = spot("task")
+    row.press(forDuration: 0.02, thenDragTo: row.withOffset(CGVector(dx: 220, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+    step("viewer-swiped")
+
+    // Shopping, which you share: who's in it, with photos, and Make owner, asked first
+    open("L2")
+    sleep(2)
+    spot("listMore").tap()
+    sleep(1)
+    spot("shareItem").tap()
+    sleep(3) // and Jo's photo loaded
+    step("share-open")
+    spot("samPick").tap() // Sam hasn't opened it yet: no Make owner
+    sleep(2)
+    step("owner-sam-picker")
+    let wheel = app.pickerWheels.firstMatch
+    if wheel.exists {
+      saw("ownerPicker", "wheel")
+      if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+    } else {
+      saw("ownerPicker", "menu")
+      saw("samOffers", String(named("Make owner").count))
+      spot("shareTitle").tap() // somewhere else: the list goes, with nothing chosen
+    }
+    sleep(1)
+    spot("joPick").tap()
+    sleep(2)
+    step("owner-picker")
+    if !wheel.exists { saw("joOffers", String(named("Make owner").count)) }
+    choose("Make owner")
+    sleep(2)
+    step("owner-asked")
+    spot("dialogCancel").tap()
+    step("owner-cancelled")
+    spot("joPick").tap()
+    sleep(2)
+    choose("Make owner")
+    sleep(2)
+    spot("dialogOk").tap()
+    step("owner-made")
+  }
+
+  // Taps a list's tab, with a quick swipe along the tabs first if it's out of sight (with
+  // Assigned to me there too, the tabs are wider than the screen)
+  func open(_ list: String) {
+    let width = app.webViews.firstMatch.frame.width
+    for _ in 0..<3 {
+      let t = still(list)
+      if t.x > 20 && t.x < width - 20 { break }
+      let from: CGFloat = t.x >= width - 20 ? width - 60 : 60
+      at(from, t.y).press(forDuration: 0.02, thenDragTo: at(from < width / 2 ? from + 200 : from - 200, t.y), withVelocity: .fast, thenHoldForDuration: 0)
+    }
+    let t = still(list)
+    at(t.x, t.y).tap()
+  }
+
+  // Picks this in the phone's own list for a <select> that's open: a wheel or a menu
+  func choose(_ label: String) {
+    let wheel = app.pickerWheels.firstMatch
+    if wheel.exists {
+      wheel.adjust(toPickerWheelValue: label)
+      if app.buttons["Done"].exists { app.buttons["Done"].tap() }
+    } else if let item = named(label).last {
+      item.tap()
+    }
   }
 }
