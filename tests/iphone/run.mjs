@@ -436,8 +436,10 @@ check('choosing Make owner asks first, saying what it means', s('owner-asked').a
 const roles = step => (s(step).people || []).map(p => [p.name, p.role]);
 check('...and Cancel changes nothing: Jo is an editor still, and you its owner', [s('owner-cancelled').asked, s('owner-cancelled').made, roles('owner-cancelled'), s('owner-cancelled').deleteText],
   [null, [], [['Alex Morgan', 'Owner'], ['Jo Bloggs', 'Editor'], ['sam@example.com', 'Editor']], 'Delete list']);
+check('...and leaves the phone’s list of what Jo can do closed, as it was before Make owner was chosen', saw.menuAfterCancel, 'closed');
 check('...Make owner there makes Jo the owner, and you an editor, who can only leave the list', [s('owner-made').asked, s('owner-made').made, roles('owner-made'), s('owner-made').deleteText, s('owner-made').message],
   [null, ['L2 jo@example.com'], [['Alex Morgan', 'Editor'], ['Jo Bloggs', 'Owner'], ['sam@example.com', 'Editor']], 'Leave list', 'Jo is the owner of “Shopping” now. You’re an editor.']);
+check('...and the phone’s list of what Jo could do doesn’t open again after', saw.menuAfterMade, 'closed');
 console.log('  (messages shown: ' + JSON.stringify(s('owner-made').messages) + ')');
 // Nothing to tap or read in the room iOS keeps at the left and right, where the iPhone Duo has its clock
 const sideSteps = ['start', 'task-opened', 'task-menu', 'task-held', 'new-task', 'menu-low', 'menu-mid', 'menu-high', 'share-typed', 'share-chose', 'viewer-open', 'viewer-page', 'share-open', 'owner-asked'];

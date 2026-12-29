@@ -294,13 +294,17 @@ final class Taps: XCTestCase {
     step("owner-asked")
     spot("dialogCancel").tap()
     step("owner-cancelled")
-    spot("joPick").tap()
-    sleep(2)
+    saw("menuAfterCancel", menuOpen() ? "open" : "closed")
+    if !menuOpen() { spot("joPick").tap(); sleep(2) } // (or it's open again by itself)
     choose("Make owner")
     sleep(2)
     spot("dialogOk").tap()
     step("owner-made")
+    saw("menuAfterMade", menuOpen() ? "open" : "closed")
   }
+
+  // Whether the phone's own list for someone in the share dialog is open
+  func menuOpen() -> Bool { app.pickerWheels.firstMatch.exists || !named("Remove access").isEmpty }
 
   // Taps a list's tab, with a quick swipe along the tabs first if it's out of sight (with
   // Assigned to me there too, the tabs are wider than the screen)
