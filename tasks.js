@@ -3657,6 +3657,7 @@ function typedDate(text, now) {
   for (var take = Math.min(4, words.length - 1); take >= 1; take--) { // the longest ending first
     var end = words.slice(-take).join(' ').toLowerCase(), rest = words.slice(0, -take);
     var before = (rest[rest.length - 1] || '').toLowerCase();
+    if (/^(every|each)$/.test(before)) continue; // "Bins every monday" repeats, which can't be set here: it stays as typed
     for (var i = 0; i < rules.length; i++) {
       var m = end.match(rules[i][0]), date = m && rules[i][1](m, before);
       if (!date) continue;
@@ -3667,26 +3668,87 @@ function typedDate(text, now) {
   return null;
 }
 
+// ---- Times typed with them, as Microsoft To Do reads: "Dentist tomorrow 5pm", "Call
+// Mum fri at 5:30pm", "Train 17:30", "Lunch at noon", or a time alone, which is today
+// (tomorrow, if that time's gone today). It's the task's reminder time (see setTaskTime).
+// A time is 5pm, 5 p.m., 5:30am, noon, midday or midnight; 17:30 or 09:00 (two figures
+// before the colon, or "at": "at 9:30"); or "at" and a number, where 7 to 12 are the
+// morning and noon and 1 to 6 the afternoon ("at 9", "at 3"). Numbers that aren't times
+// stay: "Buy 2 apples", "Room 101", "Platform 9", "John 3:16". So does a repeat, which
+// can't be set here: "Bins every monday at 7pm".
+
+// { title, due, minute } (minutes after midnight), or null if the title doesn't end in a
+// time, with or without a date. now is for tests.
+function typedTime(text, now) {
+  now = now || new Date();
+  function timeAtEnd(words) {
+    var m = words.match(/^(.*?)\s+(at\s+)?(?:(\d{1,2})(?::(\d{2}))?\s?([ap])\.?m\.?|(\d{1,2}):(\d{2})|(noon|midday|midnight)|(\d{1,2}))$/i);
+    if (!m || !$.trim(m[1])) return null;
+    var at = !!m[2], hour, minute = 0, rest = m[1];
+    if (m[8]) hour = /midnight/i.test(m[8]) ? 0 : 12;
+    else if (m[5]) { // 5pm, 5:30 a.m.
+      hour = +m[3]; minute = +(m[4] || 0);
+      if (hour < 1 || hour > 12) return null;
+      hour = hour % 12 + (m[5].toLowerCase() === 'p' ? 12 : 0);
+    } else if (m[6]) { // 17:30; "at 9:30"
+      if (m[6].length < 2 && !at) return null;
+      hour = +m[6]; minute = +m[7];
+    } else { // at 9
+      if (!at) return null;
+      hour = +m[9];
+      if (hour < 1 || hour > 12) return null;
+      if (hour <= 6) hour += 12;
+    }
+    if (hour > 23 || minute > 59) return null;
+    if (/\bevery\b/i.test(rest) || /\beach\s+\S+$/i.test(rest)) return null; // a repeat
+    return { rest: rest, minute: hour * 60 + minute };
+  }
+  var whole = text.replace(/\s+$/, ''), date = typedDate(whole, now);
+  if (date) { // "Dentist 5pm tomorrow"
+    var before = timeAtEnd(date.title);
+    return before ? { title: before.rest, due: date.due, minute: before.minute } : null;
+  }
+  var time = timeAtEnd(whole);
+  if (!time) return null;
+  var day = typedDate(time.rest, now); // "Dentist tomorrow at 5pm"
+  if (day) return day.title ? { title: day.title, due: day.due, minute: time.minute } : null;
+  var today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (now.getHours() * 60 + now.getMinutes() >= time.minute) today.setDate(today.getDate() + 1); // gone today
+  return { title: time.rest, due: isoDay(today), minute: time.minute };
+}
+
+// Whether a reminder time can be kept for it: as for its Add time (see renderMeta)
+function timeCanBeKept(el) {
+  return shared.inCloud() && timesKnown && !!el.card && !shared.isCloud(el.card[0].list) && !viewOnly(el.card);
+}
+
 // On leaving a title you changed (from titleWas, as it was when you came to it: it may
-// have been saved since): take a date off its end, with an undo.
+// have been saved since): take a date off its end, and a time, with an undo.
 function takeDate(todo) {
   var el = todo[0];
   if (!el || el.deleted || todo.hasClass('checked')) return;
   var now = current(todo), was = el.titleWas === undefined ? el.saved && el.saved.title : el.titleWas;
   if (now.due || now.title === was || now.title === el.keptTitle) return;
-  var found = typedDate(now.title);
+  var found = (timeCanBeKept(el) && typedTime(now.title)) || typedDate(now.title);
   if (!found || !found.title) return;
-  setValues(todo, $.extend({}, now, found));
+  var minute = found.minute;
+  setValues(todo, $.extend({}, now, { title: found.title, due: found.due }));
+  if (minute !== undefined) {
+    if (el.id) setTaskTime(todo, minute);
+    else el.pendingTime = minute; // once Google's made it (see nowMade)
+  }
   var undone = false;
   function undo() {
     undone = true;
     el.keptTitle = now.title; // as you want it: not read again unless you change it
+    delete el.pendingTime;
+    if (minute !== undefined && el.id) setTaskTime(todo, null);
     setValues(todo, $.extend(current(todo), { title: now.title, due: '' }));
     el.lastTitle = now.title;
     saveSoon(todo);
   }
   canUndo(function() { return !undone && $.contains(document, el) && current(todo).due === found.due; }, undo);
-  showMessage('Due ' + dayName(found.due) + '.', 'Undo', undo, 5000);
+  showMessage('Due ' + dayName(found.due) + (minute !== undefined ? ', ' + timeName(minute) : '') + '.', 'Undo', undo, 5000);
 }
 
 // Today, or so many days from it, as 2026-11-25.
@@ -3967,6 +4029,11 @@ function nowMade(todo, result) {
   }
   $('ul.list .todo').each(function() { if (this.parentTask === el.localId) this.parentTask = result.id; });
   if (el.gone) return deleteTask(todo);
+  if (el.pendingTime !== undefined) { // typed with its date: see takeDate
+    var minute = el.pendingTime;
+    delete el.pendingTime;
+    if (current(todo).due) setTaskTime(todo, minute);
+  }
   if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
   var box = todo.siblings('input[type=checkbox]');
   if (box.prop('checked')) setCompleted(box);

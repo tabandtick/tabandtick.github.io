@@ -1681,6 +1681,67 @@ check('a date typed, and the task then indented: it’s read as you leave it', [
 await js(`hideMessage(); true`);
 await wait(1000); // saved
 
+// ---- A time typed with it, or alone, is its reminder time, where one can be kept
+check('times typed at the end of a title, with a date, or alone (today, or tomorrow once it’s gone), are read; numbers that aren’t times aren’t', await js(`(function() {
+  var now = new Date(2026, 11, 29, 10, 0); // Tuesday 29 December, 10am
+  return ['Dentist tomorrow 5pm', 'Dentist tomorrow at 5pm', 'Dentist 5pm tomorrow', 'Call Mum fri at 5:30pm', 'Call 5 p.m.', 'Wake 7am',
+    'Train 17:30', 'Train 09:05 tomorrow', 'Call at 9:30', 'Lunch at noon', 'Lunch midday', 'Party at midnight', 'Meet at 9', 'Meet at 3', 'Meet 12/5 at 9',
+    // not times: numbers, a verse, a time that isn't one, a time alone with no task, and a repeat, which can't be set here
+    'Buy 2 apples', 'Room 101', 'Platform 9', 'Train 9:30', 'John 3:16', 'Gym at 25', 'Call 13pm', '5pm', 'Bins every monday at 7pm', 'Gym each day 7pm',
+    // a date without a time is left to typedDate
+    'Pay rent fri', 'Room 101 tomorrow'].map(function(t) { var f = typedTime(t, now); return f ? f.title + ' | ' + f.due + ' ' + timeName(f.minute) : '-'; });
+})()`), await js(`(function() {
+  var t = function(h, m) { return timeName(h * 60 + (m || 0)); };
+  return ['Dentist | 2026-12-30 ' + t(17), 'Dentist | 2026-12-30 ' + t(17), 'Dentist | 2026-12-30 ' + t(17), 'Call Mum | 2027-01-01 ' + t(17, 30), 'Call | 2026-12-29 ' + t(17), 'Wake | 2026-12-30 ' + t(7),
+    'Train | 2026-12-29 ' + t(17, 30), 'Train | 2026-12-30 ' + t(9, 5), 'Call | 2026-12-30 ' + t(9, 30), 'Lunch | 2026-12-29 ' + t(12), 'Lunch | 2026-12-29 ' + t(12), 'Party | 2026-12-30 ' + t(0), 'Meet | 2026-12-30 ' + t(9), 'Meet | 2026-12-29 ' + t(15), 'Meet | 2027-05-12 ' + t(9),
+    '-', '-', '-', '-', '-', '-', '-', '-', '-', '-',
+    '-', '-'];
+})()`));
+check('...and the title of a repeat keeps its time and days', await js(`[typedTime('Bins every monday at 7pm'), typedDate('Bins every monday'), typedDate('Bins every monday at 7pm')]`), [null, null, null]);
+{
+  await reset([{ id: 't1', title: 'One', position: '1' }]);
+  await js(`focusRow('One')`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Dentist tomorrow 5pm' });
+  await key('Enter');
+  await wait(100);
+  const timed = () => js(`(function() { var r = $('.claire li').filter(function() { return /^Dentist/.test($(this).children('.todo').val()); }), id = r.children('.todo').attr('id');
+    return [r.children('.todo').val(), r.find('.due').val(), taskTimes[id] === undefined ? '' : taskTimes[id]]; })()`);
+  check('without a session on Tab & Tick’s server, where a time is kept, a time typed stays in the title', [await timed(), await js(`$('#message').is(':visible')`)],
+    [['Dentist tomorrow 5pm', '', ''], false]);
+  await js(`hideMessage(); window.timesSent = []; window.realInCloud3 = shared.inCloud; window.realSetTime3 = shared.setTaskTime;
+    shared.inCloud = function() { return true; }; timesKnown = true; taskTimes = {};
+    shared.setTaskTime = function(list, task, minute, done, failed) { timesSent.push(task + ' ' + minute); setTimeout(function() { if (done) done(); }, 0); };
+    true`);
+  await wait(500);
+  await reset([{ id: 't1', title: 'One', position: '1' }]);
+  await js(`focusRow('One')`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Dentist tomorrow 5pm' });
+  await key('Enter');
+  await wait(100);
+  const five = await js('timeName(1020)');
+  check('with one, “Dentist tomorrow 5pm” is Dentist, tomorrow, at 5pm, saying so', [(await timed()).slice(0, 2), await js(`$('#message span').text()`)],
+    [['Dentist', await js('dayFrom(1)')], 'Due Tomorrow, ' + five + '.']);
+  await wait(500); // Google's made it
+  const id = await js(`$(${rowOf('Dentist')}).children('.todo').attr('id')`);
+  check('...and once Google’s made it, its time is kept on the server, and shown', [await timed(), await js('timesSent'), await js(`$(${rowOf('Dentist')}).find('.when').text()`)],
+    [['Dentist', await js('dayFrom(1)'), 1020], [id + ' 1020'], 'Tomorrow, ' + five]);
+  await js(`$('#message button').click(); true`);
+  await wait(100);
+  check('...and Undo puts the title back, and takes the date and time off', [await js(`(function() { var r = $(${rowOf('Dentist tomorrow 5pm')}); return [r.length, r.find('.due').val(), taskTimes[r.children('.todo').attr('id')]]; })()`), await js('timesSent.slice(-1)')],
+    [[1, '', undefined], [id + ' null']]);
+  check('...and in a list shared on Tab & Tick’s server, which has no reminder times, a time typed stays in the title, as now', await js(`(function() {
+    var real = shared.isCloud, el = $(${rowOf('Dentist tomorrow 5pm')}).children('.todo')[0], here = timeCanBeKept(el);
+    shared.isCloud = function() { return true; };
+    var there = timeCanBeKept(el);
+    shared.isCloud = real;
+    return [here, there];
+  })()`), [true, false]);
+  await js(`shared.inCloud = realInCloud3; shared.setTaskTime = realSetTime3; timesKnown = false; taskTimes = {}; hideMessage(); true`);
+  await wait(1000); // saved
+}
+
 // ---- Closing the tab just after adding a task and a subtask of it
 await reset([{ id: 'f1', title: 'One', position: '1' }]);
 await js(`focusRow('One'); window.answeringSend = send; send = function() {}; true`); // Google's not answered yet
