@@ -1006,6 +1006,7 @@ function showLists() {
     if (card.hasClass('view-only') !== fixed) card.toggleClass('view-only', fixed).find('ul.list > li').each(function() { lockRow($(this), fixed); });
     card.find('.list-title').prop('readOnly', fixed);
     card.find('[data-list-do=delete]').text(list.shared && !list.owned ? 'Leave list' : 'Delete list');
+    showMute(card, list);
     if (made && list.shared) showSharers(card);
     card.find('.done-list').attr('aria-label', 'Completed in ' + list.title);
     if (made) loadCard(card);
@@ -1515,6 +1516,30 @@ function renameList(card, title) {
 
 // Ask, saying what is in it. Deleting a list would also delete the originals of
 // any tasks in it assigned from Docs or Chat, so don't.
+// A shared list's menu offers to mute its notifications, once the server has said whether
+// you have (…_mute_lists.sql)
+function showMute(card, list) {
+  card.find('[data-list-do=mute]').prop('hidden', !list.shared || !shared.mutesKnown())
+    .text(shared.muted(list.id) ? 'Unmute notifications' : 'Mute notifications');
+}
+
+// Mutes a shared list's notifications for you, or unmutes them: muted, you aren't told when
+// you're given a task in it or made its owner, nor reminded on its tasks' days. A reminder
+// at a time you set yourself still comes. Nobody else in it is told, and your other lists
+// are as they were.
+function muteList(id) {
+  var list = findList(id), on = !shared.muted(id);
+  if (!list || !list.shared) return;
+  shared.setMuted(id, on, function() {
+    var card = cardFor(id);
+    if (card.length) showMute(card, list);
+    if (window.reminders && kept.copy()) reminders.saw(kept.copy()); // the extension's reminders too
+    showMessage((on ? 'Notifications muted for “' : 'Notifications unmuted for “') + list.title + '”.', 'Undo', function() { muteList(id); }, 6000);
+  }, function(status) {
+    showFailure(on ? 'Could not mute that list.' : 'Could not unmute that list.', status);
+  });
+}
+
 function deleteList(id) {
   var list = findList(id);
   if (list && list.shared) return settle('Go on anyway', function() {

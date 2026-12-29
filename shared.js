@@ -18,7 +18,8 @@
 // sees the list, and has it in their Google Tasks named "… (view only)", but can't change
 // it. Nothing's sent for them here (see viewOnly), and what they change in Google Tasks
 // is put back by the server. The owner can make someone else the owner, and is an editor
-// then (…_make_owner.sql).
+// then (…_make_owner.sql). Anyone in a list can mute its notifications, for themself alone
+// (…_mute_lists.sql).
 
 var shared = (function() {
   var PREFIX = 'cloud:';
@@ -31,6 +32,7 @@ var shared = (function() {
   var linked = {}; // the other way: server list id by Google list id
   var started = false; // whether copies are known yet (until then, as last time)
   var roles = {}; // yours in each list, by server list id: owner, editor or viewer
+  var mutes = null; // the lists you've muted, by server list id, once the server's said (…_mute_lists.sql)
 
   var self = {
     inCloud: available,
@@ -78,6 +80,9 @@ var shared = (function() {
     setRole: setRole,
     makeOwner: makeOwner,
     viewOnly: viewOnly,
+    muted: muted,
+    mutesKnown: function() { return !!mutes; },
+    setMuted: setMuted,
     reset: reset,
     between: between
   };
@@ -110,6 +115,7 @@ var shared = (function() {
     copies = {};
     linked = {};
     roles = {};
+    mutes = null;
     started = false;
     $.each(poking, function(hub, p) { clearTimeout(p.timer); });
     poking = {};
@@ -155,6 +161,29 @@ var shared = (function() {
     return !!(was && was[2]);
   }
 
+  // Whether you've muted the list's notifications (…_mute_lists.sql): then you aren't told
+  // when you're given a task in it or made its owner, nor reminded on its tasks' days
+  function muted(list) {
+    var hub = hubOf(list);
+    if (!hub) return false;
+    if (mutes) return !!mutes[hub];
+    var was = typeof list === 'string' && cached()[list]; // before the server's said: as last time
+    return !!(was && was[3]);
+  }
+
+  // on: mute it, or unmute it. done() once the server has it.
+  function setMuted(list, on, done, failed) {
+    var hub = hubOf(list);
+    if (!hub || !client()) return later(failed, 401);
+    answer(db.rpc('set_list_muted', { l: hub, muted: !!on }), function() {
+      if (!mutes) mutes = {};
+      if (on) mutes[hub] = true;
+      else delete mutes[hub];
+      relink();
+      if (done) done();
+    }, failed);
+  }
+
   // Yours in a list, as the server now says: the list is shown again if that's changed.
   // Whoever's role is owner is the list's owner (make_owner changes both at once).
   function setMyRole(hub, role) {
@@ -194,7 +223,7 @@ var shared = (function() {
     $.each(copies, function(hub, c) {
       if (!c.wanted || !c.tasklist) return;
       linked[c.tasklist] = hub;
-      keep[c.tasklist] = [hub, !!(known[hub] && known[hub].list.owned), roles[hub] === 'viewer'];
+      keep[c.tasklist] = [hub, !!(known[hub] && known[hub].list.owned), roles[hub] === 'viewer', !!(mutes && mutes[hub])];
     });
     try { localStorage.setItem(cacheKey(), JSON.stringify(keep)); } catch (e) { /* storage is blocked */ }
   }
@@ -457,9 +486,13 @@ var shared = (function() {
       answer(db.rpc('join_lists'), next, next);
     });
     function next() {
-      var left = 3, rows = null, mine = null, places = null;
+      var left = 4, rows = null, mine = null, places = null, quiet = null;
       function both() {
         if (--left) return;
+        if (quiet) {
+          mutes = {};
+          $.each(quiet, function(i, m) { mutes[m.list_id] = true; });
+        }
         if (places) $.each(places, function(i, m) { setMyRole(m.list_id, m.role); });
         if (rows) {
           var seen = {};
@@ -475,6 +508,7 @@ var shared = (function() {
       answer(db.from('lists').select('id,title,owner').order('created_at'), function(r) { rows = r || []; both(); }, both);
       answer(db.from('google_copies').select('list_id,tasklist,wanted,state').eq('user_id', me), function(r) { mine = r || []; both(); }, both);
       answer(db.from('list_members').select('list_id,role').eq('user_id', me), function(r) { places = r || []; both(); }, both);
+      answer(db.from('list_mutes').select('list_id'), function(r) { quiet = r || []; both(); }, both);
     }
   }
 

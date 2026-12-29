@@ -1463,6 +1463,7 @@ $(document).ready(function() {
 		else if (how === 'left' || how === 'right') moveCard(card, how === 'left' ? -1 : 1);
 		else if (how === 'print') printList(card);
 		else if (how === 'delete-done') deleteCompleted(card[0].list);
+		else if (how === 'mute') muteList(card[0].list);
 		else deleteList(card[0].list);
 	}).on('click', '[data-sort]', function() {
 		var card = $(this).closest('.card');
