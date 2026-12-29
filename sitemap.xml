@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The pages search engines should list. Left out on purpose: app/, join/ and signed-in/
+     (each says noindex) and the http:// and www. addresses (they forward to these). -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://tabandtick.com/</loc></url>
+  <url><loc>https://tabandtick.com/support/</loc></url>
+  <url><loc>https://tabandtick.com/siri/</loc></url>
+  <url><loc>https://tabandtick.com/it-admins/</loc></url>
+  <url><loc>https://tabandtick.com/privacy/</loc></url>
+  <url><loc>https://tabandtick.com/terms/</loc></url>
+</urlset>
