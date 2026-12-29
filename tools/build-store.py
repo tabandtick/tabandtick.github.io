@@ -36,7 +36,7 @@ def extension_page():
     # the extension too, though Chrome keeps it signed in. Without the website's own
     # parts, marked <!-- site --> ... <!-- /site -->: its home page, and what goes with it.
     text = re.sub(r'[ \t]*<!-- site\b.*?<!-- /site -->[ \t]*\n', '', (ROOT / 'index.html').read_text(), flags=re.S)
-    assert 'id="home"' not in text and 'site.css' not in text and 'site --' not in text
+    assert 'id="home"' not in text and 'site.css' not in text and 'site --' not in text and 'rel="canonical"' not in text
     return text
 
 
