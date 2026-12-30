@@ -297,7 +297,7 @@ console.log('');
 const at = step => [order(step).trim(), steps[step]?.heldSeen, steps[step]?.lineSeen];
 check('the touches were all made', ran, true);
 check('(the lists, in Google’s order)', order('start').trim(), 'L1* L2 L3 L4 L5');
-check('holding a tab and moving it right puts it there, showing a line on the way', at('dragged-to-the-end'), ['L2 L3 L1* L4 L5', true, true]);
+check('holding a tab and moving it right puts it there, showing a line on the way', at('dragged-to-the-end'), ['L2 L1* L3 L4 L5', true, true]);
 check('...and left, without opening it', at('dragged-to-the-start'), ['L3 L2 L1* L4 L5', true, true]);
 check('holding a tab without moving only opens it', at('held-only'), ['L3 L2* L1 L4 L5', true, false]);
 check('a quick swipe along the tabs scrolls them, and moves none', [at('swiped-along'), steps['swiped-along']?.scrolled > 20], [['L3 L2* L1 L4 L5', false, false], true]);

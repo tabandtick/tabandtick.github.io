@@ -88,7 +88,9 @@ final class Taps: XCTestCase {
     step("start")
     tellWhereTheClockIs()
 
-    var from = tab("L1"), to = tab("L3")
+    // Onto the next tab's right half: one further along would be by the end of the tabs, with
+    // Today's before them, where held they scroll (as held-at-the-edge does)
+    var from = tab("L1"), to = tab("L2")
     at(from.x, from.y).press(forDuration: 0.9, thenDragTo: at(to.x + 10, to.y), withVelocity: .slow, thenHoldForDuration: 0.5)
     step("dragged-to-the-end")
 
