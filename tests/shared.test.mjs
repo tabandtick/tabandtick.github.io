@@ -391,6 +391,23 @@ await eventually('sharing Garden shares that list, with its task', async () => [
   ['My Tasks, Food shop, Garden', true, true, 'Mow the lawn'], 10000);
 await alex.js(`$('#share')[0].close(); true`);
 
+// ---- Sam mutes Food shop's notifications (…_mute_lists.sql), for Sam alone
+const muteItem = p => p.js(`(function() { var b = ${cardOf('Food shop')}.find('[data-list-do=mute]'); return [!b.prop('hidden'), b.text()]; })()`);
+const mutes = () => sql(`select count(*) from public.list_mutes where user_id = '${ids.sam}' and list_id = '${listId}'`);
+await eventually('a shared list’s menu offers to mute its notifications', async () => [await muteItem(sam), await muteItem(alex)],
+  [[true, 'Mute notifications'], [true, 'Mute notifications']]);
+check('...and a list that isn’t shared doesn’t', await alex.js(`${cardOf('My Tasks')}.find('[data-list-do=mute]').prop('hidden')`), true);
+await sam.js(`${cardOf('Food shop')}.find('[data-list-do=mute]').click(); true`);
+await eventually('Sam mutes it: the server has it, and the menu and a message say so', async () => [await mutes(), await muteItem(sam), await sam.js(`$('#message span').text()`)],
+  ['1', [true, 'Unmute notifications'], 'Notifications muted for “Food shop”.']);
+check('...for Sam alone: Alex’s menu is as it was', await muteItem(alex), [true, 'Mute notifications']);
+await sam.js(`$('#message button').click(); true`);
+await eventually('Undo unmutes it', async () => [await mutes(), await muteItem(sam), await sam.js(`$('#message span').text()`)],
+  ['0', [true, 'Mute notifications'], 'Notifications unmuted for “Food shop”.']);
+await sam.js(`hideMessage(); ${cardOf('Food shop')}.find('[data-list-do=mute]').click(); true`);
+await eventually('(Sam mutes it again)', mutes, '1');
+await sam.js(`hideMessage(); true`);
+
 // After a refresh, the lists are found again, and still live. Alex changes a task meanwhile
 await sam.cdp('Page.navigate', { url: 'about:blank' });
 await wait(500);
@@ -440,6 +457,11 @@ sql(`set tabandtick.by = '${ids.sam}'; update public.tasks set deleted_at = now(
 await eventually('(they’re put back as they were)', () => seen(alex, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x', 10000);
 await sam.load(base + 'index.html');
 await eventually('(and Sam’s tab is opened again)', () => seen(sam, 'Food shop'), 'Brown bread, -Butter (salted) x, -Seeded x');
+await eventually('Sam’s menu still says Food shop is muted, shown from the server now', async () => [await muteItem(sam), await sam.js(`shared.isCloud(${cardOf('Food shop')}[0].list)`)],
+  [[true, 'Unmute notifications'], true]);
+await sam.js(`${cardOf('Food shop')}.find('[data-list-do=mute]').click(); true`);
+await eventually('(Sam unmutes it)', mutes, '0');
+await sam.js(`hideMessage(); true`);
 await sam.js(`shareList(${cardOf('Food shop')}[0].list); true`);
 await eventually('the share dialog offers to put it back', () => sam.js(`[$('#share .copy-state span').text(), $('#share .copy-state button').text()]`), ['It’s not in your Google Tasks.', 'Add it back']);
 await sam.js(`$('#share .copy-state button').click(); true`);
