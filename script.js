@@ -1479,6 +1479,8 @@ $(document).ready(function() {
 		else if (how === 'hide') showList(card[0].list, false);
 		else if (how === 'left' || how === 'right') moveCard(card, how === 'left' ? -1 : 1);
 		else if (how === 'print') printList(card);
+		else if (how === 'duplicate') duplicateList(card[0].list);
+		else if (how === 'text') sendAsText(card);
 		else if (how === 'delete-done') deleteCompleted(card[0].list);
 		else if (how === 'mute') muteList(card[0].list);
 		else deleteList(card[0].list);
