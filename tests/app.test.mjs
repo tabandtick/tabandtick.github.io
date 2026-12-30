@@ -4461,6 +4461,84 @@ await js(`localStorage.clear(); true`);
   await js(`localStorage.clear(); hideMessage(); true`);
 }
 
+// ---- Duplicate list and Send as text, in a list's menu, as Microsoft To Do has
+{
+  await cdp('Page.reload');
+  await loaded();
+  await js(`tickPause = closeTime = openTime = reopenDelay = 0; localStorage.clear(); COPY_WAITS = [10, 10, 10, 10, 10];
+    window.g = { calls: [], lists: 0, made: 0, tasks: { L1: [
+      { id: 'p1', title: 'Passport', position: '1', status: 'needsAction', due: '2027-03-01T00:00:00.000Z', notes: 'In the drawer' },
+      { id: 'p2', title: 'Clothes', position: '2', status: 'needsAction' },
+      { id: 'p3', title: 'Socks', parent: 'p2', position: '1', status: 'completed', hidden: true },
+      { id: 'p4', title: 'Shirts', parent: 'p2', position: '2', status: 'needsAction', deadline: { date: { year: 2027, month: 3, day: 2 } } },
+      { id: 'p5', title: 'Chargers', position: '3', status: 'completed' },
+      { id: 'p6', title: 'From a doc', position: '4', status: 'needsAction', assignmentInfo: { surfaceType: 'DOCUMENT' } }] } };
+    send = function(method, path, body, done, failed) {
+      var p = decodeURIComponent(path), q = new URLSearchParams(p.split('?')[1] || ''), m;
+      var later = function(f, v) { setTimeout(function() { if (f) f(v); }, 10); };
+      if (method === 'GET' && (m = p.match(/^lists\\/(\\w+)\\/tasks\\?/))) return later(done, { items: (g.tasks[m[1]] || []).filter(function(t) {
+        return (q.get('showCompleted') === 'true' || t.status === 'needsAction') && (q.get('showAssigned') === 'true' || !t.assignmentInfo);
+      }) });
+      if (method === 'POST' && p === 'users/@me/lists') {
+        g.calls.push('make list ' + body.title);
+        var list = { id: 'T' + (++g.lists), title: body.title };
+        g.tasks[list.id] = [];
+        return later(done, list);
+      }
+      if (method === 'POST' && (m = p.match(/^lists\\/(T\\d)\\/tasks(\\?.*)?$/))) {
+        var line = 'make ' + body.title + (q.toString() ? ' ' + q.toString() : '') + (body.status !== 'needsAction' ? ' ' + body.status : '')
+          + (body.notes ? ' notes:' + body.notes : '') + (body.due ? ' due:' + body.due.slice(0, 10) : '') + (body.deadline ? ' deadline:' + JSON.stringify(body.deadline.date) : '');
+        if (g.tooFast) { g.tooFast--; g.calls.push(line + ' (too fast)'); return later(failed, 429); }
+        if (g.refuse === body.title) { g.calls.push(line + ' (refused)'); return later(failed, 500); }
+        g.calls.push(line);
+        var task = $.extend({}, body, { id: 'c' + (++g.made), parent: q.get('parent') || undefined, position: String(g.made).padStart(4, '0') });
+        g.tasks[m[1]].push(task);
+        return later(done, task);
+      }
+      later(done, {});
+    };
+    $('body').addClass('signed-in'); lists = [{ id: 'L1', title: 'Packing' }]; showLists(); true`);
+  await wait(400);
+  const open = list => js(`cardFor('${list}').find('.claire li').map(function() { return ($(this).hasClass('subtask') ? '-' : '') + $(this).children('.todo').val() + ($(this).children('.todo').hasClass('checked') ? ' (ticked)' : ''); }).get().join(' ')`);
+  check('a list’s menu has Duplicate list and, on a computer, Copy as text', await js(`cardFor('L1').find('[data-list-do=duplicate], [data-list-do=text]').map(function() { return $(this).text(); }).get()`),
+    ['Duplicate list', 'Copy as text']);
+  await js(`g.tooFast = 1; cardFor('L1').find('[data-list-do=duplicate]').click(); true`);
+  await wait(600);
+  check('Duplicate list makes “Packing (copy)” with the same tasks in order, subtasks under their task, with notes, dates and deadlines, all unticked; not one assigned from a doc; one refused for going too fast is tried again',
+    await js('g.calls'), ['make list Packing (copy)',
+      'make Passport notes:In the drawer due:2027-03-01 (too fast)', 'make Passport notes:In the drawer due:2027-03-01',
+      'make Clothes previous=c1', 'make Socks parent=c2', 'make Shirts parent=c2&previous=c3 deadline:{"year":2027,"month":3,"day":2}', 'make Chargers previous=c2']);
+  check('...and shows it once it’s all there, as a list of yours, not shared, saying so',
+    [await js(`lists.map(function(l) { return l.title + (l.shared ? ' (shared)' : ''); })`), await open('T1'), await js(`$('#message span').text()`)],
+    [['Packing', 'Packing (copy)'], 'Passport Clothes -Socks -Shirts Chargers', 'Made “Packing (copy)”.']);
+  check('...and the list it came from is as it was, its ticked subtask under its task, as Google Tasks has it', await open('L1'), 'Passport Clothes -Socks (ticked) -Shirts From a doc');
+  await js(`g.calls = []; g.refuse = 'Shirts'; duplicateList('L1'); true`);
+  await wait(500);
+  check('if Google won’t take a task, the copy stops there, says how far it got, and is shown',
+    [await js('g.calls.slice(-1)'), await js(`$('#message span').text()`), await js(`lists.length`)],
+    [['make Shirts parent=c7&previous=c8 deadline:{"year":2027,"month":3,"day":2} (refused)'], 'Copied 3 of 5 tasks to “Packing (copy)”; could not copy the rest.', 3]);
+  await js(`hideMessage();
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function(text) { window.copied = text; return Promise.resolve(); } } }); true`);
+  await js(`cardFor('L1').find('[data-list-do=text]').click(); true`);
+  await wait(100);
+  const day = d => js(`plainDay('${d}')`);
+  const wantText = 'Packing\n- Passport (' + await day('2027-03-01') + ')\n- Clothes\n    - Shirts (deadline ' + await day('2027-03-02') + ')\n- From a doc';
+  check('Copy as text copies the list’s open tasks, subtasks indented, with their dates written out, and says so',
+    [await js('window.copied'), await js(`$('#message span').text()`)], [wantText, 'Copied “Packing” as text. Paste it in a message or email.']);
+  check('...with the dates written out, never “Tomorrow”, which a message read later gets wrong', await js(`plainDay(dayFrom(1)) !== 'Tomorrow' && plainDay(dayFrom(0)) !== 'Today'`), true);
+  await js(`window.shareSheet = function() { return true; };
+    Object.defineProperty(navigator, 'share', { configurable: true, value: function(data) { window.shared_ = data; return Promise.resolve(); } });
+    showLists(); hideMessage(); cardFor('L1').find('[data-list-do=text]').click(); true`);
+  await wait(100);
+  check('on a phone, it’s Send as text, through the phone’s share sheet', [await js(`cardFor('L1').find('[data-list-do=text]').text()`), await js('window.shared_')],
+    ['Send as text', { title: 'Packing', text: wantText }]);
+  await js(`window.copied = null; Object.defineProperty(navigator, 'share', { configurable: true, value: function() { return Promise.reject(new DOMException('Cancelled', 'AbortError')); } });
+    cardFor('L1').find('[data-list-do=text]').click(); true`);
+  await wait(100);
+  check('...and closing the share sheet copies nothing', await js('window.copied'), null);
+  await js(`localStorage.clear(); hideMessage(); true`);
+}
+
 const errors = await js(`window.__errors || []`);
 check('no errors in the page', pageErrors.slice(0, 3), []);
 console.log(failures ? failures + ' failed' : 'all passed');

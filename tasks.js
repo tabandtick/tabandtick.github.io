@@ -1007,6 +1007,7 @@ function showLists() {
     card.find('.list-title').prop('readOnly', fixed);
     card.find('[data-list-do=delete]').text(list.shared && !list.owned ? 'Leave list' : 'Delete list');
     showMute(card, list);
+    card.find('[data-list-do=text]').text(shareSheet() ? 'Send as text' : 'Copy as text');
     if (made && list.shared) showSharers(card);
     card.find('.done-list').attr('aria-label', 'Completed in ' + list.title);
     if (made) loadCard(card);
@@ -1499,6 +1500,128 @@ function createList(title) {
   }, function(status) {
     showFailure('Could not create that list.', status);
   });
+}
+
+// ---- Duplicate list, as Microsoft To Do has, for a list used as a template (packing,
+// a weekly shop): "Name (copy)", a plain list of yours, with the same tasks, subtasks,
+// notes, dates and deadlines, all unticked. Not tasks assigned from Docs or Chat, which
+// belong to those, nor a repeat, which Google's API can't set. Made one task at a time,
+// in order, which keeps to Google's limits on how fast; one refused for going too fast
+// (403 or 429) is tried again after a wait. The copy shows once it's all there.
+var COPY_WAITS = [1000, 2000, 4000, 8000, 16000];
+
+function duplicateList(id) {
+  var list = findList(id);
+  if (!list) return;
+  settle('Go on anyway', function() {
+    showMessage('Copying “' + list.title + '”…');
+    fetchAll(id, 'showCompleted=true&showHidden=true&showAssigned=false', function(tasks) {
+      tasks = inOrder($.grep(tasks, function(task) { return !task.deleted && !task.assignmentInfo; }));
+      var title = (list.title || 'List') + ' (copy)';
+      sendCopy('POST', 'users/@me/lists', { title: title }, function(copy) {
+        var made = {}, last = {}, top = {}, ids = {}, n = 0; // new ids by old; the last made under each parent; the task each is under
+        $.each(tasks, function(i, task) { ids[task.id] = true; });
+        (function next(i) {
+          if (i >= tasks.length) return copied();
+          var task = tasks[i], over = ids[task.parent] ? top[task.parent] || task.parent : null; // a subtask's subtask goes under the task (Google Tasks has one level)
+          if (over) top[task.id] = over;
+          var parent = over && made[over];
+          if (over && !parent) return next(i + 1);
+          var body = { title: task.title || '', status: 'needsAction' };
+          if (task.notes) body.notes = task.notes;
+          if (task.due) body.due = task.due;
+          if (task.deadline) body.deadline = task.deadline;
+          var query = [], under = parent || '';
+          if (parent) query.push('parent=' + encodeURIComponent(parent));
+          if (last[under]) query.push('previous=' + encodeURIComponent(last[under]));
+          if (tasks.length > 20) showMessage('Copying “' + list.title + '”: ' + (i + 1) + ' of ' + tasks.length + '…');
+          sendCopy('POST', 'lists/' + encodeURIComponent(copy.id) + '/tasks' + (query.length ? '?' + query.join('&') : ''), body, function(result) {
+            made[task.id] = last[under] = result.id;
+            n++;
+            next(i + 1);
+          }, function(status) {
+            copied(status);
+          });
+        })(0);
+        function copied(status) {
+          if (!findList(copy.id)) lists.push(copy);
+          chosenTab(copy.id); // its tab, on a phone
+          showLists();
+          if (status !== undefined) return showFailure('Copied ' + n + ' of ' + tasks.length + ' tasks to “' + title + '”; could not copy the rest.', status);
+          var card = cardFor(copy.id);
+          if (card.length && card[0].scrollIntoView) card[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          showMessage('Made “' + title + '”.', null, null, 4000);
+        }
+      }, function(status) {
+        showFailure('Could not copy that list.', status);
+      });
+    }, function(status) {
+      showFailure('Could not copy that list.', status);
+    });
+  });
+}
+
+// send, trying again after a wait when Google says it's going too fast
+function sendCopy(method, path, body, done, failed, tries) {
+  tries = tries || 0;
+  send(method, path, body, done, function(status) {
+    if ((status === 403 || status === 429) && tries < COPY_WAITS.length) {
+      return setTimeout(function() { sendCopy(method, path, body, done, failed, tries + 1); }, COPY_WAITS[tries]);
+    }
+    if (failed) failed(status);
+  });
+}
+
+// ---- Send as text: a list's open tasks as lines to paste in a message, its subtasks
+// indented, with dates written out (not "Tomorrow", which a message read later gets
+// wrong). On a phone or tablet, through its share sheet; on a computer, or with no share
+// sheet (Android's app), copied.
+function shareSheet() {
+  return !!navigator.share && !!window.matchMedia && matchMedia('(pointer: coarse)').matches;
+}
+
+function plainDay(day) {
+  var d = day.split('-'), options = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (+d[0] !== new Date().getFullYear()) options.year = 'numeric';
+  return new Date(d[0], d[1] - 1, d[2]).toLocaleDateString(undefined, options);
+}
+
+function listText(card) {
+  var lines = [card.find('.list-title').val() || (findList(card[0].list) || {}).title || ''];
+  card.find('.claire > li').each(function() {
+    var row = $(this), todo = row.children('.todo'), values = current(todo);
+    if (!$.trim(values.title) || todo.hasClass('checked') || row.hasClass('leaving')) return;
+    var dates = [values.due ? plainDay(values.due) : '', values.deadline ? 'deadline ' + plainDay(values.deadline) : ''].filter(Boolean);
+    lines.push((row.hasClass('subtask') ? '    - ' : '- ') + $.trim(values.title) + (dates.length ? ' (' + dates.join(', ') + ')' : ''));
+  });
+  if (lines.length === 1) lines.push('Nothing to do');
+  return lines.join('\n');
+}
+
+function sendAsText(card) {
+  if (!card[0].loaded) return showMessage('That list is still loading.', null, null, 3000);
+  var text = listText(card), title = text.split('\n')[0];
+  if (shareSheet()) {
+    return navigator.share({ title: title, text: text }).catch(function(e) {
+      if (!e || e.name !== 'AbortError') copyText(text, title); // not if you closed it
+    });
+  }
+  copyText(text, title);
+}
+
+function copyText(text, title) {
+  function copied() { showMessage('Copied “' + title + '” as text. Paste it in a message or email.', null, null, 4000); }
+  function byHand() { // no clipboard to write to (an older web view): the page's own copy
+    var area = $('<textarea readonly></textarea>').val(text).css({ position: 'fixed', top: 0, left: 0, opacity: 0 }).appendTo('body');
+    area[0].select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    area.remove();
+    if (ok) copied();
+    else showMessage('Could not copy that list.', null, null, 4000);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(copied, byHand);
+  byHand();
 }
 
 function renameList(card, title) {
