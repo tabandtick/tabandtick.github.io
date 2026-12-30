@@ -3433,7 +3433,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('sorting by date: overdue first, then by day, no date last, each with its subtasks', [await order(), await ticked()],
     ['Cherry -Zebra sub date 10 date 9 Banana apple', 'Date']);
   check('...with a heading over each day, overdue ones under Past', await groups(),
-    ['Past: Cherry', 'Today: date 10', (await js(`dayName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']);
+    ['Past: Cherry', 'Today: date 10', (await js(`groupName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']);
   check('...and only an overdue task’s date shown under it, as the heading says it', await js(`cardFor('${list}').find('.claire .meta:visible').map(function() { return $(this).text(); }).get()`),
     [await js(`'Overdue: ' + dayName('${dayIso(-3).slice(0, 10)}')`)]);
   check('a date in another year is written out, as Google Tasks does', await js(`groupName((new Date().getFullYear() + 1) + '-01-01')`),
@@ -4439,7 +4439,7 @@ await js(`localStorage.clear(); true`);
   check('...and shows it once it’s all there, as a list of yours, not shared, saying so',
     [await js(`lists.map(function(l) { return l.title + (l.shared ? ' (shared)' : ''); })`), await open('T1'), await js(`$('#message span').text()`)],
     [['Packing', 'Packing (copy)'], 'Passport Clothes -Socks -Shirts Chargers', 'Made “Packing (copy)”.']);
-  check('...and the list it came from is as it was', await open('L1'), 'Passport Clothes -Shirts From a doc');
+  check('...and the list it came from is as it was, its ticked subtask under its task, as Google Tasks has it', await open('L1'), 'Passport Clothes -Socks (ticked) -Shirts From a doc');
   await js(`g.calls = []; g.refuse = 'Shirts'; duplicateList('L1'); true`);
   await wait(500);
   check('if Google won’t take a task, the copy stops there, says how far it got, and is shown',
