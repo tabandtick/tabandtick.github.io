@@ -1165,6 +1165,56 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   check('a list you can only view, narrow: no page errors', pageErrors, []);
 }
 
+// ---- Make owner, chosen from someone's menu in the share dialog, asks first. Cancel gives
+// the focus back to that menu, for the keyboard, but not on a phone: there a menu given the
+// focus by the tap on Cancel opens again, as Jo's did on an iPhone (tests/iphone)
+{
+  await js(`window.listsWere = lists; window.getWas = window.answerGet;
+    window.sharedWas = { people: shared.people, me: shared.me, makeOwner: shared.makeOwner, can: $('body').hasClass('can-share') };
+    $('body').addClass('can-share');
+    window.madeOwner = [];
+    shared.people = function(l, done) { setTimeout(function() { done([{ id: 'p1', user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user', role: 'owner' },
+      { id: 'p2', user: 'o2', name: 'Jo Lee', email: 'jo@example.com', type: 'user', role: 'writer' }]); }, 0); };
+    shared.me = function() { return 'me'; };
+    shared.makeOwner = function(l, email, done) { madeOwner.push(l + ' ' + email); setTimeout(done, 0); };
+    answerGet = function(path) { return /^lists\\/O1\\/tasks/.test(path) ? { items: [] } : null; };
+    lists = listsWere.concat([{ id: 'O1', title: 'Shopping', shared: true, owned: true, canShare: true }]);
+    showLists(); shareList('O1', true); true`);
+  await wait(300);
+  const jo = `$('#share .people li').filter(function() { return $(this).find('.name').text() === 'Jo Lee'; }).find('.role-pick')`;
+  const until = async expr => { for (let i = 0; i < 40; i++) { if (await js(`!!(${expr})`)) return true; await wait(50); } return false; };
+  const makeOwner = async () => { // chosen from Jo's menu, which has the focus, as when picked from it
+    await js(`(function() { var pick = ${jo}; pick[0].focus(); pick.val('owner')[0].dispatchEvent(new Event('change', { bubbles: true }));
+      window.menuFocused = 0; pick[0].addEventListener('focus', function() { menuFocused++; }); return true; })()`);
+    await wait(100);
+    return js(`$('#dialog').prop('open') ? [$('#dialog h2').text(), $('#dialog .ok').text(), document.activeElement === $('#dialog .cancel')[0]] : 'not asked'`);
+  };
+  const after = async () => {
+    await until(`!$('#dialog').prop('open')`);
+    await wait(100); // for the dialog's close event
+    return js(`(function() { var pick = ${jo}; return { focused: document.activeElement === pick[0], focusedAgain: menuFocused, role: pick.val(), made: madeOwner, share: $('#share').prop('open') }; })()`);
+  };
+  check('Make owner, chosen from someone’s menu in the share dialog, asks first, with Cancel focused', await makeOwner(), ['Make Jo Lee the owner?', 'Make owner', true]);
+  await click(...(await box(`$('#dialog .cancel')[0]`)).slice(0, 2));
+  check('...and Cancel changes nothing, and gives the focus back to the menu, for the keyboard', await after(),
+    { focused: true, focusedAgain: 1, role: 'editor', made: [], share: true });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await wait(200);
+  check('on a phone, it asks first too', await makeOwner(), ['Make Jo Lee the owner?', 'Make owner', true]);
+  const [cx, cy] = await box(`$('#dialog .cancel')[0]`);
+  await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy }] }); await wait(30);
+  await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  check('...and a tap on Cancel changes nothing, and leaves the menu without the focus, so it doesn’t open again', await after(),
+    { focused: false, focusedAgain: 0, role: 'editor', made: [], share: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await js(`$('#share')[0].close(); lists = listsWere; shared.people = sharedWas.people; shared.me = sharedWas.me; shared.makeOwner = sharedWas.makeOwner;
+    $('body').toggleClass('can-share', sharedWas.can); cardFor('O1').remove(); answerGet = getWas; showLists(); true`);
+  await wait(200);
+  check('Make owner and Cancel: no page errors', pageErrors, []);
+}
+
 // ---- Reminders, on the day a task is due, at 9:00 to start: the server sends them to each
 // phone and browser that's said it takes them (reminders.js); the extension reminds by
 // itself (background.js), and sw.js shows them in a browser
