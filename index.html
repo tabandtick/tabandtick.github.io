@@ -201,6 +201,7 @@
             <button type="button" role="menuitemradio" aria-checked="false" data-sort="title">Title</button>
             <div class="divider" role="separator"></div>
             <button type="button" role="menuitem" data-list-do="share" class="share-only">Share&hellip;</button>
+            <button type="button" role="menuitem" data-list-do="mute" class="share-only" hidden>Mute notifications</button>
             <button type="button" role="menuitem" data-list-do="rename">Rename</button>
             <button type="button" role="menuitem" data-list-do="hide">Hide</button>
             <button type="button" role="menuitem" data-list-do="left">Move left</button>
@@ -275,6 +276,26 @@
         <!-- An email to them, and a notification if they use Tab & Tick, as in Google Docs -->
         <label class="share-notify"><input type="checkbox" checked> Notify people</label>
         <ul class="people" aria-label="People with access"></ul>
+        <!-- Whether anyone with the link can join, as Google Docs' General access: only its owner chooses -->
+        <div class="general-access">
+          <h3>General access</h3>
+          <div class="access-line">
+            <span class="access-icon" aria-hidden="true"><svg class="icon lock" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/></svg><svg class="icon globe" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.5 3.5 5.3 3.5 8.5s-1.1 6-3.5 8.5c-2.4-2.5-3.5-5.3-3.5-8.5s1.1-6 3.5-8.5z"/></svg></span>
+            <span class="access-what">
+              <span class="role-menu access-menu"><select class="access-pick" aria-label="Who can join with the link">
+                <option value="">Restricted</option>
+                <option value="anyone">Anyone with the link</option>
+              </select><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></span>
+              <span class="access-fixed"></span>
+              <span class="access-note"></span>
+            </span>
+            <span class="role-menu access-role-menu"><select class="access-role" aria-label="What people who join with the link can do">
+              <option value="editor">Editor</option>
+              <option value="viewer">Viewer</option>
+            </select><svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></span>
+            <span class="role access-role-fixed"></span>
+          </div>
+        </div>
         <div class="buttons">
           <button type="button" class="copy-link">Copy link</button>
           <button type="button" class="close">Done</button>
