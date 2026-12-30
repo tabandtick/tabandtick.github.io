@@ -4421,7 +4421,7 @@ await js(`localStorage.clear(); true`);
       tokenAsked.push([String(url), new URLSearchParams(options.body)]);
       return Promise.resolve(new Response(JSON.stringify({ access_token: 'ms-token', token_type: 'Bearer' }), { status: 200 }));
     };
-    microsoftImport.signIn(function(token, why) { window.signedIn = [token, why || '']; });
+    microsoftImport.signIn(function(token, why) { window.msSignedIn = [token, why || '']; });
     return new Promise(function(r) { setTimeout(r, 100); }).then(function() {
       var u = new URL(popup.location.href), q = u.searchParams;
       window.msState = q.get('state'); window.msChallenge = q.get('code_challenge');
@@ -4432,14 +4432,14 @@ await js(`localStorage.clear(); true`);
     'https://graph.microsoft.com/Tasks.Read', 'S256', true, 43]);
   await js(`new BroadcastChannel('tabandtick-microsoft').postMessage('?code=stolen&state=ms-another'); true`);
   await wait(200);
-  check('an answer to another sign-in isn’t taken', await js(`[window.signedIn || null, tokenAsked.length]`), [null, 0]);
+  check('an answer to another sign-in isn’t taken', await js(`[window.msSignedIn || null, tokenAsked.length]`), [null, 0]);
   await js(`localStorage.setItem('tabandtick-microsoft-back', '?code=m1&state=' + msState); true`); // as signed-in/ leaves it
-  await until(`!!window.signedIn`, true);
+  await until(`!!window.msSignedIn`, true);
   check('Microsoft’s window hands back the code, which is swapped for Microsoft’s key with the secret only this page has', await js(`(function() {
     var q = tokenAsked[0][1];
     return crypto.subtle.digest('SHA-256', new TextEncoder().encode(q.get('code_verifier'))).then(function(h) {
       var challenge = btoa(String.fromCharCode.apply(null, new Uint8Array(h))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
-      return [signedIn, tokenAsked[0][0], q.get('grant_type'), q.get('code'), q.get('redirect_uri'), q.get('client_id'), challenge === msChallenge,
+      return [msSignedIn, tokenAsked[0][0], q.get('grant_type'), q.get('code'), q.get('redirect_uri'), q.get('client_id'), challenge === msChallenge,
         localStorage.getItem('tabandtick-microsoft-back')];
     });
   })()`), [['ms-token', ''], 'https://login.microsoftonline.com/common/oauth2/v2.0/token', 'authorization_code', 'm1', 'https://tabandtick.com/signed-in/',
@@ -4486,8 +4486,8 @@ await js(`localStorage.clear(); true`);
     currentAccount('alex@example.com');
     window.graph = JSON.parse(localStorage.getItem('test-graph'));
     window.keepGraph = function() { localStorage.setItem('test-graph', JSON.stringify(graph)); };
-    window.google = JSON.parse(localStorage.getItem('test-google') || '{"lists":[],"tasks":[],"n":0}');
-    window.keepGoogle = function() { localStorage.setItem('test-google', JSON.stringify(google)); };
+    window.fakeGoogle = JSON.parse(localStorage.getItem('test-google') || '{"lists":[],"tasks":[],"n":0}');
+    window.keepGoogle = function() { localStorage.setItem('test-google', JSON.stringify(fakeGoogle)); };
     window.times = [];
     shared.inCloud = function() { return true; };
     shared.setTaskTime = function(list, task, minute, done) { times.push([list, task, minute]); setTimeout(done, 5); };
@@ -4500,21 +4500,21 @@ await js(`localStorage.clear(); true`);
       setTimeout(function() {
         var bare = path.split('?')[0], q = new URLSearchParams(path.split('?')[1] || ''), parts = bare.split('/');
         if (bare === 'users/@me/lists') {
-          if (method === 'GET') return done({ items: google.lists });
-          var list = { id: 'G' + (++google.n), title: body.title };
-          google.lists.push(list);
+          if (method === 'GET') return done({ items: fakeGoogle.lists });
+          var list = { id: 'G' + (++fakeGoogle.n), title: body.title };
+          fakeGoogle.lists.push(list);
           keepGoogle();
           return done(list);
         }
         if (parts[0] !== 'lists' || parts[2] !== 'tasks' || parts.length !== 3) return failed(404);
         var inList = decodeURIComponent(parts[1]);
-        if (method === 'GET') return done({ items: google.tasks.filter(function(t) { return t.list === inList; }) });
+        if (method === 'GET') return done({ items: fakeGoogle.tasks.filter(function(t) { return t.list === inList; }) });
         if (window.googleDown) return failed(); // no connection
-        var t = $.extend({ id: 'g' + (++google.n), list: inList }, body), parent = q.get('parent'), previous = q.get('previous');
+        var t = $.extend({ id: 'g' + (++fakeGoogle.n), list: inList }, body), parent = q.get('parent'), previous = q.get('previous');
         if (parent) t.parent = parent;
-        var at = previous ? google.tasks.findIndex(function(o) { return o.id === previous; }) + 1
-          : google.tasks.findIndex(function(o) { return o.list === inList && (o.parent || '') === (parent || ''); });
-        google.tasks.splice(at < 0 ? google.tasks.length : at, 0, t);
+        var at = previous ? fakeGoogle.tasks.findIndex(function(o) { return o.id === previous; }) + 1
+          : fakeGoogle.tasks.findIndex(function(o) { return o.list === inList && (o.parent || '') === (parent || ''); });
+        fakeGoogle.tasks.splice(at < 0 ? fakeGoogle.tasks.length : at, 0, t);
         keepGoogle();
         if (window.closesAfter && --window.closesAfter === 0) return; // made, but the page closes before it hears
         done(t);
@@ -4522,14 +4522,14 @@ await js(`localStorage.clear(); true`);
     };
     // A Google list as it is there: its tasks in order, each with its subtasks, ✓ if done
     window.googleList = function(title) {
-      var ids = google.lists.filter(function(l) { return l.title === title; }).map(function(l) { return l.id; });
-      var tasks = google.tasks.filter(function(t) { return ids.indexOf(t.list) >= 0; });
+      var ids = fakeGoogle.lists.filter(function(l) { return l.title === title; }).map(function(l) { return l.id; });
+      var tasks = fakeGoogle.tasks.filter(function(t) { return ids.indexOf(t.list) >= 0; });
       var mark = function(t) { return (t.status === 'completed' ? '✓' : '') + t.title; };
       return [ids.length].concat(tasks.filter(function(t) { return !t.parent; }).map(function(t) {
         return [mark(t)].concat(tasks.filter(function(s) { return s.parent === t.id; }).map(function(s) { return '-' + mark(s); })).join(' ');
       })).join(' ');
     };
-    window.task = function(title) { return google.tasks.filter(function(t) { return t.title === title; })[0] || {}; };
+    window.task = function(title) { return fakeGoogle.tasks.filter(function(t) { return t.title === title; })[0] || {}; };
     window.shown = function() {
       var d = $('#import');
       return { step: d.attr('data-step'), status: d.find('.import-status').text(),
@@ -4559,7 +4559,7 @@ await js(`localStorage.clear(); true`);
   check('...with their notes (as text, from HTML too), due dates (as the day in To Do), and when they were done', await js(`[
     [task('Milk').notes, task('Milk').due, task('Milk').status], [task('Bread').notes, task('Bread').status, task('Bread').completed], task('Eggs').due, task('Free range').notes || '']`),
     [['Semi-skimmed', '2027-01-15T00:00:00.000Z', 'needsAction'], ['Brown\nSliced thick', 'completed', '2026-12-01T10:00:00.000Z'], '2027-01-16T00:00:00.000Z', '']);
-  check('a reminder on the day it’s due becomes its reminder time here', await js(`times.map(function(t) { return [google.lists.filter(function(l) { return l.id === t[0]; })[0].title, task('Milk').id === t[1], t[2]]; })`),
+  check('a reminder on the day it’s due becomes its reminder time here', await js(`times.map(function(t) { return [fakeGoogle.lists.filter(function(l) { return l.id === t[0]; })[0].title, task('Milk').id === t[1], t[2]]; })`),
     [['Groceries', true, 510]]);
   check('at the end, it says how many came across, and what didn’t, task by task', [first.status, first.left.map(l => l.replace(/its reminder \([^)]*\)/, 'its reminder (…)')),
     await js(`$('#import .import-summary p').is(':visible')`), await js(`$('#import .ok').text()`), await js(`$('#import .cancel').is(':visible')`)],
@@ -4571,10 +4571,12 @@ await js(`localStorage.clear(); true`);
   check('Done closes it', await js(`$('#import')[0].open`), false);
 
   // Importing again: only what's new in To Do since comes across, where it is there
-  await js(`var t = graph['lists/AAMk-groceries/tasks?$expand=checklistItems'].value;
+  await js(`(function() {
+    var t = graph['lists/AAMk-groceries/tasks?$expand=checklistItems'].value;
     t.unshift({ id: 't0', title: 'Butter', status: 'notStarted', importance: 'normal', checklistItems: [] });
     t[1].checklistItems.push({ id: 's4', displayName: 'Lactose free', isChecked: false });
-    keepGraph(); microsoftImport.show(); $('#import .ok').click(); true`);
+    keepGraph(); microsoftImport.show(); $('#import .ok').click(); return true;
+  })()`);
   await until(`shown().step`, 'lists');
   check('importing again, lists brought across before aren’t ticked, and say so', (await js(`shown()`)).lists,
     [['Groceries', false, 'Imported before: only what’s new comes across'], ['Work', false, 'Shared in To Do. Imported before: only what’s new comes across']]);
