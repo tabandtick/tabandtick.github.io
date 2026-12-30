@@ -37,10 +37,9 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', who, 'role', 'authenticated')::text, true);
 end $$;
 
--- What's kept: task days_before at_minute, for each
+-- What's kept, as One's page sees it: task days_before at_minute, for each
 create function pg_temp.kept() returns text language sql as $$
-  select string_agg(task || ' ' || days_before || ' ' || at_minute, ', ' order by task) from public.task_reminders
-  where user_id = 'f0000000-0000-0000-0000-000000000001';
+  select string_agg(task || ' ' || days_before || ' ' || at_minute, ', ' order by task) from public.task_reminders;
 $$;
 
 grant execute on all functions in schema pg_temp to authenticated;
