@@ -1006,6 +1006,8 @@ function showLists() {
     if (card.hasClass('view-only') !== fixed) card.toggleClass('view-only', fixed).find('ul.list > li').each(function() { lockRow($(this), fixed); });
     card.find('.list-title').prop('readOnly', fixed);
     card.find('[data-list-do=delete]').text(list.shared && !list.owned ? 'Leave list' : 'Delete list');
+    showMute(card, list);
+    card.find('[data-list-do=text]').text(shareSheet() ? 'Send as text' : 'Copy as text');
     if (made && list.shared) showSharers(card);
     card.find('.done-list').attr('aria-label', 'Completed in ' + list.title);
     if (made) loadCard(card);
@@ -1500,6 +1502,128 @@ function createList(title) {
   });
 }
 
+// ---- Duplicate list, as Microsoft To Do has, for a list used as a template (packing,
+// a weekly shop): "Name (copy)", a plain list of yours, with the same tasks, subtasks,
+// notes, dates and deadlines, all unticked. Not tasks assigned from Docs or Chat, which
+// belong to those, nor a repeat, which Google's API can't set. Made one task at a time,
+// in order, which keeps to Google's limits on how fast; one refused for going too fast
+// (403 or 429) is tried again after a wait. The copy shows once it's all there.
+var COPY_WAITS = [1000, 2000, 4000, 8000, 16000];
+
+function duplicateList(id) {
+  var list = findList(id);
+  if (!list) return;
+  settle('Go on anyway', function() {
+    showMessage('Copying “' + list.title + '”…');
+    fetchAll(id, 'showCompleted=true&showHidden=true&showAssigned=false', function(tasks) {
+      tasks = inOrder($.grep(tasks, function(task) { return !task.deleted && !task.assignmentInfo; }));
+      var title = (list.title || 'List') + ' (copy)';
+      sendCopy('POST', 'users/@me/lists', { title: title }, function(copy) {
+        var made = {}, last = {}, top = {}, ids = {}, n = 0; // new ids by old; the last made under each parent; the task each is under
+        $.each(tasks, function(i, task) { ids[task.id] = true; });
+        (function next(i) {
+          if (i >= tasks.length) return copied();
+          var task = tasks[i], over = ids[task.parent] ? top[task.parent] || task.parent : null; // a subtask's subtask goes under the task (Google Tasks has one level)
+          if (over) top[task.id] = over;
+          var parent = over && made[over];
+          if (over && !parent) return next(i + 1);
+          var body = { title: task.title || '', status: 'needsAction' };
+          if (task.notes) body.notes = task.notes;
+          if (task.due) body.due = task.due;
+          if (task.deadline) body.deadline = task.deadline;
+          var query = [], under = parent || '';
+          if (parent) query.push('parent=' + encodeURIComponent(parent));
+          if (last[under]) query.push('previous=' + encodeURIComponent(last[under]));
+          if (tasks.length > 20) showMessage('Copying “' + list.title + '”: ' + (i + 1) + ' of ' + tasks.length + '…');
+          sendCopy('POST', 'lists/' + encodeURIComponent(copy.id) + '/tasks' + (query.length ? '?' + query.join('&') : ''), body, function(result) {
+            made[task.id] = last[under] = result.id;
+            n++;
+            next(i + 1);
+          }, function(status) {
+            copied(status);
+          });
+        })(0);
+        function copied(status) {
+          if (!findList(copy.id)) lists.push(copy);
+          chosenTab(copy.id); // its tab, on a phone
+          showLists();
+          if (status !== undefined) return showFailure('Copied ' + n + ' of ' + tasks.length + ' tasks to “' + title + '”; could not copy the rest.', status);
+          var card = cardFor(copy.id);
+          if (card.length && card[0].scrollIntoView) card[0].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          showMessage('Made “' + title + '”.', null, null, 4000);
+        }
+      }, function(status) {
+        showFailure('Could not copy that list.', status);
+      });
+    }, function(status) {
+      showFailure('Could not copy that list.', status);
+    });
+  });
+}
+
+// send, trying again after a wait when Google says it's going too fast
+function sendCopy(method, path, body, done, failed, tries) {
+  tries = tries || 0;
+  send(method, path, body, done, function(status) {
+    if ((status === 403 || status === 429) && tries < COPY_WAITS.length) {
+      return setTimeout(function() { sendCopy(method, path, body, done, failed, tries + 1); }, COPY_WAITS[tries]);
+    }
+    if (failed) failed(status);
+  });
+}
+
+// ---- Send as text: a list's open tasks as lines to paste in a message, its subtasks
+// indented, with dates written out (not "Tomorrow", which a message read later gets
+// wrong). On a phone or tablet, through its share sheet; on a computer, or with no share
+// sheet (Android's app), copied.
+function shareSheet() {
+  return !!navigator.share && !!window.matchMedia && matchMedia('(pointer: coarse)').matches;
+}
+
+function plainDay(day) {
+  var d = day.split('-'), options = { weekday: 'short', day: 'numeric', month: 'short' };
+  if (+d[0] !== new Date().getFullYear()) options.year = 'numeric';
+  return new Date(d[0], d[1] - 1, d[2]).toLocaleDateString(undefined, options);
+}
+
+function listText(card) {
+  var lines = [card.find('.list-title').val() || (findList(card[0].list) || {}).title || ''];
+  card.find('.claire > li').each(function() {
+    var row = $(this), todo = row.children('.todo'), values = current(todo);
+    if (!$.trim(values.title) || todo.hasClass('checked') || row.hasClass('leaving')) return;
+    var dates = [values.due ? plainDay(values.due) : '', values.deadline ? 'deadline ' + plainDay(values.deadline) : ''].filter(Boolean);
+    lines.push((row.hasClass('subtask') ? '    - ' : '- ') + $.trim(values.title) + (dates.length ? ' (' + dates.join(', ') + ')' : ''));
+  });
+  if (lines.length === 1) lines.push('Nothing to do');
+  return lines.join('\n');
+}
+
+function sendAsText(card) {
+  if (!card[0].loaded) return showMessage('That list is still loading.', null, null, 3000);
+  var text = listText(card), title = text.split('\n')[0];
+  if (shareSheet()) {
+    return navigator.share({ title: title, text: text }).catch(function(e) {
+      if (!e || e.name !== 'AbortError') copyText(text, title); // not if you closed it
+    });
+  }
+  copyText(text, title);
+}
+
+function copyText(text, title) {
+  function copied() { showMessage('Copied “' + title + '” as text. Paste it in a message or email.', null, null, 4000); }
+  function byHand() { // no clipboard to write to (an older web view): the page's own copy
+    var area = $('<textarea readonly></textarea>').val(text).css({ position: 'fixed', top: 0, left: 0, opacity: 0 }).appendTo('body');
+    area[0].select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    area.remove();
+    if (ok) copied();
+    else showMessage('Could not copy that list.', null, null, 4000);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(copied, byHand);
+  byHand();
+}
+
 function renameList(card, title) {
   var list = findList(card[0].list), field = card.find('.list-title');
   if (!list) return;
@@ -1515,6 +1639,30 @@ function renameList(card, title) {
 
 // Ask, saying what is in it. Deleting a list would also delete the originals of
 // any tasks in it assigned from Docs or Chat, so don't.
+// A shared list's menu offers to mute its notifications, once the server has said whether
+// you have (…_mute_lists.sql)
+function showMute(card, list) {
+  card.find('[data-list-do=mute]').prop('hidden', !list.shared || !shared.mutesKnown())
+    .text(shared.muted(list.id) ? 'Unmute notifications' : 'Mute notifications');
+}
+
+// Mutes a shared list's notifications for you, or unmutes them: muted, you aren't told when
+// you're given a task in it or made its owner, nor reminded on its tasks' days. A reminder
+// at a time you set yourself still comes. Nobody else in it is told, and your other lists
+// are as they were.
+function muteList(id) {
+  var list = findList(id), on = !shared.muted(id);
+  if (!list || !list.shared) return;
+  shared.setMuted(id, on, function() {
+    var card = cardFor(id);
+    if (card.length) showMute(card, list);
+    if (window.reminders && kept.copy()) reminders.saw(kept.copy()); // the extension's reminders too
+    showMessage((on ? 'Notifications muted for “' : 'Notifications unmuted for “') + list.title + '”.', 'Undo', function() { muteList(id); }, 6000);
+  }, function(status) {
+    showFailure(on ? 'Could not mute that list.' : 'Could not unmute that list.', status);
+  });
+}
+
 function deleteList(id) {
   var list = findList(id);
   if (list && list.shared) return settle('Go on anyway', function() {
@@ -1718,6 +1866,8 @@ function shareList(id, connected) {
           p.pending && p.name ? $('<span class="email invited"></span>').append(
             $('<span class="address"></span>').text(p.email), $('<span class="not-yet"></span>').text(' · Hasn’t opened it yet')) :
           p.pending ? $('<span class="email"></span>').text('Hasn’t opened it yet') :
+          // Joined with the list's link, rather than added (see showAccess)
+          p.viaLink ? $('<span class="email"></span>').text(p.name && p.email ? p.email + ' · Joined with the link' : 'Joined with the link') :
           p.name && p.email ? $('<span class="email"></span>').text(p.email) : null));
         var role = ROLES[p.role];
         if (p.role === 'owner') row.append($('<span class="role"></span>').text('Owner'));
@@ -1801,6 +1951,33 @@ function shareList(id, connected) {
       else showFailure('Could not share that list.', status);
     }, !notify);
   });
+  // General access, as in Google Docs: Restricted, or Anyone with the link, who joins as an
+  // editor or a viewer. Only the owner chooses; the others see which. See …_link_access.sql.
+  var access = dialog.find('.general-access');
+  function showAccess() {
+    var open = shared.linkAccess(id), owned = !!list.owned;
+    access.find('.access-icon').toggleClass('on', !!open);
+    access.find('.access-pick').val(open ? 'anyone' : '').prop('disabled', false).closest('.role-menu').toggle(owned);
+    access.find('.access-fixed').text(owned ? '' : open ? 'Anyone with the link' : 'Restricted');
+    access.find('.access-note').text(open ? 'Anyone with the link who logs in with Google can join' : 'Only people added can open it with the link');
+    access.find('.access-role').val(open ? open.role : 'viewer').prop('disabled', false).closest('.role-menu').toggle(owned && !!open);
+    access.find('.access-role-fixed').text(!owned && open ? (open.role === 'viewer' ? 'Viewer' : 'Editor') : '');
+  }
+  function setAccess(role) {
+    access.find('select').prop('disabled', true);
+    shared.setLinkAccess(id, role, function() {
+      showAccess();
+      if (role) showMessage('Anyone with the link can join “' + list.title + '” now, ' + (role === 'viewer' ? 'to view it.' : 'and change it.'), 'Copy link', function() { copyLink(id); }, 10000);
+      else showMessage('Only people added can open “' + list.title + '” now. Anyone who joined with the link is still in it.', null, null, 8000);
+    }, function(status) {
+      showAccess();
+      showFailure('Could not change who can join with the link.', status);
+    });
+  }
+  access.find('.access-pick').off('change').on('change', function() { setAccess(this.value ? access.find('.access-role').val() || 'viewer' : null); });
+  access.find('.access-role').off('change').on('change', function() { setAccess(this.value); });
+  showAccess();
+  shared.readLinkAccess(id, function() { if (dialog[0].open) showAccess(); }); // as it is now, changed on another device perhaps
   dialog.find('.copy-link').off('click').on('click', function() { copyLink(id, $(this)); });
   dialog.find('.close').off('click').on('click', function() { dialog[0].close(); });
   showPeople();
@@ -2037,13 +2214,16 @@ function tellEditing(card, row) {
   shared.editing(card[0].list, row ? row.children('.todo').attr('id') || null : null);
 }
 
-// A link to a shared list: tabandtick.com/#list=<its id>. Kept until you're logged
-// in, then opened. Until then, the home page says to log in for it.
+// A link to a shared list: tabandtick.com/#list=<its id>, and &key=<its key> when anyone
+// with the link can join it (see joinWithLink). Kept until you're logged in, then opened.
+// Until then, the home page says to log in for it.
+var linkKey = null;
 var linkToOpen = (function() {
-  var m = location.hash.match(/^#list=([\w-]+)$/);
+  var m = location.hash.match(/^#list=([\w-]+)(?:&key=([\w-]+))?$/);
   if (!m) return null;
   history.replaceState(null, '', location.pathname + location.search);
   $('#home .invite').prop('hidden', false);
+  linkKey = m[2] || null;
   return 'cloud:' + m[1];
 })();
 var linkAsked = false; // you've been asked to log in for it
@@ -2061,7 +2241,32 @@ function openLink() {
   }
   linkToOpen = null;
   if (known) return showOpened(known);
-  ask({ title: 'This list isn’t shared with ' + currentAccount(), text: 'Ask whoever sent the link to share it with this account, or switch to the account they shared it with.', button: 'Switch account' }, function() { $('#account-button').click(); });
+  if (linkKey) return joinWithLink(id, linkKey);
+  notShared();
+}
+
+function notShared(text) {
+  ask({ title: 'This list isn’t shared with ' + currentAccount(), text: text || 'Ask whoever sent the link to share it with this account, or switch to the account they shared it with.', button: 'Switch account' }, function() { $('#account-button').click(); });
+}
+
+// A link anyone can join with, as its owner chose in the share dialog (…_link_access.sql):
+// you join it, as an editor or a viewer, and it's shown and opened, as if it had been
+// shared with you. The link tells nothing of the list until then.
+function joinWithLink(id, key) {
+  var started = session;
+  linkKey = null;
+  shared.joinByLink(id.replace(/^cloud:/, ''), key, function() {
+    if (started !== session) return;
+    linkToOpen = id;
+    startShared(); // which opens it (see openLink)
+  }, function(status) {
+    if (started !== session) return;
+    if (status === 404) return notShared('Its link no longer lets anyone join. Ask whoever sent it for a new link, or to share the list with this account.');
+    if (status === 409) return showMessage('That list has as many people as a list can have, so nobody more can join it.', null, null, 10000);
+    if (status === 429) return showMessage('This account has joined too many lists with links today. Try again tomorrow.', null, null, 10000);
+    if (status === 403) return notShared('Only a Google account can join with a link.');
+    showFailure('Could not open that list.', status);
+  });
 }
 
 function showOpened(list) {
@@ -3334,6 +3539,9 @@ function taskRow(task, card) {
         // A time to be reminded at on that day, in place of the time for all tasks: see taskTimes
         $('<span class="pick time-pick"></span>').append('<button type="button" class="chip pick-time"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 5v3.2l2 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="time-label"></span></button>',
           '<input type="time" class="remind-at" aria-label="Reminder time"/>'),
+        // ...or on a day before it (see setTaskTime)
+        $('<span class="pick day-pick"></span>').append('<span class="chip pick-day" aria-hidden="true"><span class="day-label"></span></span>',
+          $('<select class="remind-day" aria-label="Reminder day"></select>').append($.map(REMIND_DAYS, function(n) { return $('<option></option>').val(n).text(remindDayName(n))[0]; }))),
         '<button type="button" class="chip clear-time" aria-label="Clear reminder time">&times;</button>'),
       // A second date, as in Google Tasks: when it must be done by, while the date above is when you'll do it
       $('<div class="dates deadlines"></div>').append(
@@ -3376,7 +3584,7 @@ function lockRow(row, locked) {
   if (!todo.length || todo[0].arriving) return; // so already, till it's in your Google list
   todo.prop('readOnly', locked);
   row.find('.notes').prop('readOnly', locked);
-  row.find('input[type=checkbox], .due, .deadline, .remind-at, .details button').prop('disabled', locked);
+  row.find('input[type=checkbox], .due, .deadline, .remind-at, .remind-day, .details button').prop('disabled', locked);
 }
 
 // ---- Who did what, in a shared list
@@ -3778,11 +3986,16 @@ function renderMeta(row) {
   // Its own reminder time, where the server keeps those: offered once it has a date and Google has it
   var el = row.children('.todo')[0], minute = values.due && el.id ? taskTimes[el.id] : undefined;
   var timed = minute !== undefined, canTime = !!values.due && !!el.id && timesKnown && !completedAt && el.card && !shared.isCloud(el.card[0].list) && !viewOnly(el.card);
-  if (timed && !completedAt) when += ', ' + timeName(minute);
+  var before = timed ? taskDays[el.id] || 0 : 0; // days before its date
+  if (timed && !completedAt) when += before ? ', reminder ' + remindDayName(before).toLowerCase() + ' at ' + timeName(minute) : ', ' + timeName(minute);
   row.find('.time-pick').toggle(canTime).find('.pick-time').toggleClass('on', timed)
     .attr('aria-label', timed ? 'Reminder at ' + timeName(minute) + ', pick another time' : 'Add a reminder time')
     .find('.time-label').text(timed ? timeName(minute) : 'Add time');
   row.find('.remind-at').val(timed ? ('0' + Math.floor(minute / 60)).slice(-2) + ':' + ('0' + minute % 60).slice(-2) : '');
+  var day = row.find('.remind-day');
+  if (timed && !day.children('option[value="' + before + '"]').length) day.append($('<option></option>').val(before).text(remindDayName(before))); // set elsewhere
+  day.val(String(before));
+  row.find('.day-pick').toggle(canTime && timed).find('.pick-day').toggleClass('on', !!before).find('.day-label').text(remindDayName(before));
   row.find('.clear-time').toggle(canTime && timed);
   row.find('.when').text(when).toggleClass('overdue', !!overdue);
   // Its deadline, if it has one: red once that day has gone
@@ -3846,9 +4059,19 @@ function current(todo) {
 
 // ---- A task's own reminder time: Google's API has no time for a task, so Tab & Tick's
 // server keeps one, to remind you then on the day it's due, in place of the time for
-// all tasks. Only where the account has a session there (the website and the phone apps).
+// all tasks, or on a day before. Only where the account has a session there (the website
+// and the phone apps).
 
 var taskTimes = {}, timesKnown = false; // minutes after midnight by task id; and whether the server's said
+var taskDays = {}; // by task id, how many days before its date, for those reminded of on a day before it
+
+// The days its reminder can be on, as days before its date (…_remind_days_before.sql): on
+// a day before, it's still reminded of on its day with the rest, at the time for all tasks
+var REMIND_DAYS = [0, 1, 2, 7];
+
+function remindDayName(days) {
+  return days === 0 ? 'On the day' : days === 1 ? 'The day before' : days === 7 ? 'A week before' : days + ' days before';
+}
 
 function timeName(minute) {
   return new Date(2000, 0, 1, Math.floor(minute / 60), minute % 60).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -3857,27 +4080,35 @@ function timeName(minute) {
 function loadTaskTimes() {
   if (!shared.inCloud()) return;
   var started = session;
-  shared.taskTimes(function(times) {
+  shared.taskTimes(function(times, days) {
     if (started !== session) return;
     taskTimes = times;
+    taskDays = days || {};
     timesKnown = true;
     $('#cards ul.list li').each(function() { renderMeta($(this)); });
   });
 }
 
-// Sets it (minutes after midnight), or takes it off (null): shown at once, and put back if the server can't keep it
-function setTaskTime(todo, minute) {
-  var el = todo[0], id = el.id, was = taskTimes[id], row = todo.parent();
-  if (!id || was === (minute === null ? undefined : minute) || cantChange(el.card, minute === null)) return;
+// Sets it (minutes after midnight), or takes it off (null); days: how many days before its
+// date (0 on the day), or left out to keep it as it is. Shown at once, and put back if the
+// server can't keep it.
+function setTaskTime(todo, minute, days) {
+  var el = todo[0], id = el.id, was = taskTimes[id], wasDays = taskDays[id] || 0, row = todo.parent();
+  var now = minute === null ? 0 : days === undefined ? wasDays : days;
+  if (!id || (was === (minute === null ? undefined : minute) && now === wasDays) || cantChange(el.card, minute === null)) return;
   if (minute === null) delete taskTimes[id];
   else taskTimes[id] = minute;
+  if (now) taskDays[id] = now;
+  else delete taskDays[id];
   renderMeta(row);
   shared.setTaskTime(el.card[0].list, id, minute, null, function(status) {
     if (was === undefined) delete taskTimes[id];
     else taskTimes[id] = was;
+    if (wasDays) taskDays[id] = wasDays;
+    else delete taskDays[id];
     if ($.contains(document, el)) renderMeta(todo.parent());
     showFailure('Could not save the reminder time.', status);
-  });
+  }, minute === null || days === undefined ? undefined : days);
 }
 
 // A deadline as Google has it, { date: { year, month, day } }, as a day (2026-12-24, or ''); and back
