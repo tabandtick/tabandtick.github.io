@@ -18,7 +18,9 @@
 // sees the list, and has it in their Google Tasks named "… (view only)", but can't change
 // it. Nothing's sent for them here (see viewOnly), and what they change in Google Tasks
 // is put back by the server. The owner can make someone else the owner, and is an editor
-// then (…_make_owner.sql).
+// then (…_make_owner.sql), and can let anyone with the list's link join it, as an editor or
+// a viewer (…_link_access.sql). Anyone in a list can mute its notifications, for themself
+// alone (…_mute_lists.sql).
 
 var shared = (function() {
   var PREFIX = 'cloud:';
@@ -31,6 +33,8 @@ var shared = (function() {
   var linked = {}; // the other way: server list id by Google list id
   var started = false; // whether copies are known yet (until then, as last time)
   var roles = {}; // yours in each list, by server list id: owner, editor or viewer
+  var mutes = null; // the lists you've muted, by server list id, once the server's said (…_mute_lists.sql)
+  var links = {}; // lists anyone can join with their link, by server list id: { role, key } (…_link_access.sql)
 
   var self = {
     inCloud: available,
@@ -61,6 +65,10 @@ var shared = (function() {
     flush: flush,
     check: check,
     link: link,
+    linkAccess: linkAccess,
+    readLinkAccess: readLinkAccess,
+    setLinkAccess: setLinkAccess,
+    joinByLink: joinByLink,
     people: people,
     who: who,
     assign: assign,
@@ -78,6 +86,9 @@ var shared = (function() {
     setRole: setRole,
     makeOwner: makeOwner,
     viewOnly: viewOnly,
+    muted: muted,
+    mutesKnown: function() { return !!mutes; },
+    setMuted: setMuted,
     reset: reset,
     between: between
   };
@@ -110,6 +121,8 @@ var shared = (function() {
     copies = {};
     linked = {};
     roles = {};
+    mutes = null;
+    links = {};
     started = false;
     $.each(poking, function(hub, p) { clearTimeout(p.timer); });
     poking = {};
@@ -155,6 +168,29 @@ var shared = (function() {
     return !!(was && was[2]);
   }
 
+  // Whether you've muted the list's notifications (…_mute_lists.sql): then you aren't told
+  // when you're given a task in it or made its owner, nor reminded on its tasks' days
+  function muted(list) {
+    var hub = hubOf(list);
+    if (!hub) return false;
+    if (mutes) return !!mutes[hub];
+    var was = typeof list === 'string' && cached()[list]; // before the server's said: as last time
+    return !!(was && was[3]);
+  }
+
+  // on: mute it, or unmute it. done() once the server has it.
+  function setMuted(list, on, done, failed) {
+    var hub = hubOf(list);
+    if (!hub || !client()) return later(failed, 401);
+    answer(db.rpc('set_list_muted', { l: hub, muted: !!on }), function() {
+      if (!mutes) mutes = {};
+      if (on) mutes[hub] = true;
+      else delete mutes[hub];
+      relink();
+      if (done) done();
+    }, failed);
+  }
+
   // Yours in a list, as the server now says: the list is shown again if that's changed.
   // Whoever's role is owner is the list's owner (make_owner changes both at once).
   function setMyRole(hub, role) {
@@ -194,7 +230,7 @@ var shared = (function() {
     $.each(copies, function(hub, c) {
       if (!c.wanted || !c.tasklist) return;
       linked[c.tasklist] = hub;
-      keep[c.tasklist] = [hub, !!(known[hub] && known[hub].list.owned), roles[hub] === 'viewer'];
+      keep[c.tasklist] = [hub, !!(known[hub] && known[hub].list.owned), roles[hub] === 'viewer', !!(mutes && mutes[hub])];
     });
     try { localStorage.setItem(cacheKey(), JSON.stringify(keep)); } catch (e) { /* storage is blocked */ }
   }
@@ -457,9 +493,13 @@ var shared = (function() {
       answer(db.rpc('join_lists'), next, next);
     });
     function next() {
-      var left = 3, rows = null, mine = null, places = null;
+      var left = 4, rows = null, mine = null, places = null, quiet = null;
       function both() {
         if (--left) return;
+        if (quiet) {
+          mutes = {};
+          $.each(quiet, function(i, m) { mutes[m.list_id] = true; });
+        }
         if (places) $.each(places, function(i, m) { setMyRole(m.list_id, m.role); });
         if (rows) {
           var seen = {};
@@ -471,10 +511,12 @@ var shared = (function() {
         if (done) done();
         makeMissing();
         follow();
+        readLinks();
       }
       answer(db.from('lists').select('id,title,owner').order('created_at'), function(r) { rows = r || []; both(); }, both);
       answer(db.from('google_copies').select('list_id,tasklist,wanted,state').eq('user_id', me), function(r) { mine = r || []; both(); }, both);
       answer(db.from('list_members').select('list_id,role').eq('user_id', me), function(r) { places = r || []; both(); }, both);
+      answer(db.from('list_mutes').select('list_id'), function(r) { quiet = r || []; both(); }, both);
     }
   }
 
@@ -1219,12 +1261,61 @@ var shared = (function() {
 
   // tabandtick.com/join/#list=<id>: it opens the iPhone or Android app if it's there
   // (see .well-known), and otherwise goes on to the site, at /#list=<id>
+  // The list's link: with its key, when anyone with the link can join (see linkAccess)
   function link(listId) {
     var site = location.protocol === 'chrome-extension:' ? 'https://tabandtick.com/' : location.origin + location.pathname.replace(/[^/]*$/, '');
-    return site + 'join/#list=' + encodeURIComponent(hubOf(listId) || '');
+    var hub = hubOf(listId) || '', open = links[hub];
+    return site + 'join/#list=' + encodeURIComponent(hub) + (open ? '&key=' + encodeURIComponent(open.key) : '');
   }
 
-  // Who's in the list: done([{ id, user, name, email, role, type, photo, pending }]), role
+  // Which of your lists anyone can join with their link
+  function readLinks() {
+    answer(db.from('list_links').select('list_id,role,key'), function(r) {
+      links = {};
+      $.each(r || [], function(i, k) { links[k.list_id] = { role: k.role, key: k.key }; });
+    });
+  }
+
+  // Whether anyone with the list's link can join it, as Google Docs' General access:
+  // { role: editor or viewer, key }, or null when only the people added can (Restricted)
+  function linkAccess(listId) {
+    return links[hubOf(listId)] || null;
+  }
+
+  // Asks the server again, as it may have been changed on another device: done(linkAccess)
+  function readLinkAccess(listId, done, failed) {
+    var hub = hubOf(listId);
+    if (!hub || !client()) return later(failed, 401);
+    answer(db.from('list_links').select('role,key').eq('list_id', hub), function(rows) {
+      if (rows && rows[0]) links[hub] = { role: rows[0].role, key: rows[0].key };
+      else delete links[hub];
+      done(links[hub] || null);
+    }, failed);
+  }
+
+  // The owner lets anyone with the link join, as an editor or a viewer (role), or only the
+  // people added (null). Turned on again, it's a new link. done(linkAccess)
+  function setLinkAccess(listId, role, done, failed) {
+    var hub = hubOf(listId);
+    if (!hub || !client()) return later(failed, 401);
+    answer(db.rpc('set_link_access', { l: hub, role: role || null }), function(key) {
+      if (role && key) links[hub] = { role: role, key: key };
+      else delete links[hub];
+      done(links[hub] || null);
+    }, failed);
+  }
+
+  // Joins the list with its link's key: done(your role in it). failed(404) when the link
+  // doesn't let anyone join (turned off, or changed), 403 without a Google sign-in, 409 when
+  // the list is full, 429 after joining too many lists with links today.
+  function joinByLink(hub, key, done, failed) {
+    if (!client()) return later(failed, 401);
+    whoAmI(function() {
+      answer(db.rpc('join_by_link', { l: hub, key: key }), done, failed);
+    });
+  }
+
+  // Who's in the list: done([{ id, user, name, email, role, type, photo, pending, viaLink }]), role
   // being owner, writer (an editor) or reader (a viewer), as Google Drive has them.
   // Kept, to say who changed what: see who().
   function people(listId, done, failed) {
@@ -1233,7 +1324,7 @@ var shared = (function() {
     var f = entry(hub);
     answer(db.rpc('list_people', { l: f.id }), function(rows) {
       var all = $.map(rows || [], function(p) {
-        return { id: p.email, user: p.user_id || '', name: p.name || '', email: p.email, role: p.role === 'owner' ? 'owner' : p.role === 'viewer' ? 'reader' : 'writer', type: 'user', photo: p.photo || '', pending: !p.joined };
+        return { id: p.email, user: p.user_id || '', name: p.name || '', email: p.email, role: p.role === 'owner' ? 'owner' : p.role === 'viewer' ? 'reader' : 'writer', type: 'user', photo: p.photo || '', pending: !p.joined, viaLink: !!p.via_link };
       });
       f.people = {};
       $.each(all, function(i, p) { if (p.user) f.people[p.user] = p; });
@@ -1360,20 +1451,27 @@ var shared = (function() {
 
   // ---- A task's own reminder time (see …_task_reminders.sql)
 
-  // done({ <task id>: minutes after midnight })
+  // done({ <task id>: minutes after midnight }, { <task id>: days before its date, for those
+  // reminded of on a day before it (…_remind_days_before.sql) })
   function taskTimes(done, failed) {
     if (!client()) return later(failed, 401);
-    answerAll('task', function() { return db.from('task_reminders').select('task,at_minute', { count: 'exact' }); }, function(rows) {
-      var times = {};
-      $.each(rows, function(i, row) { times[row.task] = row.at_minute; });
-      done(times);
+    answerAll('task', function() { return db.from('task_reminders').select('task,at_minute,days_before', { count: 'exact' }); }, function(rows) {
+      var times = {}, days = {};
+      $.each(rows, function(i, row) {
+        times[row.task] = row.at_minute;
+        if (row.days_before) days[row.task] = row.days_before;
+      });
+      done(times, days);
     }, failed);
   }
 
-  // minute: after midnight, or null to take the time off
-  function setTaskTime(tasklist, task, minute, done, failed) {
+  // minute: after midnight, or null to take the time off. days: how many days before the
+  // task's date to remind of it (0 on the day), or undefined to keep it as it is.
+  function setTaskTime(tasklist, task, minute, done, failed, days) {
     if (!client()) return later(failed, 401);
-    answer(db.rpc('set_task_reminder', { tasklist: tasklist, task: task, at_minute: minute }), done, failed);
+    var args = { tasklist: tasklist, task: task, at_minute: minute };
+    if (days !== undefined && minute !== null) args.days_before = days;
+    answer(db.rpc('set_task_reminder', args), done, failed);
   }
 
   // Adds their email, as an editor or a viewer. They see the list when they next open
