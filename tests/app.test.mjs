@@ -638,10 +638,10 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   const time = () => js(`(function() { var r = $(${bravo}); return [r.find('.time-pick').is(':visible'), r.find('.time-label').text(), r.find('.clear-time').is(':visible'), r.find('.when').text()]; })()`);
   const day = await js(`dayName('2027-03-02')`), three = await js('timeName(905)');
   check('without a session on the server, no time is offered', (await time())[0], false);
-  await js(`window.timesSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
+  await js(`window.timesSent = []; window.daysSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
     shared.inCloud = function() { return true; };
     shared.taskTimes = function(done) { setTimeout(function() { done({}); }, 0); };
-    shared.setTaskTime = function(list, task, minute, done, failed) { timesSent.push(minute); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
+    shared.setTaskTime = function(list, task, minute, done, failed, days) { timesSent.push(minute); daysSent.push(days); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
     if (!$(${bravo}).children('.todo').attr('id')) $(${bravo}).children('.todo').attr('id', 'bravo-id');
     loadTaskTimes(); true`);
   await wait(100);
@@ -649,6 +649,27 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
   await wait(100);
   check('choosing one shows it on its chip and after the date, and keeps it on the server', [await time(), await js('timesSent')], [[true, three, true, day + ', ' + three], [905]]);
+  // ...on a day before the date, as the day before at 15:05 (…_remind_days_before.sql)
+  const remindDay = () => js(`(function() { var r = $(${bravo}); return [r.find('.day-pick').is(':visible'), r.find('.day-label').text(), r.find('.pick-day').hasClass('on'), r.find('.remind-day').val()]; })()`);
+  check('with a time, its day is offered beside it: on the day, to start', await remindDay(), [true, 'On the day', false, '0']);
+  check('...as the day before, two days before or a week before', await js(`$(${bravo}).find('.remind-day option').map(function() { return $(this).text(); }).get()`),
+    ['On the day', 'The day before', '2 days before', 'A week before']);
+  await js(`$(${bravo}).find('.remind-day').val('1').trigger('change'); true`);
+  await wait(100);
+  check('choosing the day before shows it, and after the date, and keeps it on the server with the time',
+    [await remindDay(), (await time())[3], (await js('timesSent')).slice(-1)[0], (await js('daysSent')).slice(-1)[0]], [[true, 'The day before', true, '1'], day + ', reminder the day before at ' + three, 905, 1]);
+  const four = await js('timeName(960)');
+  await js(`$(${bravo}).find('.remind-at').val('16:00').trigger('change'); true`);
+  await wait(100);
+  check('changing the time keeps the day', [await remindDay(), (await time())[3], (await js('daysSent')).slice(-1)[0]], [[true, 'The day before', true, '1'], day + ', reminder the day before at ' + four, null]); // left out: kept as it is
+  await js(`window.noTimes = true; $(${bravo}).find('.remind-day').val('7').trigger('change'); true`);
+  await wait(100);
+  check('a day the server couldn’t keep goes back to what it was, saying so', [await remindDay(), await js(`$('#message span').text().slice(0, 36)`)], [[true, 'The day before', true, '1'], 'Could not save the reminder time.']);
+  await js(`window.noTimes = false; hideMessage(); $(${bravo}).find('.remind-day').val('0').trigger('change'); true`);
+  await wait(100);
+  check('...and on the day again, it’s as before', [await remindDay(), (await time())[3], (await js('daysSent')).slice(-1)[0]], [[true, 'On the day', false, '0'], day + ', ' + four, 0]);
+  await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
+  await wait(100);
   await js(`window.noTimes = true; $(${bravo}).find('.remind-at').val('08:00').trigger('change'); true`);
   await wait(100);
   check('one the server couldn’t keep goes back to what it was, saying so', [await time(), await js(`$('#message span').text().slice(0, 36)`)], [[true, three, true, day + ', ' + three], 'Could not save the reminder time.']);
@@ -656,6 +677,7 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   await click(...(await box(`$(${bravo}).find('.clear-time')[0]`)).slice(0, 2));
   await wait(100);
   check('its cross takes it off, and the details stay', [await time(), (await js('timesSent')).pop(), await shown(`$(${bravo}).children('.details')`)], [[true, 'Add time', false, day], null, true]);
+  check('...and its day with it', (await remindDay())[0], false);
   await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); $(${bravo}).find('.due').val('').trigger('change'); true`);
   await wait(100);
   check('clearing the date takes the time off too, and stops offering one', [(await time())[0], (await js('timesSent')).pop()], [false, null]);
@@ -1731,6 +1753,67 @@ check('a date typed, and the task then indented: it’s read as you leave it', [
 await js(`hideMessage(); true`);
 await wait(1000); // saved
 
+// ---- A time typed with it, or alone, is its reminder time, where one can be kept
+check('times typed at the end of a title, with a date, or alone (today, or tomorrow once it’s gone), are read; numbers that aren’t times aren’t', await js(`(function() {
+  var now = new Date(2026, 11, 29, 10, 0); // Tuesday 29 December, 10am
+  return ['Dentist tomorrow 5pm', 'Dentist tomorrow at 5pm', 'Dentist 5pm tomorrow', 'Call Mum fri at 5:30pm', 'Call 5 p.m.', 'Wake 7am',
+    'Train 17:30', 'Train 09:05 tomorrow', 'Call at 9:30', 'Lunch at noon', 'Lunch midday', 'Party at midnight', 'Meet at 9', 'Meet at 3', 'Meet 12/5 at 9',
+    // not times: numbers, a verse, a time that isn't one, a time alone with no task, and a repeat, which can't be set here
+    'Buy 2 apples', 'Room 101', 'Platform 9', 'Train 9:30', 'John 3:16', 'Gym at 25', 'Call 13pm', '5pm', 'Bins every monday at 7pm', 'Gym each day 7pm',
+    // a date without a time is left to typedDate
+    'Pay rent fri', 'Room 101 tomorrow'].map(function(t) { var f = typedTime(t, now); return f ? f.title + ' | ' + f.due + ' ' + timeName(f.minute) : '-'; });
+})()`), await js(`(function() {
+  var t = function(h, m) { return timeName(h * 60 + (m || 0)); };
+  return ['Dentist | 2026-12-30 ' + t(17), 'Dentist | 2026-12-30 ' + t(17), 'Dentist | 2026-12-30 ' + t(17), 'Call Mum | 2027-01-01 ' + t(17, 30), 'Call | 2026-12-29 ' + t(17), 'Wake | 2026-12-30 ' + t(7),
+    'Train | 2026-12-29 ' + t(17, 30), 'Train | 2026-12-30 ' + t(9, 5), 'Call | 2026-12-30 ' + t(9, 30), 'Lunch | 2026-12-29 ' + t(12), 'Lunch | 2026-12-29 ' + t(12), 'Party | 2026-12-30 ' + t(0), 'Meet | 2026-12-30 ' + t(9), 'Meet | 2026-12-29 ' + t(15), 'Meet | 2027-05-12 ' + t(9),
+    '-', '-', '-', '-', '-', '-', '-', '-', '-', '-',
+    '-', '-'];
+})()`));
+check('...and the title of a repeat keeps its time and days', await js(`[typedTime('Bins every monday at 7pm'), typedDate('Bins every monday'), typedDate('Bins every monday at 7pm')]`), [null, null, null]);
+{
+  await reset([{ id: 't1', title: 'One', position: '1' }]);
+  await js(`focusRow('One')`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Dentist tomorrow 5pm' });
+  await key('Enter');
+  await wait(100);
+  const timed = () => js(`(function() { var r = $('.claire li').filter(function() { return /^Dentist/.test($(this).children('.todo').val()); }), id = r.children('.todo').attr('id');
+    return [r.children('.todo').val(), r.find('.due').val(), taskTimes[id] === undefined ? '' : taskTimes[id]]; })()`);
+  check('without a session on Tab & Tick’s server, where a time is kept, a time typed stays in the title', [await timed(), await js(`$('#message').is(':visible')`)],
+    [['Dentist tomorrow 5pm', '', ''], false]);
+  await js(`hideMessage(); window.timesSent = []; window.realInCloud3 = shared.inCloud; window.realSetTime3 = shared.setTaskTime;
+    shared.inCloud = function() { return true; }; timesKnown = true; taskTimes = {};
+    shared.setTaskTime = function(list, task, minute, done, failed) { timesSent.push(task + ' ' + minute); setTimeout(function() { if (done) done(); }, 0); };
+    true`);
+  await wait(500);
+  await reset([{ id: 't1', title: 'One', position: '1' }]);
+  await js(`focusRow('One')`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Dentist tomorrow 5pm' });
+  await key('Enter');
+  await wait(100);
+  const five = await js('timeName(1020)');
+  check('with one, “Dentist tomorrow 5pm” is Dentist, tomorrow, at 5pm, saying so', [(await timed()).slice(0, 2), await js(`$('#message span').text()`)],
+    [['Dentist', await js('dayFrom(1)')], 'Due Tomorrow, ' + five + '.']);
+  await wait(500); // Google's made it
+  const id = await js(`$(${rowOf('Dentist')}).children('.todo').attr('id')`);
+  check('...and once Google’s made it, its time is kept on the server, and shown', [await timed(), await js('timesSent'), await js(`$(${rowOf('Dentist')}).find('.when').text()`)],
+    [['Dentist', await js('dayFrom(1)'), 1020], [id + ' 1020'], 'Tomorrow, ' + five]);
+  await js(`$('#message button').click(); true`);
+  await wait(100);
+  check('...and Undo puts the title back, and takes the date and time off', [await js(`(function() { var r = $(${rowOf('Dentist tomorrow 5pm')}); return [r.length, r.find('.due').val(), taskTimes[r.children('.todo').attr('id')]]; })()`), await js('timesSent.slice(-1)')],
+    [[1, '', undefined], [id + ' null']]);
+  check('...and in a list shared on Tab & Tick’s server, which has no reminder times, a time typed stays in the title, as now', await js(`(function() {
+    var real = shared.isCloud, el = $(${rowOf('Dentist tomorrow 5pm')}).children('.todo')[0], here = timeCanBeKept(el);
+    shared.isCloud = function() { return true; };
+    var there = timeCanBeKept(el);
+    shared.isCloud = real;
+    return [here, there];
+  })()`), [true, false]);
+  await js(`shared.inCloud = realInCloud3; shared.setTaskTime = realSetTime3; timesKnown = false; taskTimes = {}; hideMessage(); true`);
+  await wait(1000); // saved
+}
+
 // ---- Closing the tab just after adding a task and a subtask of it
 await reset([{ id: 'f1', title: 'One', position: '1' }]);
 await js(`focusRow('One'); window.answeringSend = send; send = function() {}; true`); // Google's not answered yet
@@ -2569,7 +2652,9 @@ check('...and at the last list, to nothing: not New list', await onTab(), ['L2',
 await swipeAcross(200);
 check('swiping right goes back', await onTab(), ['L1', 'L1']);
 await swipeAcross(200);
-check('...and at the first list, to nothing', await onTab(), ['L1', 'L1']);
+check('...and from the first list, to Today, the first page', await js(`[todayView(), $('#list-tabs .tab.on').hasClass('today-tab'), $('#list-tabs .tab').first().hasClass('today-tab')]`), [true, true, true]);
+await js(`chooseTab('L1'); window.scrollTo(0, 0); true`);
+await wait(100);
 await swipeAcross(-80, 200);
 check('a mostly up-and-down move stays on the list', await onTab(), ['L1', 'L1']);
 await swipeAcross(-80, 0, { pause: 200 });
@@ -2662,11 +2747,13 @@ await js(`window.titlesWere = [findList('L1').title, findList('L2').title]; find
   check('(the next tab goes past the end of the tabs, as they start)', before, [true, 0]);
   check('...swiping to it, the tabs scroll along under the line, which stays in sight, from the finger moving to it settling', [inSight(there.moved), there.moved[2] > 0,
     there.frames.length > 3 && [there.letGo, ...there.frames].every(inSight), inSight(there.settled), await onTab()], [true, true, true, true, ['L2', 'L2']]);
-  check('...the tabs don’t move along as it’s let go, though the counts change', there.letGo[3] - there.moved[3], 0);
+  // (to within a pixel: where a tab starts half a pixel along, as one after Today can, the tabs
+  // scrolled a fraction of one round it either way)
+  check('...the tabs don’t move along as it’s let go, though the counts change', Math.abs(there.letGo[3] - there.moved[3]) <= 1 || there.letGo[3] - there.moved[3], true);
   check('...and it ends with its tab in the middle: nothing moves once it’s chosen', [await middle(), stillAtEnd(there, 2) || there], [true, true]);
   const back = await swipeFrames(240, look);
-  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), back.letGo[3] - back.moved[3], await onTab(), await middle(),
-    stillAtEnd(back, 2) || back], [true, 0, ['L1', 'L1'], true, true]);
+  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), Math.abs(back.letGo[3] - back.moved[3]) <= 1, await onTab(), await middle(),
+    stillAtEnd(back, 2) || back], [true, true, ['L1', 'L1'], true, true]);
   // A tab wider than the tabs: they go to its start, as when it's chosen (see scrollToTab)
   await js(`findList('L2').title = 'Presents to wrap before Christmas, and the cards to write for everyone'; chooseTab('L1'); $('#list-tabs')[0].scrollLeft = 0; true`);
   const wideFirst = await js(`tabOf('L2')[0].getBoundingClientRect().width > $('#list-tabs')[0].getBoundingClientRect().width`);
@@ -2746,7 +2833,8 @@ await js(`window.wasShared = { isShared: shared.isShared, who: shared.who, peopl
   chooseTab('L1'); true`);
 const who = () => js(`cardFor('L2').find('.claire > li').map(function() { return $(this).children('.todo').val() + ':' + $(this).find('.who > span:not(.face)').text(); }).get()`); // the name, not the face's letter
 check('in a shared list, who a task is for shows under it: their name, or You', await who(), ['Pears:Sam', 'Plums:You', 'Figs:']);
-check('...and on a phone, Assigned to me is the first tab, saying how many are yours', await js(`$('#list-tabs .tab').first().text()`), 'Assigned to me1, 1 open');
+check('...and on a phone, Assigned to me is a tab before the lists, after Today, saying how many are yours', await js(`[$('#list-tabs .assigned-tab').text(), $('#list-tabs .assigned-tab').prev().hasClass('today-tab'), $('#list-tabs .assigned-tab').next().attr('data-list')]`),
+  ['Assigned to me1, 1 open', true, 'L1']);
 await js(`$('#p3').parent().find('.pick-person').click(); true`);
 await wait(50);
 check('Assign lists the people who’ve joined the list', await js(`[$('#p3').parent().find('.assign').hasClass('menu-open'), $('#p3').parent().find('.pick-person').attr('aria-expanded'),
@@ -2767,7 +2855,7 @@ await js(`assignFails = 409; hideMessage(); assignTask($('#p3'), 'me'); true`);
 await wait(50);
 check('...and a task the server doesn’t know yet waits', [(await who())[2], await js(`$('#message span').text()`)], ['Figs:', 'Could not assign it yet. Try again in a moment.']);
 await js(`assignFails = 0; hideMessage(); showAssignee('L2', 'p1', 'me'); true`);
-check('someone else gives you one: shown at once, and counted', [(await who())[0], await js(`$('#list-tabs .tab').first().find('.tab-count').text()`)], ['Pears:You', '2, 2 open']);
+check('someone else gives you one: shown at once, and counted', [(await who())[0], await js(`$('#list-tabs .assigned-tab').find('.tab-count').text()`)], ['Pears:You', '2, 2 open']);
 await js(`$('#list-tabs .assigned-tab').click(); true`);
 await wait(100);
 const view = () => js(`[$('body').hasClass('assigned-view'), $('#cards .card:visible').map(function() { return this.list; }).get(), $('#cards .claire > li:visible .todo').map(function() { return this.value; }).get(), $('#list-tabs .tab.on').text()]`);
@@ -2800,7 +2888,9 @@ check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFo
   check('...and the counts are as when it’s chosen: Assigned to me’s goes, the list left gets one', await js(`$('#list-tabs .tab').filter('.assigned-tab, [data-list]').map(function() { var c = $(this).find('.tab-count'); return c.is(':visible') ? c.children().first().text() : '-'; }).get()`),
     ['-', ...await js(`[findList('L1').count, findList('L2').count].map(function(n) { return n ? String(n) : '-'; })`)]);
   await swipeAcross(200);
-  check('...and before it, there’s nothing', (await view())[0], true);
+  check('...and before it, Today', [await js('todayView()'), await js(`$('#list-tabs .tab.on').hasClass('today-tab')`)], [true, true]);
+  await js(`viewAssigned(true); true`);
+  await wait(100);
   const outOf = await swipeAcross(-200, 0, { during: `[${copied}, tabOf('L1').hasClass('coming')]` });
   check('from Assigned to me, swiping left goes to the first list, which comes in as it will be', [outOf, await view()],
     [[[l1[1], [l1[0]], tasksThen], true], [false, ['L1'], l1[1], l1[0]]]);
@@ -3049,6 +3139,131 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
 }
 await js(`cardFor('L2').find('.claire').empty().append(keptL2); delete findList('L2').shared; Object.assign(shared, wasShared); assignedView(false); showTabs(); refreshRows(); true`);
 check('with no shared list, there’s no Assigned to me', await js(`[$('#assigned-view').is(':visible'), $('#list-tabs .assigned-tab').length]`), [false, 0]);
+
+// ---- Today: every list's tasks with a date that aren't done, each under its list's name,
+// under Overdue, Today, Tomorrow and Later. On a phone the first tab; on a computer, above
+// the lists (see todayPage).
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await wait(300);
+  await js(`window.keptToday = [cardFor('L1').find('.claire').children().detach(), cardFor('L2').find('.claire').children().detach()];
+    [['Rent', 't1', -2], ['Milk', 't2', null], ['Party', 't3', null], ['Cake', 't4', 1, 't3'], ['Trip', 't5', 9]].forEach(function(t, i) {
+      cardFor('L1').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', position: String(i), parent: t[3], due: t[2] === null ? undefined : dayFrom(t[2]) + 'T00:00:00.000Z' }, cardFor('L1')));
+    });
+    [['Pay', 't6', 0], ['Plan', 't7', null]].forEach(function(t, i) {
+      cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', position: String(i), due: t[2] === null ? undefined : dayFrom(t[2]) + 'T00:00:00.000Z' }, cardFor('L2')));
+    });
+    cardFor('L1').find('.done-list').append(taskRow({ id: 't8', title: 'Bins', status: 'completed', due: dayFrom(0) + 'T00:00:00.000Z', completed: new Date().toISOString() }, cardFor('L1')));
+    setServer([{ id: 't1' }, { id: 't2' }, { id: 't3' }, { id: 't4', parent: 't3' }, { id: 't5' }, { id: 't6' }, { id: 't7' }]);
+    chooseTab('L1'); refreshRows(); window.scrollTo(0, 0); true`);
+  // Each card shown, with its tasks as they're seen, top to bottom, and the headings over them
+  const seen = (root = 'document') => js(`$(${root}).find('#cards .card').filter(function() { return this.getClientRects().length; }).map(function() {
+    var rows = $(this).find('.claire > li').filter(function() { return this.getClientRects().length; }).get().sort(function(a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+    return this.list + ': ' + rows.map(function(li) { var h = getComputedStyle(li, '::before').content.replace(/^"|"$/g, ''); return (h && h !== 'none' ? '[' + h + '] ' : '') + ($(li).hasClass('subtask') ? '-' : '') + $(li).children('.todo').val(); }).join(' ');
+  }).get()`);
+  const all = ['L1: [Overdue] Rent [Tomorrow] Party -Cake [Later] Trip', 'L2: [Today] Pay'];
+  check('on a phone, Today is the first tab, saying how many are due today or before', await js(`$('#list-tabs .tab').first().text()`), 'Today2, 2 open');
+  await tap(...(await box(`$('#list-tabs .today-tab')[0]`)).slice(0, 2));
+  await wait(200);
+  check('Today shows every list’s tasks with a date, under its list’s name, by date under Overdue, Today, Tomorrow and Later; a task over a subtask with one; none done',
+    [await seen(), await js(`[$('body').hasClass('today-view'), $('#list-tabs .tab.on').text(), localStorage.getItem('tabandtick-view')]`)], [all, [true, 'Today', 'today']]);
+  check('...without adding or Completed', await js(`[cardFor('L1').find('.new-task').is(':visible'), cardFor('L1').find('.done').is(':visible'), $('#fab').is(':visible')]`), [false, false, false]);
+  check('...and the tasks stay in their lists’ order meanwhile, so nothing moves back on leaving', await js(`cardFor('L1').find('.claire > li > .todo').map(function() { return this.value; }).get()`),
+    ['Rent', 'Milk', 'Party', 'Cake', 'Trip']);
+  await js(`focusRow('Rent')`);
+  await key('ArrowDown');
+  check('the keys go from task to task as they’re seen', await js('document.activeElement.value'), 'Party');
+  await key('ArrowUp');
+  check('...both ways', await js('document.activeElement.value'), 'Rent');
+  await js(`document.activeElement.blur(); true`);
+  await wait(50);
+  check('Do today is in a task’s menu, but not one already due today', await js(`[$(${rowOf('Trip')}).find('[data-move=today]').css('display') !== 'none', $(${rowOf('Pay')}).find('[data-move=today]').css('display'), $(${rowOf('Trip')}).find('[data-move=today]').text()]`),
+    [true, 'none', 'Do today']);
+  await js(`$(${rowOf('Trip')}).find('[data-move=today]').click(); true`);
+  await wait(50);
+  check('...where it makes it due today, saying so, and Today puts it there', [await js(`$(${rowOf('Trip')}).find('.due').val()`), await js(`$('#message span').text()`), await seen()],
+    [await js('dayFrom(0)'), 'Due Today.', ['L1: [Overdue] Rent [Today] Trip [Tomorrow] Party -Cake', 'L2: [Today] Pay']]);
+  await js(`$('#message button').click(); true`);
+  await wait(50);
+  check('...and Undo puts its date back', [await js(`$(${rowOf('Trip')}).find('.due').val()`), await seen()], [await js('dayFrom(9)'), all]);
+  // A date changed in Today: it stays put until it's left, as in a list sorted by date
+  await js(`focusRow('Pay'); $(${rowOf('Pay')}).find('.due').val(dayFrom(3)).trigger('change'); refreshRows(); true`);
+  check('a date changed there leaves the task where it is until it’s left', (await seen())[1], 'L2: [Today] Pay');
+  await js(`document.activeElement.blur(); true`);
+  await wait(100);
+  check('...and then it goes where it belongs', (await seen())[1], 'L2: [Later] Pay');
+  await js(`$(${rowOf('Pay')}).find('.due').val(dayFrom(0)).trigger('change'); refreshRows(); true`);
+  await wait(50);
+  // A task made in Today, with Enter: due today, under the one it was made after until it's left
+  await js(`focusRow('Rent')`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Gas' });
+  check('Enter there makes a task due today, under the one it was made after while it’s written', [(await seen())[0], await js(`$(document.activeElement).parent().find('.due').val()`)],
+    ['L1: [Overdue] Rent Gas [Tomorrow] Party -Cake [Later] Trip', await js('dayFrom(0)')]);
+  await js(`document.activeElement.blur(); true`);
+  await wait(700); // Google's made it
+  check('...and once it’s left, it goes under Today', [(await seen())[0], await js(`!!$(${rowOf('Gas')}).children('.todo').attr('id')`)], ['L1: [Overdue] Rent [Today] Gas [Tomorrow] Party -Cake [Later] Trip', true]);
+  check('...and it’s counted', await js('todayOpen'), 3);
+  // Tapped, a task opens on its page, as in a list, where its menu has Do today
+  await js(`window.scrollTo(0, 0); true`);
+  const [tx, ty] = await box(`$(${rowOf('Trip')}).children('.todo')[0]`);
+  await tap(tx, ty);
+  await wait(400);
+  check('tapping a task there opens its page', await js(`[taskPage.shown(), $('li.on-page > .todo').val()]`), [true, 'Trip']);
+  await tap(...(await box(`$('li.on-page > .more')[0]`)).slice(0, 2));
+  await wait(200);
+  check('...whose menu has Do today', await js(`$('li.on-page > .menu [data-move=today]').is(':visible')`), true);
+  await tap(...(await box(`$('li.on-page > .menu [data-move=today]')[0]`)).slice(0, 2));
+  await wait(200);
+  check('...which makes it due today there too', [await js(`$('li.on-page .due').val()`), await js(`$('li.on-page .when').text()`)], [await js('dayFrom(0)'), 'Today']);
+  await js(`taskPage.back(); true`);
+  await wait(400);
+  check('...and back in Today, it’s under Today', (await seen())[0], 'L1: [Overdue] Rent [Today] Gas Trip [Tomorrow] Party -Cake');
+  await js(`$(${rowOf('Trip')}).find('.due').val(dayFrom(9)).trigger('change'); hideMessage(); refreshRows(); true`);
+  await wait(50);
+  // Swiping: Today is the first page; while it comes in, a copy shows it as it will be
+  await js(`chooseTab('L1'); window.scrollTo(0, 0); true`);
+  await wait(100);
+  const copy = `(function() {
+    var page = $('#cards .page-copy')[0], root = page && page.shadowRoot;
+    if (!root) return 'no copy';
+    return $(root).find('.card').filter(function() { return this.getClientRects().length; }).map(function() {
+      var rows = $(this).find('.claire > li').filter(function() { return this.getClientRects().length; }).get().sort(function(a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+      return rows.map(function(li) { var h = getComputedStyle(li, '::before').content.replace(/^"|"$/g, ''); return (h && h !== 'none' ? '[' + h + '] ' : '') + $(li).children('.todo').val(); }).join(' ');
+    }).get();
+  })()`;
+  const into = await swipeAcross(200, 0, { during: copy });
+  check('from the first list, swiping right goes to Today, which comes in as it will be', [into, await js('todayView()'), await js(`$('#announce').text()`)],
+    [['[Overdue] Rent [Today] Gas [Tomorrow] Party Cake [Later] Trip', '[Today] Pay'], true, 'Today']);
+  const back = await swipeAcross(-200, 0, { during: copy });
+  check('...and from it, swiping left goes to the first list, in its own order', [back, await onTab(), await seen()],
+    [['Rent Gas Milk Party Cake Trip'], ['L1', 'L1'], ['L1: Rent Gas Milk Party -Cake Trip']]);
+  check('...with nothing left of Today’s order or headings', await js(`$('#cards .claire > li').filter(function() { return this.style.order || this.hasAttribute('data-today'); }).length`), 0);
+  // On a computer: above the lists, with how many
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(100);
+  check('on a computer, Today is above the lists, with how many', await js(`[$('#today-view').is(':visible'), $('#today-view').text(), $('#today-view').next().is('#assigned-view')]`), [true, 'Today3, 3 due', true]);
+  await js(`$('#today-view').click(); true`);
+  await wait(100);
+  check('...and clicked, shows Today', [await seen(), await js(`$('#today-view').attr('aria-pressed')`)], [['L1: [Overdue] Rent [Today] Gas [Tomorrow] Party -Cake [Later] Trip', 'L2: [Today] Pay'], 'true']);
+  await js(`$(${rowOf('Gas')}).find('[data-move=up]').click(); true`);
+  check('...where tasks can’t be moved, saying why', await js(`$('#message span').text()`), 'Leave Today to move or indent tasks.');
+  check('...and with no task with a date, it says so', await js(`(function() {
+    var a = cardFor('L1').find('.claire').children().detach(), b = cardFor('L2').find('.claire').children().detach(), was = tasksLoaded;
+    tasksLoaded = true;
+    var none = todayPage().none;
+    tasksLoaded = was;
+    cardFor('L1').find('.claire').append(a); cardFor('L2').find('.claire').append(b);
+    return none;
+  })()`), 'No tasks have a date. Give one a date, in any list, and it’s here.');
+  await js(`$('#today-view').click(); true`);
+  check('...until it’s clicked again', [await js(`$('body').hasClass('today-view')`), await js(`localStorage.getItem('tabandtick-view')`)], [false, '']);
+  await wait(300); // saved
+  await js(`hideMessage(); cardFor('L1').find('.claire').empty(); cardFor('L2').find('.claire').empty(); $('#t8').parent().remove();
+    cardFor('L1').find('.claire').append(keptToday[0]); cardFor('L2').find('.claire').append(keptToday[1]); chooseTab('L1'); refreshRows(); true`);
+}
 check('swiping between lists: no page errors', pageErrors, []);
 
 // ---- On a phone, a tapped task opens on a page of its own, as in Google Tasks' app, and the
@@ -3208,7 +3423,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   await begin();
   await tap(...await at('Bravo'));
   await press('.on-page > .more');
-  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Make subtask', 'Delete']);
+  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Do today', 'Make subtask', 'Delete']);
   await press('.on-page [data-move=delete]');
   check('Delete goes back to the list, with no keyboard', [await pageNow(), (await s()).order, await js(`$('#message').text()`)], [['', 'BODY', 0], 'Alpha Charlie', 'Task and 2 subtasks deleted. Undo']);
   await js(`undoRemoval(); true`);
@@ -3483,7 +3698,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('sorting by date: overdue first, then by day, no date last, each with its subtasks', [await order(), await ticked()],
     ['Cherry -Zebra sub date 10 date 9 Banana apple', 'Date']);
   check('...with a heading over each day, overdue ones under Past', await groups(),
-    ['Past: Cherry', 'Today: date 10', (await js(`groupName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']);
+    ['Past: Cherry', 'Today: date 10', (await js(`groupName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']); // written out in another year, as at the end of December
   check('...and only an overdue task’s date shown under it, as the heading says it', await js(`cardFor('${list}').find('.claire .meta:visible').map(function() { return $(this).text(); }).get()`),
     [await js(`'Overdue: ' + dayName('${dayIso(-3).slice(0, 10)}')`)]);
   check('a date in another year is written out, as Google Tasks does', await js(`groupName((new Date().getFullYear() + 1) + '-01-01')`),
@@ -3931,7 +4146,7 @@ check('...which opens the lists, under the tabs', await js(`[$('#side').is(':vis
 await click(...(await box(`$('#lists input')[0]`)).slice(0, 2));
 await wait(300);
 check('...where ticking it shows it, on screen, and the tab goes', [await phoneTabs(), await js(`$('#list-tabs .tab.on').text()`), await js(`$('#none-shown').is(':visible')`)],
-  [['sam’s list', 'New list'], 'sam’s list', false]);
+  [['Today', 'sam’s list', 'New list'], 'sam’s list', false]);
 await click(...(await box(`$('#header h1')[0]`)).slice(0, 2));
 check('tapping outside closes them', await js(`$('#side').is(':visible')`), false);
 await click(...(await box(`$('.card.current .card-head .more')[0]`)).slice(0, 2));
@@ -4436,6 +4651,84 @@ await js(`localStorage.clear(); true`);
   check('once there’s a connection, it’s moved at Google; its subtask, which Google took with it, isn’t moved again', await js('calls'),
     ['GET lists/K1/tasks/kb?fields=updated', 'POST lists/K1/tasks/kb/move?destinationTasklist=K2', 'GET lists/K1/tasks/kc?fields=updated']);
   check('...and then nothing waits', await js(`localStorage.getItem('tabandtick-waiting:sam@example.com')`), null);
+  await js(`localStorage.clear(); hideMessage(); true`);
+}
+
+// ---- Duplicate list and Send as text, in a list's menu, as Microsoft To Do has
+{
+  await cdp('Page.reload');
+  await loaded();
+  await js(`tickPause = closeTime = openTime = reopenDelay = 0; localStorage.clear(); COPY_WAITS = [10, 10, 10, 10, 10];
+    window.g = { calls: [], lists: 0, made: 0, tasks: { L1: [
+      { id: 'p1', title: 'Passport', position: '1', status: 'needsAction', due: '2027-03-01T00:00:00.000Z', notes: 'In the drawer' },
+      { id: 'p2', title: 'Clothes', position: '2', status: 'needsAction' },
+      { id: 'p3', title: 'Socks', parent: 'p2', position: '1', status: 'completed', hidden: true },
+      { id: 'p4', title: 'Shirts', parent: 'p2', position: '2', status: 'needsAction', deadline: { date: { year: 2027, month: 3, day: 2 } } },
+      { id: 'p5', title: 'Chargers', position: '3', status: 'completed' },
+      { id: 'p6', title: 'From a doc', position: '4', status: 'needsAction', assignmentInfo: { surfaceType: 'DOCUMENT' } }] } };
+    send = function(method, path, body, done, failed) {
+      var p = decodeURIComponent(path), q = new URLSearchParams(p.split('?')[1] || ''), m;
+      var later = function(f, v) { setTimeout(function() { if (f) f(v); }, 10); };
+      if (method === 'GET' && (m = p.match(/^lists\\/(\\w+)\\/tasks\\?/))) return later(done, { items: (g.tasks[m[1]] || []).filter(function(t) {
+        return (q.get('showCompleted') === 'true' || t.status === 'needsAction') && (q.get('showAssigned') === 'true' || !t.assignmentInfo);
+      }) });
+      if (method === 'POST' && p === 'users/@me/lists') {
+        g.calls.push('make list ' + body.title);
+        var list = { id: 'T' + (++g.lists), title: body.title };
+        g.tasks[list.id] = [];
+        return later(done, list);
+      }
+      if (method === 'POST' && (m = p.match(/^lists\\/(T\\d)\\/tasks(\\?.*)?$/))) {
+        var line = 'make ' + body.title + (q.toString() ? ' ' + q.toString() : '') + (body.status !== 'needsAction' ? ' ' + body.status : '')
+          + (body.notes ? ' notes:' + body.notes : '') + (body.due ? ' due:' + body.due.slice(0, 10) : '') + (body.deadline ? ' deadline:' + JSON.stringify(body.deadline.date) : '');
+        if (g.tooFast) { g.tooFast--; g.calls.push(line + ' (too fast)'); return later(failed, 429); }
+        if (g.refuse === body.title) { g.calls.push(line + ' (refused)'); return later(failed, 500); }
+        g.calls.push(line);
+        var task = $.extend({}, body, { id: 'c' + (++g.made), parent: q.get('parent') || undefined, position: String(g.made).padStart(4, '0') });
+        g.tasks[m[1]].push(task);
+        return later(done, task);
+      }
+      later(done, {});
+    };
+    $('body').addClass('signed-in'); lists = [{ id: 'L1', title: 'Packing' }]; showLists(); true`);
+  await wait(400);
+  const open = list => js(`cardFor('${list}').find('.claire li').map(function() { return ($(this).hasClass('subtask') ? '-' : '') + $(this).children('.todo').val() + ($(this).children('.todo').hasClass('checked') ? ' (ticked)' : ''); }).get().join(' ')`);
+  check('a list’s menu has Duplicate list and, on a computer, Copy as text', await js(`cardFor('L1').find('[data-list-do=duplicate], [data-list-do=text]').map(function() { return $(this).text(); }).get()`),
+    ['Duplicate list', 'Copy as text']);
+  await js(`g.tooFast = 1; cardFor('L1').find('[data-list-do=duplicate]').click(); true`);
+  await wait(600);
+  check('Duplicate list makes “Packing (copy)” with the same tasks in order, subtasks under their task, with notes, dates and deadlines, all unticked; not one assigned from a doc; one refused for going too fast is tried again',
+    await js('g.calls'), ['make list Packing (copy)',
+      'make Passport notes:In the drawer due:2027-03-01 (too fast)', 'make Passport notes:In the drawer due:2027-03-01',
+      'make Clothes previous=c1', 'make Socks parent=c2', 'make Shirts parent=c2&previous=c3 deadline:{"year":2027,"month":3,"day":2}', 'make Chargers previous=c2']);
+  check('...and shows it once it’s all there, as a list of yours, not shared, saying so',
+    [await js(`lists.map(function(l) { return l.title + (l.shared ? ' (shared)' : ''); })`), await open('T1'), await js(`$('#message span').text()`)],
+    [['Packing', 'Packing (copy)'], 'Passport Clothes -Socks -Shirts Chargers', 'Made “Packing (copy)”.']);
+  check('...and the list it came from is as it was, its ticked subtask under its task, as Google Tasks has it', await open('L1'), 'Passport Clothes -Socks (ticked) -Shirts From a doc');
+  await js(`g.calls = []; g.refuse = 'Shirts'; duplicateList('L1'); true`);
+  await wait(500);
+  check('if Google won’t take a task, the copy stops there, says how far it got, and is shown',
+    [await js('g.calls.slice(-1)'), await js(`$('#message span').text()`), await js(`lists.length`)],
+    [['make Shirts parent=c7&previous=c8 deadline:{"year":2027,"month":3,"day":2} (refused)'], 'Copied 3 of 5 tasks to “Packing (copy)”; could not copy the rest.', 3]);
+  await js(`hideMessage();
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: function(text) { window.copied = text; return Promise.resolve(); } } }); true`);
+  await js(`cardFor('L1').find('[data-list-do=text]').click(); true`);
+  await wait(100);
+  const day = d => js(`plainDay('${d}')`);
+  const wantText = 'Packing\n- Passport (' + await day('2027-03-01') + ')\n- Clothes\n    - Shirts (deadline ' + await day('2027-03-02') + ')\n- From a doc';
+  check('Copy as text copies the list’s open tasks, subtasks indented, with their dates written out, and says so',
+    [await js('window.copied'), await js(`$('#message span').text()`)], [wantText, 'Copied “Packing” as text. Paste it in a message or email.']);
+  check('...with the dates written out, never “Tomorrow”, which a message read later gets wrong', await js(`plainDay(dayFrom(1)) !== 'Tomorrow' && plainDay(dayFrom(0)) !== 'Today'`), true);
+  await js(`window.shareSheet = function() { return true; };
+    Object.defineProperty(navigator, 'share', { configurable: true, value: function(data) { window.shared_ = data; return Promise.resolve(); } });
+    showLists(); hideMessage(); cardFor('L1').find('[data-list-do=text]').click(); true`);
+  await wait(100);
+  check('on a phone, it’s Send as text, through the phone’s share sheet', [await js(`cardFor('L1').find('[data-list-do=text]').text()`), await js('window.shared_')],
+    ['Send as text', { title: 'Packing', text: wantText }]);
+  await js(`window.copied = null; Object.defineProperty(navigator, 'share', { configurable: true, value: function() { return Promise.reject(new DOMException('Cancelled', 'AbortError')); } });
+    cardFor('L1').find('[data-list-do=text]').click(); true`);
+  await wait(100);
+  check('...and closing the share sheet copies nothing', await js('window.copied'), null);
   await js(`localStorage.clear(); hideMessage(); true`);
 }
 
