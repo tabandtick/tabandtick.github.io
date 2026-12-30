@@ -47,8 +47,10 @@ alter table public.link_joins enable row level security;
 revoke all on public.link_joins from anon, authenticated;
 grant select, insert, update, delete on public.link_joins to service_role;
 
--- Who joined with the link, for the list's people to see
-alter table public.list_members add column via_link boolean not null default false;
+-- Who joined with the link, for the list's people to see: only someone who has joined (so
+-- not an invite a page adds)
+alter table public.list_members add column via_link boolean not null default false
+  constraint list_members_via_link check (not via_link or user_id is not null);
 
 -- ---- The owner turns it on, as an editor or a viewer (role), or off (null): the key, or null
 create function public.set_link_access(l uuid, role text) returns text

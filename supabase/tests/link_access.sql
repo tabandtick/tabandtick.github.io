@@ -100,7 +100,7 @@ select pg_temp.check(not has_table_privilege('authenticated', 'public.link_joins
 select pg_temp.check((select relrowsecurity from pg_class where oid = 'public.list_links'::regclass) and (select relrowsecurity from pg_class where oid = 'public.link_joins'::regclass),
   'with row-level security on');
 select pg_temp.check((select count(*) from cron.job where jobname = 'forget-old-link-joins') = 1, 'and it''s deleted after two days');
-select pg_temp.check(not has_column_privilege('authenticated', 'public.list_members', 'via_link', 'update'), 'nobody says they joined with the link but join_by_link');
+select pg_temp.check(not has_column_privilege('authenticated', 'public.list_members', 'via_link', 'update'), 'nobody says they joined with the link but join_by_link...');
 
 -- ---- Alex makes Chores, shared with Sam, and invites Jo
 select pg_temp.be('alex');
@@ -110,6 +110,8 @@ insert into public.list_members (list_id, email, notify) values ('a6000000-0000-
 reset role;
 select pg_temp.be('sam');
 select pg_temp.check(public.join_lists() = 1, 'Sam joins');
+select pg_temp.refused($$insert into public.list_members (list_id, email, via_link) values ('a6000000-0000-0000-0000-000000000001', 'kim@link.example', true)$$,
+  '...nor can an invite say so');
 reset role;
 select pg_temp.check(pg_temp.people() = 'alex owner, jo editor (invited), sam editor' and pg_temp.key_now() is null, '(to start, Restricted: no link to join with)');
 
