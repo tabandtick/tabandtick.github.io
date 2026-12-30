@@ -638,10 +638,10 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   const time = () => js(`(function() { var r = $(${bravo}); return [r.find('.time-pick').is(':visible'), r.find('.time-label').text(), r.find('.clear-time').is(':visible'), r.find('.when').text()]; })()`);
   const day = await js(`dayName('2027-03-02')`), three = await js('timeName(905)');
   check('without a session on the server, no time is offered', (await time())[0], false);
-  await js(`window.timesSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
+  await js(`window.timesSent = []; window.daysSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
     shared.inCloud = function() { return true; };
     shared.taskTimes = function(done) { setTimeout(function() { done({}); }, 0); };
-    shared.setTaskTime = function(list, task, minute, done, failed) { timesSent.push(minute); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
+    shared.setTaskTime = function(list, task, minute, done, failed, days) { timesSent.push(minute); daysSent.push(days); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
     if (!$(${bravo}).children('.todo').attr('id')) $(${bravo}).children('.todo').attr('id', 'bravo-id');
     loadTaskTimes(); true`);
   await wait(100);
@@ -649,6 +649,27 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
   await wait(100);
   check('choosing one shows it on its chip and after the date, and keeps it on the server', [await time(), await js('timesSent')], [[true, three, true, day + ', ' + three], [905]]);
+  // ...on a day before the date, as the day before at 15:05 (…_remind_days_before.sql)
+  const remindDay = () => js(`(function() { var r = $(${bravo}); return [r.find('.day-pick').is(':visible'), r.find('.day-label').text(), r.find('.pick-day').hasClass('on'), r.find('.remind-day').val()]; })()`);
+  check('with a time, its day is offered beside it: on the day, to start', await remindDay(), [true, 'On the day', false, '0']);
+  check('...as the day before, two days before or a week before', await js(`$(${bravo}).find('.remind-day option').map(function() { return $(this).text(); }).get()`),
+    ['On the day', 'The day before', '2 days before', 'A week before']);
+  await js(`$(${bravo}).find('.remind-day').val('1').trigger('change'); true`);
+  await wait(100);
+  check('choosing the day before shows it, and after the date, and keeps it on the server with the time',
+    [await remindDay(), (await time())[3], (await js('timesSent')).slice(-1)[0], (await js('daysSent')).slice(-1)[0]], [[true, 'The day before', true, '1'], day + ', reminder the day before at ' + three, 905, 1]);
+  const four = await js('timeName(960)');
+  await js(`$(${bravo}).find('.remind-at').val('16:00').trigger('change'); true`);
+  await wait(100);
+  check('changing the time keeps the day', [await remindDay(), (await time())[3], (await js('daysSent')).slice(-1)[0]], [[true, 'The day before', true, '1'], day + ', reminder the day before at ' + four, null]); // left out: kept as it is
+  await js(`window.noTimes = true; $(${bravo}).find('.remind-day').val('7').trigger('change'); true`);
+  await wait(100);
+  check('a day the server couldn’t keep goes back to what it was, saying so', [await remindDay(), await js(`$('#message span').text().slice(0, 36)`)], [[true, 'The day before', true, '1'], 'Could not save the reminder time.']);
+  await js(`window.noTimes = false; hideMessage(); $(${bravo}).find('.remind-day').val('0').trigger('change'); true`);
+  await wait(100);
+  check('...and on the day again, it’s as before', [await remindDay(), (await time())[3], (await js('daysSent')).slice(-1)[0]], [[true, 'On the day', false, '0'], day + ', ' + four, 0]);
+  await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
+  await wait(100);
   await js(`window.noTimes = true; $(${bravo}).find('.remind-at').val('08:00').trigger('change'); true`);
   await wait(100);
   check('one the server couldn’t keep goes back to what it was, saying so', [await time(), await js(`$('#message span').text().slice(0, 36)`)], [[true, three, true, day + ', ' + three], 'Could not save the reminder time.']);
@@ -656,6 +677,7 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   await click(...(await box(`$(${bravo}).find('.clear-time')[0]`)).slice(0, 2));
   await wait(100);
   check('its cross takes it off, and the details stay', [await time(), (await js('timesSent')).pop(), await shown(`$(${bravo}).children('.details')`)], [[true, 'Add time', false, day], null, true]);
+  check('...and its day with it', (await remindDay())[0], false);
   await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); $(${bravo}).find('.due').val('').trigger('change'); true`);
   await wait(100);
   check('clearing the date takes the time off too, and stops offering one', [(await time())[0], (await js('timesSent')).pop()], [false, null]);
@@ -1163,6 +1185,56 @@ check('...but ? while typing is just a question mark', [await js(`$('#shortcuts'
   await cdp('Emulation.clearDeviceMetricsOverride');
   await wait(200);
   check('a list you can only view, narrow: no page errors', pageErrors, []);
+}
+
+// ---- Make owner, chosen from someone's menu in the share dialog, asks first. Cancel gives
+// the focus back to that menu, for the keyboard, but not on a phone: there a menu given the
+// focus by the tap on Cancel opens again, as Jo's did on an iPhone (tests/iphone)
+{
+  await js(`window.listsWere = lists; window.getWas = window.answerGet;
+    window.sharedWas = { people: shared.people, me: shared.me, makeOwner: shared.makeOwner, can: $('body').hasClass('can-share') };
+    $('body').addClass('can-share');
+    window.madeOwner = [];
+    shared.people = function(l, done) { setTimeout(function() { done([{ id: 'p1', user: 'me', name: 'Alex Morgan', email: 'alex@example.com', type: 'user', role: 'owner' },
+      { id: 'p2', user: 'o2', name: 'Jo Lee', email: 'jo@example.com', type: 'user', role: 'writer' }]); }, 0); };
+    shared.me = function() { return 'me'; };
+    shared.makeOwner = function(l, email, done) { madeOwner.push(l + ' ' + email); setTimeout(done, 0); };
+    answerGet = function(path) { return /^lists\\/O1\\/tasks/.test(path) ? { items: [] } : null; };
+    lists = listsWere.concat([{ id: 'O1', title: 'Shopping', shared: true, owned: true, canShare: true }]);
+    showLists(); shareList('O1', true); true`);
+  await wait(300);
+  const jo = `$('#share .people li').filter(function() { return $(this).find('.name').text() === 'Jo Lee'; }).find('.role-pick')`;
+  const until = async expr => { for (let i = 0; i < 40; i++) { if (await js(`!!(${expr})`)) return true; await wait(50); } return false; };
+  const makeOwner = async () => { // chosen from Jo's menu, which has the focus, as when picked from it
+    await js(`(function() { var pick = ${jo}; pick[0].focus(); pick.val('owner')[0].dispatchEvent(new Event('change', { bubbles: true }));
+      window.menuFocused = 0; pick[0].addEventListener('focus', function() { menuFocused++; }); return true; })()`);
+    await wait(100);
+    return js(`$('#dialog').prop('open') ? [$('#dialog h2').text(), $('#dialog .ok').text(), document.activeElement === $('#dialog .cancel')[0]] : 'not asked'`);
+  };
+  const after = async () => {
+    await until(`!$('#dialog').prop('open')`);
+    await wait(100); // for the dialog's close event
+    return js(`(function() { var pick = ${jo}; return { focused: document.activeElement === pick[0], focusedAgain: menuFocused, role: pick.val(), made: madeOwner, share: $('#share').prop('open') }; })()`);
+  };
+  check('Make owner, chosen from someone’s menu in the share dialog, asks first, with Cancel focused', await makeOwner(), ['Make Jo Lee the owner?', 'Make owner', true]);
+  await click(...(await box(`$('#dialog .cancel')[0]`)).slice(0, 2));
+  check('...and Cancel changes nothing, and gives the focus back to the menu, for the keyboard', await after(),
+    { focused: true, focusedAgain: 1, role: 'editor', made: [], share: true });
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await wait(200);
+  check('on a phone, it asks first too', await makeOwner(), ['Make Jo Lee the owner?', 'Make owner', true]);
+  const [cx, cy] = await box(`$('#dialog .cancel')[0]`);
+  await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx, y: cy }] }); await wait(30);
+  await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  check('...and a tap on Cancel changes nothing, and leaves the menu without the focus, so it doesn’t open again', await after(),
+    { focused: false, focusedAgain: 0, role: 'editor', made: [], share: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await js(`$('#share')[0].close(); lists = listsWere; shared.people = sharedWas.people; shared.me = sharedWas.me; shared.makeOwner = sharedWas.makeOwner;
+    $('body').toggleClass('can-share', sharedWas.can); cardFor('O1').remove(); answerGet = getWas; showLists(); true`);
+  await wait(200);
+  check('Make owner and Cancel: no page errors', pageErrors, []);
 }
 
 // ---- Reminders, on the day a task is due, at 9:00 to start: the server sends them to each

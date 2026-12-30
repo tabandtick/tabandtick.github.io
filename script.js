@@ -688,8 +688,21 @@ function fillPrint() {
 
 // A dialog with a title, some text, perhaps a field, and Cancel. Calls done with the
 // field's value.
+// Closed, a dialog gives the focus back to what had it. If that's a menu (a <select>, as
+// when Make owner is chosen from someone's in the share dialog), an iPhone opens it again,
+// as the tap on Cancel focused it. So the menu isn't left with the focus to give back, and
+// gets it again only where focusing a menu doesn't open it: not on a phone or tablet.
 function ask(options, done) {
 	var dialog = $('#dialog'), field = dialog.find('input'), button = dialog.find('.ok');
+	var menu = document.activeElement && document.activeElement.tagName === 'SELECT' ? document.activeElement : null;
+	if (menu) menu.blur();
+	dialog.off('close.ask').on('close.ask', function() {
+		if (dialog[0].open) return; // from closing what was asked before, done with by asking this
+		dialog.off('close.ask');
+		if (!menu || menu.disabled || !document.contains(menu)) return;
+		if (document.documentElement.classList.contains('ios') || matchMedia('(pointer: coarse)').matches) return;
+		menu.focus();
+	});
 	dialog.find('h2').text(options.title);
 	dialog.find('p').text(options.text || '').toggle(!!options.text);
 	field.toggle(options.field !== undefined).val(options.field || '').attr('placeholder', options.placeholder || '');
@@ -1402,6 +1415,10 @@ $(document).ready(function() {
 			var at = this.value.split(':'), todo = $(this).closest('li').children('.todo');
 			setTaskTime(todo, this.value ? +at[0] * 60 + +at[1] : null);
 		})
+		.on('change', '.remind-day', function() {
+			var todo = $(this).closest('li').children('.todo'), minute = taskTimes[todo[0].id];
+			if (minute !== undefined) setTaskTime(todo, minute, +this.value);
+		})
 		.on('click', '.clear-time', function() {
 			var todo = $(this).closest('li').children('.todo');
 			setTaskTime(todo, null);
@@ -1465,6 +1482,7 @@ $(document).ready(function() {
 		else if (how === 'duplicate') duplicateList(card[0].list);
 		else if (how === 'text') sendAsText(card);
 		else if (how === 'delete-done') deleteCompleted(card[0].list);
+		else if (how === 'mute') muteList(card[0].list);
 		else deleteList(card[0].list);
 	}).on('click', '[data-sort]', function() {
 		var card = $(this).closest('.card');

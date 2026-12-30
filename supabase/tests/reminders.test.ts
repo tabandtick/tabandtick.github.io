@@ -113,6 +113,30 @@ Deno.test('a task with a time of its own is reminded of then, on each device, an
   void dentist;
 });
 
+Deno.test('a task can be reminded of days before its date, at its time, saying when it’s due; and still on its day', async () => {
+  const { fake, token, mine, dentist } = await account();
+  const add = async (title: string, due: string) => (await fake.as(token, 'POST', 'lists/' + mine.id + '/tasks', { title, due: due + 'T00:00:00.000Z' })).id as string;
+  const tomorrow = await add('Pack', '2026-12-16'), nextWeek = await add('Flight', '2026-12-22'), newYear = await add('Party', '2027-01-01');
+  const at = (reminder: string, task: string, days_before: number): ClaimedTask =>
+    ({ reminder, id: 'phone', google_sub: 'g-alex', tasklist: mine.id, task, at_minute: 18 * 60, kind: 'ios', address: 'phone', keys: null, day: DAY, days_before });
+  const { d, sent } = server(fake, [[device('phone', 'g-alex')]]);
+  const claims = [[at('r1', tomorrow, 1), at('r2', nextWeek, 7), at('r3', dentist.id, 1), at('r4', tomorrow, 0)]];
+  const bodies: string[] = [];
+  d.claimTimed = () => Promise.resolve(claims.shift() || []);
+  d.timed = () => Promise.resolve([]); // none on its day: those reminded of days before aren't left out of it (…_remind_days_before.sql)
+  const send = d.send;
+  d.send = (dev, message) => { bodies.push(message.title + ': ' + message.body); return send(dev, message); };
+  assertEquals(await sendTimed(d), { sent: 2, devices: 4 });
+  assertEquals(bodies, ['Pack: Due tomorrow', 'Flight: Due Tuesday 22 December']); // not Dentist, due today, nor Pack on its day, which is tomorrow
+  claims.push([{ ...at('r5', newYear, 1), day: '2026-12-31' }]);
+  bodies.length = 0;
+  await sendTimed(d);
+  assertEquals(bodies, ['Party: Due tomorrow'], 'into the next year');
+  sent.length = 0;
+  await sendDue(d);
+  assert(sent.includes('phone: Dentist'), 'and on its day, with the rest');
+});
+
 Deno.test('a shared task given to someone else is theirs to be reminded of, deadline and all', async () => {
   const { fake, milk, report } = await account();
   const { d, sent } = server(fake, [[device('phone', 'g-alex')]]);
