@@ -3494,7 +3494,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   check('sorting by date: overdue first, then by day, no date last, each with its subtasks', [await order(), await ticked()],
     ['Cherry -Zebra sub date 10 date 9 Banana apple', 'Date']);
   check('...with a heading over each day, overdue ones under Past', await groups(),
-    ['Past: Cherry', 'Today: date 10', (await js(`groupName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']);
+    ['Past: Cherry', 'Today: date 10', (await js(`groupName('${dayIso(2).slice(0, 10)}')`)) + ': Banana', 'No date: apple']); // written out in another year, as at the end of December
   check('...and only an overdue task’s date shown under it, as the heading says it', await js(`cardFor('${list}').find('.claire .meta:visible').map(function() { return $(this).text(); }).get()`),
     [await js(`'Overdue: ' + dayName('${dayIso(-3).slice(0, 10)}')`)]);
   check('a date in another year is written out, as Google Tasks does', await js(`groupName((new Date().getFullYear() + 1) + '-01-01')`),
