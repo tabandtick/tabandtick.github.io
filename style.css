@@ -544,7 +544,8 @@ body:not(.can-switch) .switch-only {
   font-weight: 600;
 }
 
-/* Assigned to me, above the lists, as Google Tasks' Starred (see showAssigned) */
+/* Today and Assigned to me, above the lists, as Google Tasks' Starred (see showAssigned) */
+#today-view,
 #assigned-view {
   display: flex;
   align-items: center;
@@ -557,24 +558,32 @@ body:not(.can-switch) .switch-only {
   text-align: left;
 }
 
+#today-view[hidden],
 #assigned-view[hidden] {
   display: none;
 }
 
+#today-view:hover,
 #assigned-view:hover {
   background: var(--hover);
 }
 
+#today-view[aria-pressed='true'],
 #assigned-view[aria-pressed='true'] {
   background: var(--tint);
   color: var(--on-tint);
   font-weight: 600;
 }
 
+#today-view .count,
 #assigned-view .count {
   margin-left: auto;
   color: var(--muted);
   font-size: 13px;
+}
+
+#today-view:not([hidden]) + #assigned-view {
+  margin-top: -8px; /* right under it */
 }
 
 /* The plus sits where the lists' tick boxes are, and the words where their names are */
@@ -2095,6 +2104,48 @@ body:not(.assigned-view) .card[data-sorted='deadline'] .claire .meta:not(:has(.o
   content: none;
 }
 
+/* Today: its tasks by date, the rows in the order it gives them (see todayPage), under
+   Overdue, Today, Tomorrow and Later, as a list sorted by date has its days */
+body.today-view .claire {
+  display: flex;
+  flex-direction: column;
+}
+
+body.today-view .claire li[data-today] {
+  margin-top: 28px;
+}
+
+body.today-view .claire li[data-today]:before {
+  position: absolute;
+  bottom: 100%;
+  left: 16px;
+  padding-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.1px;
+  content: attr(data-today);
+}
+
+body.today-view .claire li[data-today='Overdue']:before {
+  color: var(--red);
+}
+
+body.today-view .claire li[data-today='Today']:before {
+  color: var(--accent);
+}
+
+body.today-view .claire li.on-page[data-today]:before,
+body.today-view.searching .claire li[data-today]:before {
+  content: none;
+}
+
+body.today-view.searching .claire li[data-today] {
+  margin-top: 0;
+}
+
+li.due-today [data-move='today'],
 li.subtask [data-move='indent'],
 li.subtask [data-move='subtask'],
 li:not(.subtask) [data-move='outdent'],

@@ -226,4 +226,33 @@ final class Taps: XCTestCase {
     }
     step("share-chose")
   }
+
+  // Today on a phone: its tab, a task tapped there, and Do today in the menu on the task's
+  // page. With ?today, a task in each of three lists has a date (run.mjs). After the others,
+  // as they go by name.
+  func testToday() {
+    _ = ask("reset")
+    app.launchEnvironment["PORT"] = env["PORT"]!
+    app.launchEnvironment["PAGE"] = "?today"
+    app.launch()
+    for _ in 0..<60 where tab("L1") == .zero { sleep(1) }
+    for _ in 0..<60 where ask("touched") != "yes" { // on the name at the top, where a touch does nothing
+      spot("heading").tap()
+      sleep(1)
+    }
+    step("today-start")
+    spot("todayTab").tap()
+    step("today-tab")
+    spot("todayTask").tap()
+    step("today-task")
+    spot("pageMore").tap()
+    sleep(1)
+    spot("doToday").tap()
+    step("today-done")
+    spot("arrow").tap()
+    step("today-back")
+    let mine = tab("L1")
+    at(mine.x, mine.y).tap()
+    step("today-left")
+  }
 }
