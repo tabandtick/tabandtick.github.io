@@ -15,6 +15,7 @@
     <main class="text">
       <h1>Signed in</h1>
       <p id="back" hidden><a class="button" href="#">Back to Tab &amp; Tick</a></p>
+      <p id="microsoft" hidden>You&rsquo;re signed in to Microsoft. Close this window to go back to Tab &amp; Tick.</p>
       <p id="nothing">There&rsquo;s nothing to do here. <a href="/">Open Tab &amp; Tick</a>.</p>
     </main>
     <script>
@@ -29,6 +30,21 @@
         document.getElementById('back').hidden = false;
         document.querySelector('#back a').href = back;
         location.replace(back);
+      }
+      // On the website, importing from Microsoft To Do signs in to Microsoft in a window of
+      // its own, which Microsoft sends back here, with state "ms-": what Microsoft said goes
+      // back to the page that opened it (see waitFor in import.js), and this window closes.
+      // Microsoft's page may have cut it off from that page, so it's told by a
+      // BroadcastChannel, and in localStorage. The code is useless without the secret only
+      // that page has.
+      if (/^\?(?:.*&)?state=ms-[\w-]+(?:&|$)/.test(location.search)) {
+        var said = location.search;
+        document.getElementById('nothing').hidden = true;
+        document.getElementById('microsoft').hidden = false;
+        history.replaceState(null, '', location.pathname);
+        try { localStorage.setItem('tabandtick-microsoft-back', said); } catch (e) { /* storage blocked */ }
+        try { new BroadcastChannel('tabandtick-microsoft').postMessage(said); } catch (e) { /* too old */ }
+        setTimeout(function() { window.close(); }, 300);
       }
     </script>
   </body>

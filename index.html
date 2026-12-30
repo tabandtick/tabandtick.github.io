@@ -148,6 +148,9 @@
           <button type="button" id="reminders-button" role="menuitem">Reminders <span class="reminders-when"></span></button>
           <button type="button" id="shortcuts-button" role="menuitem">Keyboard shortcuts</button>
           <button type="button" id="siri-button" role="menuitem">Add tasks with Siri</button>
+          <!-- site: importing needs Microsoft's sign-in page, which the extension can't open (see import.js) -->
+          <button type="button" id="import-button" role="menuitem" hidden>Import from Microsoft To Do</button>
+          <!-- /site -->
           <a role="menuitem" href="https://tabandtick.com/support/" target="_blank" rel="noopener">Help and support</a>
           <a role="menuitem" href="https://chromewebstore.google.com/detail/tab-tick/amidicalcieolbecimlogomhnokopigp/reviews" target="_blank" rel="noopener">Rate Tab &amp; Tick</a>
           <div class="divider" role="separator"></div>
@@ -316,6 +319,24 @@
       <div class="buttons"><button type="button" class="close">Done</button></div>
     </dialog>
 
+    <!-- site: Import from Microsoft To Do (see import.js) -->
+    <dialog id="import" aria-labelledby="import-title" data-step="start">
+      <h2 id="import-title">Import from Microsoft To Do</h2>
+      <div class="import-intro">
+        <p>Each list you pick comes across as a new list in your Google Tasks, with its tasks&rsquo; titles, notes, due dates and steps, as subtasks. What&rsquo;s done stays done.</p>
+        <p>Sign in to Microsoft to choose the lists. Your To Do lists go straight from Microsoft to this page and on to Google: Tab &amp; Tick keeps nothing from Microsoft.</p>
+      </div>
+      <ul class="import-lists" aria-label="Your lists in To Do" hidden></ul>
+      <p class="import-status" role="status"></p>
+      <div class="import-summary" hidden>
+        <h3>What didn&rsquo;t come across</h3>
+        <ul></ul>
+        <p>Google Tasks has no list groups, so each list came across on its own.</p>
+      </div>
+      <div class="buttons"><button type="button" class="cancel">Cancel</button><button type="button" class="ok">Sign in to Microsoft</button></div>
+    </dialog>
+    <!-- /site -->
+
     <dialog id="shortcuts" aria-labelledby="shortcuts-title">
       <h2 id="shortcuts-title">Keyboard shortcuts</h2>
       <div class="shortcut-groups"></div>
@@ -366,5 +387,8 @@
     <script src="tasks.js"></script>
     <script src="shared.js"></script>
     <script src="reminders.js"></script>
+    <!-- site: not in the extension (see import.js) -->
+    <script src="import.js"></script>
+    <!-- /site -->
   </body>
 </html>

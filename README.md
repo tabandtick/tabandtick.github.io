@@ -119,6 +119,15 @@ account menu makes the key it needs, and chooses the list it adds to otherwise. 
 iPhone app, "Hey Siri, add a task in Tab & Tick" needs no shortcut: the app gets a key of
 its own when you log in (`mobile/siri/`).
 
+**Import from Microsoft To Do**, in the account menu on the website and in the phone app
+(from 1.1.7): sign in to Microsoft, pick lists, and each becomes a new Google Tasks list,
+with its tasks' titles, notes, due dates, steps (as subtasks), whether they're done, and a
+reminder on the due date as the task's reminder time. Microsoft's lists are read in the
+browser (Microsoft Graph, Tasks.Read only) and never reach the server. At the end it lists,
+task by task, what Google Tasks has no place for. Importing again brings only what's new,
+and carries on after an import that stopped part-way. Not in the extension. It isn't
+offered until the client ID of Tab & Tick's app registration at Microsoft is in `import.js`.
+
 **?** or **Cmd/Ctrl+/** shows all the keyboard shortcuts, as does the account menu.
 
 **Cmd/Ctrl+Z** undoes completing, moving, indenting and splitting, and deleting and
@@ -149,6 +158,7 @@ to delete anything once that time is up, or when the page closes.
 | `tasks.js` | Lists, tasks, and everything that talks to Google Tasks |
 | `sw.js` | Keeps the website's own files, so it opens offline, and shows reminders sent to the browser |
 | `reminders.js` | Reminders: says where they go and when, and the Reminders dialog |
+| `import.js` | Import from Microsoft To Do: Microsoft's sign-in, reading To Do, and making the lists in Google Tasks; website and phone app only |
 | `background.js` | The extension's own reminders |
 | `cloud.js`, `supabase.js` | The link to Tab & Tick's server, and Supabase's library (2.49.4) |
 | `supabase/` | The server: Google sign-in tokens and the functions that use them, and shared lists, with their rules and tests |
@@ -156,7 +166,7 @@ to delete anything once that time is up, or when the page closes.
 | `script.js` | Buttons, keys, dragging and counts |
 | `taskpage.js` | On a phone, a task on a page of its own, the panel for a new one, and the phone's Back button |
 | `manifest.json`, `icons/` | The Chrome extension. The add-task icon is from Material Symbols, under the Apache License 2.0 in `icons/LICENSE-material-symbols.txt` |
-| `mobile/` | The iPhone and Android app: the website, shown full screen, signing in through the phone's browser (see `mobile/README.md`). `signed-in/` hands Google's answer on to it |
+| `mobile/` | The iPhone and Android app: the website, shown full screen, signing in through the phone's browser (see `mobile/README.md`). `signed-in/` hands Google's answer on to it, and on the website hands Microsoft's back to the page (`import.js`) |
 | `jquery.js` | jQuery 3.7.1 |
 
 ## The extension
