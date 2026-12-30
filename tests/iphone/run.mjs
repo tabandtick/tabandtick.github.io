@@ -178,6 +178,7 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
           role: $(this).find('.role').text() || pick.find('option:selected').text(), offers: pick.find('option').map(function() { return $(this).text(); }).get() };
       }).get() : null,
       asked: d.open ? { title: $(d).find('h2').text(), text: $(d).find('p').text(), button: $(d).find('.ok').text() } : null,
+      menuFocused: $(document.activeElement).is('.role-pick'), // which an iPhone opens, when a tap gives it the focus
       message: $('#message').is(':visible') ? $('#message span').text() : '', messages: messages, made: made, tried: tried };
   }
   setInterval(function() {
@@ -436,7 +437,7 @@ check('choosing Make owner asks first, saying what it means', s('owner-asked').a
 const roles = step => (s(step).people || []).map(p => [p.name, p.role]);
 check('...and Cancel changes nothing: Jo is an editor still, and you its owner', [s('owner-cancelled').asked, s('owner-cancelled').made, roles('owner-cancelled'), s('owner-cancelled').deleteText],
   [null, [], [['Alex Morgan', 'Owner'], ['Jo Bloggs', 'Editor'], ['sam@example.com', 'Editor']], 'Delete list']);
-check('...and leaves the phone’s list of what Jo can do closed, as it was before Make owner was chosen', saw.menuAfterCancel, 'closed');
+check('...and no menu is open after it: Jo’s doesn’t open again by itself, as it has nothing to give it the focus', [saw.menuAfterCancel, s('owner-cancelled').menuFocused], ['closed', false]);
 check('...Make owner there makes Jo the owner, and you an editor, who can only leave the list', [s('owner-made').asked, s('owner-made').made, roles('owner-made'), s('owner-made').deleteText, s('owner-made').message],
   [null, ['L2 jo@example.com'], [['Alex Morgan', 'Editor'], ['Jo Bloggs', 'Owner'], ['sam@example.com', 'Editor']], 'Leave list', 'Jo is the owner of “Shopping” now. You’re an editor.']);
 check('...and the phone’s list of what Jo could do doesn’t open again after', saw.menuAfterMade, 'closed');

@@ -293,9 +293,15 @@ final class Taps: XCTestCase {
     sleep(2)
     step("owner-asked")
     spot("dialogCancel").tap()
+    sleep(2) // long enough for a menu to open again by itself, as Jo's did
     step("owner-cancelled")
     saw("menuAfterCancel", menuOpen() ? "open" : "closed")
-    if !menuOpen() { spot("joPick").tap(); sleep(2) } // (or it's open again by itself)
+    if menuOpen() { // so as to go on: put it away, with nothing chosen
+      if wheel.exists { if app.buttons["Done"].exists { app.buttons["Done"].tap() } } else { spot("shareTitle").tap() }
+      sleep(1)
+    }
+    spot("joPick").tap()
+    sleep(2)
     choose("Make owner")
     sleep(2)
     spot("dialogOk").tap()
