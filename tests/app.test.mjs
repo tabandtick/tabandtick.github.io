@@ -2568,6 +2568,32 @@ const stillAtEnd = (seen, i) => {
   return Math.abs(seen.settled[i] - last[i]) <= 2 + 0.02 * Math.abs(seen.settled[i] - seen.letGo[i]);
 };
 check('(on a phone, the first list’s tab is on)', [await onTab(), await js(`$('#list-tabs .tab[data-list]').length`)], [['L1', 'L1'], 2]);
+// A shared list just joined, as from an invite's Open the list, is shown from the server
+// (cloud:…) until your Google list for it is made a moment later, then as that: still on
+// screen, not the first list instead
+await js(`(function() {
+  window.copyWas = shared.copyOf; window.sendWas = send; window.joined = null; // its Google list, once made
+  shared.copyOf = function(id) { return id === 'cloud:hub9' || (joined && id === joined) ? { hub: 'hub9', wanted: true, tasklist: joined } : copyWas(id); };
+  send = function(method, path, body, done) {
+    if (/lists\\/(cloud%3Ahub9|G9)\\//.test(path)) return setTimeout(function() { if (done) done({ items: [] }); });
+    return sendWas.apply(this, arguments);
+  };
+  lists.push({ id: 'cloud:hub9', title: 'Joined' });
+  showLists();
+  bringUp('cloud:hub9');
+  return true;
+})()`);
+await wait(100);
+check('(a list just joined is on screen, from the server)', await onTab(), ['cloud:hub9', 'cloud:hub9']);
+await js(`joined = 'G9'; lists = lists.map(function(l) { return l.id === 'cloud:hub9' ? { id: 'G9', title: 'Joined' } : l; }); showLists(); true`);
+await wait(100);
+check('once your Google list for a shared list you’ve just opened is made, it stays on screen: not the first list', [await onTab(), await js('chosenTab()')], [['G9', 'G9'], 'G9']);
+await js(`lists = lists.map(function(l) { return l.id === 'G9' ? { id: 'cloud:hub9', title: 'Joined' } : l; }); showLists(); true`); // deleted in Google Tasks: the server's yet to say
+await wait(100);
+check('...and if that Google list is deleted, it’s still the same list on screen', await onTab(), ['cloud:hub9', 'cloud:hub9']);
+await js(`lists = lists.filter(function(l) { return l.id !== 'cloud:hub9'; }); shared.copyOf = copyWas; send = sendWas; showLists(); chooseTab('L1'); true`);
+await wait(100);
+check('(back on the first list)', [await onTab(), await js(`$('#list-tabs .tab[data-list]').length`)], [['L1', 'L1'], 2]);
 const tabCounts = () => js(`$('#list-tabs .tab[data-list]').map(function() { var c = $(this).find('.tab-count'); return $(this).attr('data-list') + ':' + (c.is(':visible') ? c.children().first().text() : '-'); }).get().join(' ')`);
 await js(`window.keptL2 = cardFor('L2').find('.claire').children().detach(); cardFor('L2')[0].loaded = true; [['Pears', 'p1'], ['Plums', 'p2']].forEach(function(t) { cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction' })); }); refreshRows(); true`);
 check('another list’s tab says how many open tasks it has, as in Google’s app; the one shown doesn’t', await tabCounts(), 'L1:- L2:2');

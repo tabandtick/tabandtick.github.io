@@ -1033,9 +1033,21 @@ function chosenTab(id) {
   } catch (e) { return id || null; }
 }
 
+// A shared list's ids, as it's the same list under either: the server's (cloud:…) until
+// your Google list for it is made, as it is a moment after you join, then that one's, and
+// the server's again if that's deleted (see shared.visibleId)
+function sameListIds(id) {
+  var c = id && shared.copyOf(id);
+  return c ? $.grep(['cloud:' + c.hub, c.tasklist], Boolean) : [id];
+}
+
 function showTabs() {
   var cards = $('#cards .card'), want = chosenTab(), viewing = assignedView();
-  if (!cards.filter(function() { return this.list === want; }).length) want = cards.length ? cards[0].list : null;
+  var shown = function(id) { return cards.filter(function() { return this.list === id; }).length > 0; };
+  if (!shown(want)) { // the chosen list, if it's now shown with its other id: not the first instead
+    var same = $.grep(sameListIds(want), shown)[0];
+    want = same ? chosenTab(same) || same : cards.length ? cards[0].list : null;
+  }
   cards.each(function() { $(this).toggleClass('current', this.list === want); });
   showAssigned();
   if (listDrag && listDrag.tab) return; // the finger's on a tab: made again when it's let go
