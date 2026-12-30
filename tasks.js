@@ -2232,6 +2232,7 @@ function forgetAppSiriKey(done) {
 
 // Forget everything on screen, as for logging out or switching account.
 function resetSession() {
+  if (window.microsoftImport) microsoftImport.stop();
   undoStack = [];
   ticking = 0;
   flush(); // finishes any deletes
@@ -2263,6 +2264,7 @@ function resetSession() {
 function endSession() {
   var email = currentAccount(), others = $.grep(accounts(), function(a) { return a.email !== email; });
   if (email && window.reminders) reminders.forget(email, !others.length);
+  if (email && window.microsoftImport) microsoftImport.forget(email); // what it's brought across
   resetSession(); // which may keep what's unsaved, as the page closing does
   if (email) {
     kept.forget(email);
@@ -2385,6 +2387,7 @@ function loadProfile() {
     if (keyWanted) giveAppSiriKey();
     else checkAppSiriKey();
     if (window.reminders) reminders.start(); // this device takes them, for this account
+    if (window.microsoftImport) microsoftImport.started(); // says if an import stopped part-way
     // Now it's known who this is, shared lists on Tab & Tick's server can be looked for
     if (was !== profile.email || (auth.cloudSession && !shared.inCloud())) startShared();
   });

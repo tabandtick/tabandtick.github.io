@@ -269,7 +269,8 @@ export default function App() {
       await forgetShown(); // (the iPhone widget sees for itself)
       reloadWidgets();
     }
-    if (message.type === 'signIn' && typeof message.url === 'string' && message.url.startsWith('https://accounts.google.com/')) {
+    // Google's sign-in, and from 1.1.7 Microsoft's, for importing from To Do (import.js)
+    if (message.type === 'signIn' && typeof message.url === 'string' && /^https:\/\/(accounts\.google\.com|login\.microsoftonline\.com)\//.test(message.url)) {
       let answer: string | null = null;
       try {
         const result = await WebBrowser.openAuthSessionAsync(message.url, SIGNED_IN);

@@ -249,6 +249,7 @@ var inApp = (function() {
   return {
     platform: app.platform,
     reminds: newer(app.version, '1.1.5'), // gives its address for reminders (reminders.js)
+    microsoft: newer(app.version, '1.1.7'), // opens Microsoft's sign-in too, for importing from To Do (import.js)
     ready: ready,
     // The page's history has gone on or back (see taskpage.js). Android's app takes that for
     // the page loading again, and then tells it nothing until it's ready: so it says so,

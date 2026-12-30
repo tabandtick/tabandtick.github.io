@@ -4389,6 +4389,247 @@ await js(`localStorage.clear(); true`);
   await js(`localStorage.clear(); hideMessage(); true`);
 }
 
+// ---- Import from Microsoft To Do (import.js), against a stand-in Microsoft Graph and a
+// stand-in Google, which keep what they have in localStorage, so the page can be reloaded
+// part-way through an import. In New York, as To Do gives its times in UTC.
+{
+  const until = async (expr, want, ms = 8000) => {
+    let got;
+    for (let t = 0; t < ms; t += 100) {
+      got = await js(expr);
+      if (JSON.stringify(got) === JSON.stringify(want)) return got;
+      await wait(100);
+    }
+    return got;
+  };
+  await cdp('Emulation.setTimezoneOverride', { timezoneId: 'America/New_York' });
+  await js(`localStorage.clear(); localStorage.setItem('tabandtick-logged-out', '1'); true`);
+  await cdp('Page.navigate', { url: base + 'index.html' });
+  await loaded();
+  check('Import from Microsoft To Do isn’t offered until Tab & Tick is registered with Microsoft', await js(`[$('#import-button').length, $('#import-button').prop('hidden'), microsoftImport.available()]`), [1, true, false]);
+
+  // The website's sign-in: Microsoft's page in a window of its own, with PKCE, which comes
+  // back by way of tabandtick.com/signed-in/
+  check('signing in opens Microsoft’s page in a window, asking only to read To Do, with PKCE, coming back to tabandtick.com/signed-in/', await js(`(function() {
+    MICROSOFT_CLIENT_ID = '11111111-2222-3333-4444-555555555555';
+    window.popup = { location: {}, close: function() {} };
+    window.open = function() { return popup; };
+    window.tokenAsked = [];
+    var realFetch = window.fetch;
+    window.fetch = function(url, options) {
+      if (String(url).indexOf('https://login.microsoftonline.com/') !== 0) return realFetch.apply(this, arguments);
+      tokenAsked.push([String(url), new URLSearchParams(options.body)]);
+      return Promise.resolve(new Response(JSON.stringify({ access_token: 'ms-token', token_type: 'Bearer' }), { status: 200 }));
+    };
+    microsoftImport.signIn(function(token, why) { window.signedIn = [token, why || '']; });
+    return new Promise(function(r) { setTimeout(r, 100); }).then(function() {
+      var u = new URL(popup.location.href), q = u.searchParams;
+      window.msState = q.get('state'); window.msChallenge = q.get('code_challenge');
+      return [u.origin + u.pathname, q.get('client_id'), q.get('response_type'), q.get('redirect_uri'), q.get('response_mode'), q.get('scope'),
+        q.get('code_challenge_method'), /^ms-[\\w-]{20,}$/.test(q.get('state')), q.get('code_challenge').length];
+    });
+  })()`), ['https://login.microsoftonline.com/common/oauth2/v2.0/authorize', '11111111-2222-3333-4444-555555555555', 'code', 'https://tabandtick.com/signed-in/', 'query',
+    'https://graph.microsoft.com/Tasks.Read', 'S256', true, 43]);
+  await js(`new BroadcastChannel('tabandtick-microsoft').postMessage('?code=stolen&state=ms-another'); true`);
+  await wait(200);
+  check('an answer to another sign-in isn’t taken', await js(`[window.signedIn || null, tokenAsked.length]`), [null, 0]);
+  await js(`localStorage.setItem('tabandtick-microsoft-back', '?code=m1&state=' + msState); true`); // as signed-in/ leaves it
+  await until(`!!window.signedIn`, true);
+  check('Microsoft’s window hands back the code, which is swapped for Microsoft’s key with the secret only this page has', await js(`(function() {
+    var q = tokenAsked[0][1];
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(q.get('code_verifier'))).then(function(h) {
+      var challenge = btoa(String.fromCharCode.apply(null, new Uint8Array(h))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+      return [signedIn, tokenAsked[0][0], q.get('grant_type'), q.get('code'), q.get('redirect_uri'), q.get('client_id'), challenge === msChallenge,
+        localStorage.getItem('tabandtick-microsoft-back')];
+    });
+  })()`), [['ms-token', ''], 'https://login.microsoftonline.com/common/oauth2/v2.0/token', 'authorization_code', 'm1', 'https://tabandtick.com/signed-in/',
+    '11111111-2222-3333-4444-555555555555', true, null]);
+  check('a browser that won’t open the window is told so', await js(`(function() {
+    window.open = function() { return null; };
+    var got; microsoftImport.signIn(function(token, why) { got = [token, why]; });
+    return got;
+  })()`), [null, 'blocked']);
+
+  // signed-in/ hands it back to the page that opened Microsoft's window, then closes
+  const noClose = await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `window.close = function() { window.closedIt = true; };` });
+  await cdp('Page.navigate', { url: base + 'signed-in/?code=m2&state=ms-abc_123' });
+  await wait(800);
+  check('tabandtick.com/signed-in/ hands Microsoft’s answer back to the page, takes it out of the address, and closes', await js(`[localStorage.getItem('tabandtick-microsoft-back'),
+    !document.getElementById('microsoft').hidden, document.getElementById('nothing').hidden, location.search, !!window.closedIt]`), ['?code=m2&state=ms-abc_123', true, true, '', true]);
+  await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: noClose.result.identifier });
+
+  const G = 'https://graph.microsoft.com/v1.0/me/todo/';
+  const graph = {
+    'lists': { value: [{ id: 'AAMk-groceries', displayName: 'Groceries', wellknownListName: 'defaultList', isShared: false }], '@odata.nextLink': G + 'lists?$skiptoken=2' },
+    'lists?$skiptoken=2': { value: [{ id: 'AAMk-work', displayName: 'Work', wellknownListName: 'none', isShared: true }] },
+    'lists/AAMk-groceries/tasks?$expand=checklistItems': { value: [
+      { id: 't1', title: 'Milk', status: 'notStarted', importance: 'high', body: { content: 'Semi-skimmed', contentType: 'text' },
+        dueDateTime: { dateTime: '2027-01-15T00:00:00.0000000', timeZone: 'UTC' },
+        isReminderOn: true, reminderDateTime: { dateTime: '2027-01-15T13:30:00.0000000', timeZone: 'UTC' },
+        checklistItems: [{ id: 's1', displayName: 'Two pints', isChecked: true }, { id: 's2', displayName: 'Oat too', isChecked: false }] },
+      { id: 't2', title: 'Bread', status: 'completed', completedDateTime: { dateTime: '2026-12-01T10:00:00.0000000', timeZone: 'UTC' }, importance: 'normal',
+        body: { content: '<html><body><p>Brown</p><p>Sliced&nbsp;thick</p></body></html>', contentType: 'html' },
+        recurrence: { pattern: { type: 'weekly', interval: 1 } }, checklistItems: [] }],
+      '@odata.nextLink': G + 'lists/AAMk-groceries/tasks?$expand=checklistItems&$skip=2' },
+    'lists/AAMk-groceries/tasks?$expand=checklistItems&$skip=2': { value: [ // its steps not given with it: asked for by themselves
+      { id: 't3', title: 'Eggs', status: 'notStarted', importance: 'normal', hasAttachments: true, categories: ['Red category'],
+        dueDateTime: { dateTime: '2027-01-16T05:00:00.0000000', timeZone: 'UTC' } }] }, // the start of 16 January in New York
+    'lists/AAMk-groceries/tasks/t3/checklistItems': { value: [{ id: 's3', displayName: 'Free range', isChecked: false }] },
+    'lists/AAMk-work/tasks?$expand=checklistItems': { value: [
+      { id: 'w1', title: 'Report', status: 'notStarted', importance: 'normal', checklistItems: [],
+        dueDateTime: { dateTime: '2027-01-20T00:00:00.0000000', timeZone: 'UTC' },
+        isReminderOn: true, reminderDateTime: { dateTime: '2027-01-19T14:00:00.0000000', timeZone: 'UTC' } }] }
+  };
+  const standIns = `
+    MICROSOFT_CLIENT_ID = '11111111-2222-3333-4444-555555555555';
+    microsoftImport.gap = 0;
+    currentAccount('alex@example.com');
+    window.graph = JSON.parse(localStorage.getItem('test-graph'));
+    window.keepGraph = function() { localStorage.setItem('test-graph', JSON.stringify(graph)); };
+    window.google = JSON.parse(localStorage.getItem('test-google') || '{"lists":[],"tasks":[],"n":0}');
+    window.keepGoogle = function() { localStorage.setItem('test-google', JSON.stringify(google)); };
+    window.times = [];
+    shared.inCloud = function() { return true; };
+    shared.setTaskTime = function(list, task, minute, done) { times.push([list, task, minute]); setTimeout(done, 5); };
+    microsoftImport.signIn = function(done) { setTimeout(function() { done('ms-token'); }, 5); };
+    microsoftImport.get = function(url, done, failed) {
+      var page = graph[url.replace('${G}', '')];
+      setTimeout(function() { if (page) done(JSON.parse(JSON.stringify(page))); else failed(404, 'Not found'); }, 5);
+    };
+    window.send = function(method, path, body, done, failed) {
+      setTimeout(function() {
+        var bare = path.split('?')[0], q = new URLSearchParams(path.split('?')[1] || ''), parts = bare.split('/');
+        if (bare === 'users/@me/lists') {
+          if (method === 'GET') return done({ items: google.lists });
+          var list = { id: 'G' + (++google.n), title: body.title };
+          google.lists.push(list);
+          keepGoogle();
+          return done(list);
+        }
+        if (parts[0] !== 'lists' || parts[2] !== 'tasks' || parts.length !== 3) return failed(404);
+        var inList = decodeURIComponent(parts[1]);
+        if (method === 'GET') return done({ items: google.tasks.filter(function(t) { return t.list === inList; }) });
+        if (window.googleDown) return failed(); // no connection
+        var t = $.extend({ id: 'g' + (++google.n), list: inList }, body), parent = q.get('parent'), previous = q.get('previous');
+        if (parent) t.parent = parent;
+        var at = previous ? google.tasks.findIndex(function(o) { return o.id === previous; }) + 1
+          : google.tasks.findIndex(function(o) { return o.list === inList && (o.parent || '') === (parent || ''); });
+        google.tasks.splice(at < 0 ? google.tasks.length : at, 0, t);
+        keepGoogle();
+        if (window.closesAfter && --window.closesAfter === 0) return; // made, but the page closes before it hears
+        done(t);
+      }, 5);
+    };
+    // A Google list as it is there: its tasks in order, each with its subtasks, ✓ if done
+    window.googleList = function(title) {
+      var ids = google.lists.filter(function(l) { return l.title === title; }).map(function(l) { return l.id; });
+      var tasks = google.tasks.filter(function(t) { return ids.indexOf(t.list) >= 0; });
+      var mark = function(t) { return (t.status === 'completed' ? '✓' : '') + t.title; };
+      return [ids.length].concat(tasks.filter(function(t) { return !t.parent; }).map(function(t) {
+        return [mark(t)].concat(tasks.filter(function(s) { return s.parent === t.id; }).map(function(s) { return '-' + mark(s); })).join(' ');
+      })).join(' ');
+    };
+    window.task = function(title) { return google.tasks.filter(function(t) { return t.title === title; })[0] || {}; };
+    window.shown = function() {
+      var d = $('#import');
+      return { step: d.attr('data-step'), status: d.find('.import-status').text(),
+        lists: d.find('.import-lists li:visible').map(function() { return [[$(this).find('.import-name').text(), $(this).find('input').prop('checked'), $(this).find('.import-note').text()]]; }).get(),
+        left: d.find('.import-summary li:visible').map(function() { return $(this).find('.import-task').text() + ' — ' + $(this).find('.import-what').text(); }).get() };
+    };
+    true`;
+  await cdp('Page.navigate', { url: base + 'index.html' });
+  await loaded();
+  await js(`localStorage.setItem('test-graph', ${JSON.stringify(JSON.stringify(graph))}); true`);
+  await js(standIns);
+  check('registered, it’s in the account menu, and opens asking to sign in to Microsoft', await js(`(function() {
+    $('#import-button').prop('hidden', !microsoftImport.available()); // as on loading
+    var offered = $('#import-button').is('[hidden]') ? '' : $('#import-button').text();
+    microsoftImport.show();
+    return [offered, $('#import')[0].open, $('#import .import-intro').is(':visible'), $('#import .ok').text(), $('#import .cancel').text()];
+  })()`), ['Import from Microsoft To Do', true, true, 'Sign in to Microsoft', 'Cancel']);
+  await js(`$('#import .ok').click(); true`);
+  await until(`shown().step`, 'lists');
+  check('signed in, it lists every To Do list, from each page of them, ticked', (await js(`shown()`)).lists,
+    [['Groceries', true, ''], ['Work', true, 'Shared in To Do']]);
+  await js(`$('#import .ok').click(); true`);
+  await until(`shown().step`, 'done');
+  const first = await js(`shown()`);
+  check('each list comes across as a new Google list, in To Do’s order, with every page of its tasks, and their steps as subtasks, done ones done', await js(`[googleList('Groceries'), googleList('Work')]`),
+    ['1 Milk -✓Two pints -Oat too ✓Bread Eggs -Free range', '1 Report']);
+  check('...with their notes (as text, from HTML too), due dates (as the day in To Do), and when they were done', await js(`[
+    [task('Milk').notes, task('Milk').due, task('Milk').status], [task('Bread').notes, task('Bread').status, task('Bread').completed], task('Eggs').due, task('Free range').notes || '']`),
+    [['Semi-skimmed', '2027-01-15T00:00:00.000Z', 'needsAction'], ['Brown\nSliced thick', 'completed', '2026-12-01T10:00:00.000Z'], '2027-01-16T00:00:00.000Z', '']);
+  check('a reminder on the day it’s due becomes its reminder time here', await js(`times.map(function(t) { return [google.lists.filter(function(l) { return l.id === t[0]; })[0].title, task('Milk').id === t[1], t[2]]; })`),
+    [['Groceries', true, 510]]);
+  check('at the end, it says how many came across, and what didn’t, task by task', [first.status, first.left.map(l => l.replace(/its reminder \([^)]*\)/, 'its reminder (…)')),
+    await js(`$('#import .import-summary p').is(':visible')`), await js(`$('#import .ok').text()`), await js(`$('#import .cancel').is(':visible')`)],
+    ['Done: 7 tasks came across.', ['Groceries: Milk — being important', 'Groceries: Bread — its repeat (set it again in Google’s Tasks app)',
+      'Groceries: Eggs — its attachments; its category (Red category)', 'Work — who it’s shared with in To Do (share it again in Tab & Tick)',
+      'Work: Report — its reminder (…), on another day than it’s due'], true, 'Done', false]);
+  check('...and Microsoft’s key isn’t kept in the browser', await js(`Object.keys(localStorage).filter(function(k) { return /ms-token/.test(localStorage.getItem(k)); })`), []);
+  await js(`$('#import .ok').click(); true`);
+  check('Done closes it', await js(`$('#import')[0].open`), false);
+
+  // Importing again: only what's new in To Do since comes across, where it is there
+  await js(`var t = graph['lists/AAMk-groceries/tasks?$expand=checklistItems'].value;
+    t.unshift({ id: 't0', title: 'Butter', status: 'notStarted', importance: 'normal', checklistItems: [] });
+    t[1].checklistItems.push({ id: 's4', displayName: 'Lactose free', isChecked: false });
+    keepGraph(); microsoftImport.show(); $('#import .ok').click(); true`);
+  await until(`shown().step`, 'lists');
+  check('importing again, lists brought across before aren’t ticked, and say so', (await js(`shown()`)).lists,
+    [['Groceries', false, 'Imported before: only what’s new comes across'], ['Work', false, 'Shared in To Do. Imported before: only what’s new comes across']]);
+  check('...and with nothing ticked, Import can’t be pressed', await js(`$('#import .ok').prop('disabled')`), true);
+  await js(`$('#import .import-lists input').first().prop('checked', true).trigger('change'); $('#import .ok').click(); true`);
+  await until(`shown().step`, 'done');
+  check('...ticked again, only its new task and step come across, in their places, into the same Google list', [await js(`googleList('Groceries')`), (await js(`shown()`)).status, (await js(`shown()`)).left],
+    ['1 Butter Milk -✓Two pints -Oat too -Lactose free ✓Bread Eggs -Free range', 'Done: 2 tasks came across.', []]);
+  await js(`$('#import .ok').click(); true`);
+
+  // The page closes part-way, just as Google makes a task: importing again carries on, and
+  // that task isn't made twice
+  await js(`graph.lists.value.push({ id: 'AAMk-holiday', displayName: 'Holiday', isShared: false });
+    graph['lists/AAMk-holiday/tasks?$expand=checklistItems'] = { value: [{ id: 'h1', title: 'Passport', status: 'notStarted', checklistItems: [] },
+      { id: 'h2', title: 'Tickets', status: 'notStarted', checklistItems: [] }, { id: 'h3', title: 'Suncream', status: 'notStarted', checklistItems: [] }] };
+    keepGraph(); window.closesAfter = 2; microsoftImport.show(); $('#import .ok').click(); true`);
+  await until(`shown().step`, 'lists');
+  await js(`$('#import .ok').click(); true`);
+  check('while it’s importing, it shows how far it’s got, and Stop', [await until(`shown().status`, '“Holiday”: 2 of 3'), await js(`[$('#import .cancel').text(), $('#import .ok').is(':visible')]`)],
+    ['“Holiday”: 2 of 3', ['Stop', false]]);
+  await js(`$(window).off('beforeunload'); true`); // which would ask whether to leave
+  await cdp('Page.reload');
+  await loaded();
+  await js(standIns);
+  await js(`microsoftImport.started(); true`);
+  check('opened again, it says the import stopped part-way', await js(`[$('#message span').text(), $('#message button').text()]`), ['An import from Microsoft To Do stopped part-way.', 'Carry on']);
+  await js(`$('#message button').click(); $('#import .ok').click(); true`);
+  await until(`shown().step`, 'lists');
+  check('...the list it stopped in is ticked, and says so', (await js(`shown()`)).lists[1], ['Holiday', true, 'Stopped part-way: importing it again carries on']);
+  await js(`$('#import .ok').click(); true`);
+  await until(`shown().step`, 'done');
+  check('...and importing again carries on, without making again the task Google made as the page closed', [await js(`googleList('Holiday')`), (await js(`shown()`)).status],
+    ['1 Passport Tickets Suncream', 'Done: 1 task came across.']);
+  await js(`$('#import .ok').click(); true`);
+
+  // Without a connection to Google, it stops, and says how to carry on
+  await js(`graph.lists.value.push({ id: 'AAMk-garden', displayName: 'Garden', isShared: false });
+    graph['lists/AAMk-garden/tasks?$expand=checklistItems'] = { value: [{ id: 'y1', title: 'Mow', status: 'notStarted', checklistItems: [] }] };
+    keepGraph(); window.googleDown = true; microsoftImport.show(); $('#import .ok').click(); true`);
+  await until(`shown().step`, 'lists');
+  await js(`$('#import .ok').click(); true`);
+  await until(`shown().step`, 'done');
+  check('without a connection to Google, it stops, and says importing again carries on', (await js(`shown()`)).status,
+    'Stopped: There’s no connection. 0 tasks came across before then. Import again to carry on from there: nothing comes across twice.');
+  await js(`$('#import .ok').click(); window.googleDown = false; true`);
+
+  check('logging out forgets what’s been brought across for that account', await js(`(function() {
+    var before = Object.keys(localStorage).filter(function(k) { return k.indexOf('tabandtick-imported:alex@example.com:') === 0; }).length;
+    microsoftImport.forget('alex@example.com');
+    return [before, Object.keys(localStorage).filter(function(k) { return k.indexOf('tabandtick-imported:') === 0; }).length];
+  })()`), [4, 0]);
+  await js(`localStorage.clear(); true`);
+  await cdp('Emulation.setTimezoneOverride', { timezoneId: '' });
+}
+
 const errors = await js(`window.__errors || []`);
 check('no errors in the page', pageErrors.slice(0, 3), []);
 console.log(failures ? failures + ' failed' : 'all passed');

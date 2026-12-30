@@ -838,8 +838,93 @@ body:has(#cards .card.current.view-only) #fab,
 }
 
 #siri,
-#reminders {
+#reminders,
+#import {
   width: min(440px, calc(100vw - 32px - var(--left) - var(--right)));
+}
+
+/* Import from Microsoft To Do: the lists to pick, and at the end what didn't come across */
+#import {
+  max-height: calc(100vh - 48px);
+}
+
+.import-lists,
+.import-summary ul {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.import-lists {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.import-lists label {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding: 6px 0;
+}
+
+.import-lists input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  margin-top: calc((1lh - 18px) / 2);
+  accent-color: var(--accent);
+}
+
+.import-name {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.import-note {
+  flex-basis: 100%;
+  padding-left: 28px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.import-status:empty {
+  display: none;
+}
+
+.import-summary h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.import-summary ul {
+  max-height: 40vh;
+  overflow-y: auto;
+  font-size: 13px;
+}
+
+.import-summary li {
+  padding: 4px 0;
+}
+
+.import-task {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.import-what {
+  display: block;
+  color: var(--muted);
+}
+
+.import-summary p {
+  font-size: 13px;
+}
+
+#import [hidden] {
+  display: none;
 }
 
 /* A little wider, so the email box holds "Their Google account's email" */
