@@ -857,6 +857,48 @@ await alex.js(`syncListOrder(); true`);
 await eventually('...and takes the order from the server', async () => [await sidebar(alex), await alex.js(`listOrder().join(' ')`)], ['Garden, My Tasks', put]);
 check('nobody else’s order is there', [await sam.js(`new Promise(function(r) { shared.listOrder(r, r); })`), sql(`select count(*) from public.list_orders`)], [null, '1']);
 
+// ---- Anyone with the link can join Garden (…_link_access.sql), as Google Docs' General access
+const linkHub = sql(`select id from public.lists where title = 'Garden'`);
+const access = p => p.js(`(function() { var a = $('#share .general-access'); return [a.is(':visible'), a.find('.access-menu').is(':visible') ? a.find('.access-pick').val() : a.find('.access-fixed').text(),
+  a.find('.access-note').text(), a.find('.access-role-menu').is(':visible') ? a.find('.access-role').val() : a.find('.access-role-fixed').text()]; })()`);
+await alex.js(`hideMessage(); shareList(${cardOf('Garden')}[0].list); true`);
+await eventually('Garden’s share dialog says only people added can open it, to start', () => access(alex), [true, '', 'Only people added can open it with the link', '']);
+check('...and its link is the list’s alone', await alex.js(`shared.link(${cardOf('Garden')}[0].list)`), base + 'join/#list=' + linkHub);
+await alex.js(`$('#share .access-pick').val('anyone').trigger('change'); true`);
+await eventually('Alex lets anyone with the link join, as viewers to start, as in Google Docs', async () => [await access(alex),
+  sql(`select role || ' ' || length(key) from public.list_links where list_id = '${linkHub}'`), await alex.js(`$('#message span').text()`)],
+  [[true, 'anyone', 'Anyone with the link who logs in with Google can join', 'viewer'], 'viewer 32', 'Anyone with the link can join “Garden” now, to view it.']);
+const linkKey = sql(`select key from public.list_links where list_id = '${linkHub}'`);
+check('its link has its key now', await alex.js(`shared.link(${cardOf('Garden')}[0].list)`), base + 'join/#list=' + linkHub + '&key=' + linkKey);
+await alex.js(`$('#share .close').click(); hideMessage(); true`);
+
+await sam.cdp('Page.navigate', { url: 'about:blank' });
+await wait(300);
+await sam.load(base + 'index.html#list=' + linkHub + '&key=' + linkKey);
+await eventually('Sam opens the link: Sam joins Garden, as a viewer, and it’s shown', async () => [sql(`select role || ' ' || via_link from public.list_members where list_id = '${linkHub}' and user_id = '${ids.sam}'`),
+  await sam.js(`${cardOf('Garden')}.hasClass('view-only')`), await sam.js(`location.hash`)], ['viewer true', true, ''], 10000);
+await alex.js(`shareList(${cardOf('Garden')}[0].list); true`);
+await eventually('Alex sees Sam joined with the link', () => alex.js(`$('#share .people li').map(function() { return $(this).find('.name').text() + ' / ' + $(this).find('.email').text(); }).get()`),
+  ['Alex / alex@example.com', 'Sam / sam@example.com · Joined with the link']);
+await alex.js(`$('#share .access-role').val('editor').trigger('change'); true`);
+await eventually('...and changes it to editors: the link is the same', async () => [await access(alex), sql(`select role || ' ' || key from public.list_links where list_id = '${linkHub}'`)],
+  [[true, 'anyone', 'Anyone with the link who logs in with Google can join', 'editor'], 'editor ' + linkKey]);
+await sam.js(`hideMessage(); shareList(${cardOf('Garden')}[0].list); true`);
+await eventually('Sam, not its owner, sees who can join, but can’t change it', () => access(sam), [true, 'Anyone with the link', 'Anyone with the link who logs in with Google can join', 'Editor']);
+await sam.js(`$('#share .close').click(); true`);
+await alex.js(`$('#share .access-pick').val('').trigger('change'); true`);
+await eventually('Alex turns it off: nobody more can join, and Sam is still in it', async () => [await access(alex), sql(`select count(*) from public.list_links where list_id = '${linkHub}'`),
+  sql(`select count(*) from public.list_members where list_id = '${linkHub}' and user_id = '${ids.sam}'`), await alex.js(`$('#message span').text()`)],
+  [[true, '', 'Only people added can open it with the link', ''], '0', '1', 'Only people added can open “Garden” now. Anyone who joined with the link is still in it.']);
+await alex.js(`$('#share .close').click(); hideMessage(); true`);
+await eve.cdp('Page.navigate', { url: 'about:blank' });
+await wait(300);
+await eve.load(base + 'index.html#list=' + linkHub + '&key=' + linkKey);
+await eventually('Eve opens the link since turned off: she’s told it no longer lets anyone join, and sees nothing of it', async () => [await eve.js(`$('#dialog')[0].open && $('#dialog p').text()`),
+  sql(`select count(*) from public.list_members where list_id = '${linkHub}' and email = 'eve@example.com'`), await eve.js(`shared.lists().length`)],
+  ['Its link no longer lets anyone join. Ask whoever sent it for a new link, or to share the list with this account.', '0', 0], 10000);
+await eve.js(`$('#dialog')[0].close(); true`);
+
 // A notification that Alex shared Garden with Eve, tapped: Eve joins it, and it opens
 const gardenHub = sql(`select id from public.lists where title = 'Garden'`);
 sql(`insert into public.list_members (list_id, email, invited_by) values ('${gardenHub}', 'eve@example.com', '${ids.alex}')`);

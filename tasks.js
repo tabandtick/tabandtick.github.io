@@ -1743,6 +1743,8 @@ function shareList(id, connected) {
           p.pending && p.name ? $('<span class="email invited"></span>').append(
             $('<span class="address"></span>').text(p.email), $('<span class="not-yet"></span>').text(' · Hasn’t opened it yet')) :
           p.pending ? $('<span class="email"></span>').text('Hasn’t opened it yet') :
+          // Joined with the list's link, rather than added (see showAccess)
+          p.viaLink ? $('<span class="email"></span>').text(p.name && p.email ? p.email + ' · Joined with the link' : 'Joined with the link') :
           p.name && p.email ? $('<span class="email"></span>').text(p.email) : null));
         var role = ROLES[p.role];
         if (p.role === 'owner') row.append($('<span class="role"></span>').text('Owner'));
@@ -1826,6 +1828,33 @@ function shareList(id, connected) {
       else showFailure('Could not share that list.', status);
     }, !notify);
   });
+  // General access, as in Google Docs: Restricted, or Anyone with the link, who joins as an
+  // editor or a viewer. Only the owner chooses; the others see which. See …_link_access.sql.
+  var access = dialog.find('.general-access');
+  function showAccess() {
+    var open = shared.linkAccess(id), owned = !!list.owned;
+    access.find('.access-icon').toggleClass('on', !!open);
+    access.find('.access-pick').val(open ? 'anyone' : '').prop('disabled', false).closest('.role-menu').toggle(owned);
+    access.find('.access-fixed').text(owned ? '' : open ? 'Anyone with the link' : 'Restricted');
+    access.find('.access-note').text(open ? 'Anyone with the link who logs in with Google can join' : 'Only people added can open it with the link');
+    access.find('.access-role').val(open ? open.role : 'viewer').prop('disabled', false).closest('.role-menu').toggle(owned && !!open);
+    access.find('.access-role-fixed').text(!owned && open ? (open.role === 'viewer' ? 'Viewer' : 'Editor') : '');
+  }
+  function setAccess(role) {
+    access.find('select').prop('disabled', true);
+    shared.setLinkAccess(id, role, function() {
+      showAccess();
+      if (role) showMessage('Anyone with the link can join “' + list.title + '” now, ' + (role === 'viewer' ? 'to view it.' : 'and change it.'), 'Copy link', function() { copyLink(id); }, 10000);
+      else showMessage('Only people added can open “' + list.title + '” now. Anyone who joined with the link is still in it.', null, null, 8000);
+    }, function(status) {
+      showAccess();
+      showFailure('Could not change who can join with the link.', status);
+    });
+  }
+  access.find('.access-pick').off('change').on('change', function() { setAccess(this.value ? access.find('.access-role').val() || 'viewer' : null); });
+  access.find('.access-role').off('change').on('change', function() { setAccess(this.value); });
+  showAccess();
+  shared.readLinkAccess(id, function() { if (dialog[0].open) showAccess(); }); // as it is now, changed on another device perhaps
   dialog.find('.copy-link').off('click').on('click', function() { copyLink(id, $(this)); });
   dialog.find('.close').off('click').on('click', function() { dialog[0].close(); });
   showPeople();
@@ -2062,13 +2091,16 @@ function tellEditing(card, row) {
   shared.editing(card[0].list, row ? row.children('.todo').attr('id') || null : null);
 }
 
-// A link to a shared list: tabandtick.com/#list=<its id>. Kept until you're logged
-// in, then opened. Until then, the home page says to log in for it.
+// A link to a shared list: tabandtick.com/#list=<its id>, and &key=<its key> when anyone
+// with the link can join it (see joinWithLink). Kept until you're logged in, then opened.
+// Until then, the home page says to log in for it.
+var linkKey = null;
 var linkToOpen = (function() {
-  var m = location.hash.match(/^#list=([\w-]+)$/);
+  var m = location.hash.match(/^#list=([\w-]+)(?:&key=([\w-]+))?$/);
   if (!m) return null;
   history.replaceState(null, '', location.pathname + location.search);
   $('#home .invite').prop('hidden', false);
+  linkKey = m[2] || null;
   return 'cloud:' + m[1];
 })();
 var linkAsked = false; // you've been asked to log in for it
@@ -2086,7 +2118,32 @@ function openLink() {
   }
   linkToOpen = null;
   if (known) return showOpened(known);
-  ask({ title: 'This list isn’t shared with ' + currentAccount(), text: 'Ask whoever sent the link to share it with this account, or switch to the account they shared it with.', button: 'Switch account' }, function() { $('#account-button').click(); });
+  if (linkKey) return joinWithLink(id, linkKey);
+  notShared();
+}
+
+function notShared(text) {
+  ask({ title: 'This list isn’t shared with ' + currentAccount(), text: text || 'Ask whoever sent the link to share it with this account, or switch to the account they shared it with.', button: 'Switch account' }, function() { $('#account-button').click(); });
+}
+
+// A link anyone can join with, as its owner chose in the share dialog (…_link_access.sql):
+// you join it, as an editor or a viewer, and it's shown and opened, as if it had been
+// shared with you. The link tells nothing of the list until then.
+function joinWithLink(id, key) {
+  var started = session;
+  linkKey = null;
+  shared.joinByLink(id.replace(/^cloud:/, ''), key, function() {
+    if (started !== session) return;
+    linkToOpen = id;
+    startShared(); // which opens it (see openLink)
+  }, function(status) {
+    if (started !== session) return;
+    if (status === 404) return notShared('Its link no longer lets anyone join. Ask whoever sent it for a new link, or to share the list with this account.');
+    if (status === 409) return showMessage('That list has as many people as a list can have, so nobody more can join it.', null, null, 10000);
+    if (status === 429) return showMessage('This account has joined too many lists with links today. Try again tomorrow.', null, null, 10000);
+    if (status === 403) return notShared('Only a Google account can join with a link.');
+    showFailure('Could not open that list.', status);
+  });
 }
 
 function showOpened(list) {

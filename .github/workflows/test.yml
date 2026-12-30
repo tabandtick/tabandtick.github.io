@@ -30,6 +30,7 @@ jobs:
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/remind_days_before.sql
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/viewers.sql
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/people_photos.sql
+          docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/link_access.sql
           docker cp supabase/migrations/20261225000000_assign_notices_switch.sql supabase_db_tabandtick:/tmp/assign_notices_switch.sql
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/assign_notices_switch.sql
           docker cp supabase/migrations/20261227000000_share_notices.sql supabase_db_tabandtick:/tmp/share_notices.sql
