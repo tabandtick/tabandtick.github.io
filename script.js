@@ -1402,6 +1402,10 @@ $(document).ready(function() {
 			var at = this.value.split(':'), todo = $(this).closest('li').children('.todo');
 			setTaskTime(todo, this.value ? +at[0] * 60 + +at[1] : null);
 		})
+		.on('change', '.remind-day', function() {
+			var todo = $(this).closest('li').children('.todo'), minute = taskTimes[todo[0].id];
+			if (minute !== undefined) setTaskTime(todo, minute, +this.value);
+		})
 		.on('click', '.clear-time', function() {
 			var todo = $(this).closest('li').children('.todo');
 			setTaskTime(todo, null);

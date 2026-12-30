@@ -1394,20 +1394,27 @@ var shared = (function() {
 
   // ---- A task's own reminder time (see …_task_reminders.sql)
 
-  // done({ <task id>: minutes after midnight })
+  // done({ <task id>: minutes after midnight }, { <task id>: days before its date, for those
+  // reminded of on a day before it (…_remind_days_before.sql) })
   function taskTimes(done, failed) {
     if (!client()) return later(failed, 401);
-    answerAll('task', function() { return db.from('task_reminders').select('task,at_minute', { count: 'exact' }); }, function(rows) {
-      var times = {};
-      $.each(rows, function(i, row) { times[row.task] = row.at_minute; });
-      done(times);
+    answerAll('task', function() { return db.from('task_reminders').select('task,at_minute,days_before', { count: 'exact' }); }, function(rows) {
+      var times = {}, days = {};
+      $.each(rows, function(i, row) {
+        times[row.task] = row.at_minute;
+        if (row.days_before) days[row.task] = row.days_before;
+      });
+      done(times, days);
     }, failed);
   }
 
-  // minute: after midnight, or null to take the time off
-  function setTaskTime(tasklist, task, minute, done, failed) {
+  // minute: after midnight, or null to take the time off. days: how many days before the
+  // task's date to remind of it (0 on the day), or undefined to keep it as it is.
+  function setTaskTime(tasklist, task, minute, done, failed, days) {
     if (!client()) return later(failed, 401);
-    answer(db.rpc('set_task_reminder', { tasklist: tasklist, task: task, at_minute: minute }), done, failed);
+    var args = { tasklist: tasklist, task: task, at_minute: minute };
+    if (days !== undefined && minute !== null) args.days_before = days;
+    answer(db.rpc('set_task_reminder', args), done, failed);
   }
 
   // Adds their email, as an editor or a viewer. They see the list when they next open

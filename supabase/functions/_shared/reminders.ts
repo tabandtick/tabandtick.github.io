@@ -14,7 +14,7 @@ export type Claimed = Device & { id: string; google_sub: string | null; day: str
 export type DueTask = { list: string; listTitle: string; task: string; title: string; deadline?: true };
 
 // A task with a time of its own, due on a device now: see task_reminders
-export type ClaimedTask = Device & { id: string; reminder: string; google_sub: string | null; tasklist: string; task: string; at_minute: number; day: string };
+export type ClaimedTask = Device & { id: string; reminder: string; google_sub: string | null; tasklist: string; task: string; at_minute: number; day: string; days_before?: number };
 
 // Shared tasks given to someone, to tell them of on a device of theirs: see assign_notices.
 // tasks is how many the same person gave them in that list together (title is the newest's,
@@ -153,8 +153,9 @@ export async function sendDue(d: Deps): Promise<{ sent: number; devices: number 
 }
 
 // Sends the reminders of tasks with a time of their own, whose time has come. Each task
-// is read from Google Tasks first: only one still open and due that day is reminded of.
-// One that's gone or done loses its time.
+// is read from Google Tasks first: only one still open and due that day is reminded of,
+// or, for one to be reminded of days before (…_remind_days_before.sql), due that many days
+// on. One that's gone or done loses its time.
 export async function sendTimed(d: Deps): Promise<{ sent: number; devices: number }> {
   let sent = 0, devices = 0;
   if (!d.claimTimed) return { sent, devices };
@@ -172,6 +173,7 @@ export async function sendTimed(d: Deps): Promise<{ sent: number; devices: numbe
     const asks = new Map<string, Ask | null>();
     for (const group of groups.values()) {
       const { google_sub: sub, day, tasklist, task, reminder, at_minute } = group[0];
+      const before = group[0].days_before || 0, dueDay = daysOn(day, before);
       const pairs = group.map((c) => ({ reminder, id: c.id }));
       if (!sub) continue;
       if (!asks.has(sub)) asks.set(sub, await asker(d, sub));
@@ -187,8 +189,9 @@ export async function sendTimed(d: Deps): Promise<{ sent: number; devices: numbe
       const t = answer.status === 200 ? answer.body : null;
       if (!t || t.deleted || t.hidden || t.status === 'completed') { await d.dropTimed?.([reminder]); continue; }
       const title = (t.title || '').trim();
-      if (!title || (t.due || '').slice(0, 10) !== day) continue; // due another day: not today
-      const message: Message = { title: title.length > 200 ? title.slice(0, 199) + '…' : title, body: 'Due today at ' + time(at_minute), tag: 'task-' + task, list: tasklist, task };
+      if (!title || (t.due || '').slice(0, 10) !== dueDay) continue; // due another day: not today
+      const body = before === 0 ? 'Due today at ' + time(at_minute) : before === 1 ? 'Due tomorrow' : 'Due ' + dayName(dueDay);
+      const message: Message = { title: title.length > 200 ? title.slice(0, 199) + '…' : title, body, tag: 'task-' + task, list: tasklist, task };
       const gone: string[] = [], retry: { reminder: string; id: string }[] = [];
       for (const device of group) {
         const outcome = await d.send(device, message).catch((error) => { console.error('reminders send', error); return 'failed' as const; });
@@ -201,6 +204,22 @@ export async function sendTimed(d: Deps): Promise<{ sent: number; devices: numbe
     }
   }
   return { sent, devices };
+}
+
+// The day that many days after another (2026-12-31 and 1: 2027-01-01)
+export function daysOn(day: string, days: number): string {
+  if (!days) return day;
+  const d = new Date(day + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// A day as in a reminder: "Thursday 31 December"
+export function dayName(day: string): string {
+  const d = new Date(day + 'T00:00:00Z');
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return days[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + months[d.getUTCMonth()];
 }
 
 // The same short name for the same thing (FNV-1a), for a push's tag: push services keep
