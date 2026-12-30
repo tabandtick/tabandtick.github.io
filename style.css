@@ -1202,6 +1202,112 @@ body:has(#cards .card.current.view-only) #fab,
   white-space: pre;
 }
 
+/* Whether anyone with the link can join, as Google Docs' General access */
+.general-access h3 {
+  margin: 16px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.access-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 0;
+}
+
+.access-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.access-icon.on {
+  background: var(--tint);
+  color: var(--on-tint);
+}
+
+.access-icon .globe,
+.access-icon.on .lock {
+  display: none;
+}
+
+.access-icon.on .globe {
+  display: block;
+}
+
+.access-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.access-note,
+.access-role-fixed {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.access-pick,
+.access-role {
+  height: 100%;
+  padding: 4px 26px 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  field-sizing: content;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.access-pick {
+  margin-left: -8px;
+  font-weight: 600;
+}
+
+.access-role {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.access-pick:hover,
+.access-role:hover {
+  background: var(--hover);
+}
+
+.access-pick option,
+.access-role option {
+  background: var(--menu);
+  color: var(--text);
+}
+
+.access-menu .icon,
+.access-role-menu .icon {
+  right: 4px;
+}
+
+.access-fixed {
+  font-weight: 600;
+}
+
+.access-fixed:empty,
+.access-role-fixed:empty {
+  display: none;
+}
+
 
 /* ---- The list */
 

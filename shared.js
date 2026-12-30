@@ -18,8 +18,9 @@
 // sees the list, and has it in their Google Tasks named "… (view only)", but can't change
 // it. Nothing's sent for them here (see viewOnly), and what they change in Google Tasks
 // is put back by the server. The owner can make someone else the owner, and is an editor
-// then (…_make_owner.sql). Anyone in a list can mute its notifications, for themself alone
-// (…_mute_lists.sql).
+// then (…_make_owner.sql), and can let anyone with the list's link join it, as an editor or
+// a viewer (…_link_access.sql). Anyone in a list can mute its notifications, for themself
+// alone (…_mute_lists.sql).
 
 var shared = (function() {
   var PREFIX = 'cloud:';
@@ -33,6 +34,7 @@ var shared = (function() {
   var started = false; // whether copies are known yet (until then, as last time)
   var roles = {}; // yours in each list, by server list id: owner, editor or viewer
   var mutes = null; // the lists you've muted, by server list id, once the server's said (…_mute_lists.sql)
+  var links = {}; // lists anyone can join with their link, by server list id: { role, key } (…_link_access.sql)
 
   var self = {
     inCloud: available,
@@ -63,6 +65,10 @@ var shared = (function() {
     flush: flush,
     check: check,
     link: link,
+    linkAccess: linkAccess,
+    readLinkAccess: readLinkAccess,
+    setLinkAccess: setLinkAccess,
+    joinByLink: joinByLink,
     people: people,
     who: who,
     assign: assign,
@@ -116,6 +122,7 @@ var shared = (function() {
     linked = {};
     roles = {};
     mutes = null;
+    links = {};
     started = false;
     $.each(poking, function(hub, p) { clearTimeout(p.timer); });
     poking = {};
@@ -486,7 +493,7 @@ var shared = (function() {
       answer(db.rpc('join_lists'), next, next);
     });
     function next() {
-      var left = 4, rows = null, mine = null, places = null, quiet = null;
+      var left = 5, rows = null, mine = null, places = null, quiet = null;
       function both() {
         if (--left) return;
         if (quiet) {
@@ -509,6 +516,11 @@ var shared = (function() {
       answer(db.from('google_copies').select('list_id,tasklist,wanted,state').eq('user_id', me), function(r) { mine = r || []; both(); }, both);
       answer(db.from('list_members').select('list_id,role').eq('user_id', me), function(r) { places = r || []; both(); }, both);
       answer(db.from('list_mutes').select('list_id'), function(r) { quiet = r || []; both(); }, both);
+      answer(db.from('list_links').select('list_id,role,key'), function(r) {
+        links = {};
+        $.each(r || [], function(i, k) { links[k.list_id] = { role: k.role, key: k.key }; });
+        both();
+      }, both);
     }
   }
 
@@ -1253,12 +1265,53 @@ var shared = (function() {
 
   // tabandtick.com/join/#list=<id>: it opens the iPhone or Android app if it's there
   // (see .well-known), and otherwise goes on to the site, at /#list=<id>
+  // The list's link: with its key, when anyone with the link can join (see linkAccess)
   function link(listId) {
     var site = location.protocol === 'chrome-extension:' ? 'https://tabandtick.com/' : location.origin + location.pathname.replace(/[^/]*$/, '');
-    return site + 'join/#list=' + encodeURIComponent(hubOf(listId) || '');
+    var hub = hubOf(listId) || '', open = links[hub];
+    return site + 'join/#list=' + encodeURIComponent(hub) + (open ? '&key=' + encodeURIComponent(open.key) : '');
   }
 
-  // Who's in the list: done([{ id, user, name, email, role, type, photo, pending }]), role
+  // Whether anyone with the list's link can join it, as Google Docs' General access:
+  // { role: editor or viewer, key }, or null when only the people added can (Restricted)
+  function linkAccess(listId) {
+    return links[hubOf(listId)] || null;
+  }
+
+  // Asks the server again, as it may have been changed on another device: done(linkAccess)
+  function readLinkAccess(listId, done, failed) {
+    var hub = hubOf(listId);
+    if (!hub || !client()) return later(failed, 401);
+    answer(db.from('list_links').select('role,key').eq('list_id', hub), function(rows) {
+      if (rows && rows[0]) links[hub] = { role: rows[0].role, key: rows[0].key };
+      else delete links[hub];
+      done(links[hub] || null);
+    }, failed);
+  }
+
+  // The owner lets anyone with the link join, as an editor or a viewer (role), or only the
+  // people added (null). Turned on again, it's a new link. done(linkAccess)
+  function setLinkAccess(listId, role, done, failed) {
+    var hub = hubOf(listId);
+    if (!hub || !client()) return later(failed, 401);
+    answer(db.rpc('set_link_access', { l: hub, role: role || null }), function(key) {
+      if (role && key) links[hub] = { role: role, key: key };
+      else delete links[hub];
+      done(links[hub] || null);
+    }, failed);
+  }
+
+  // Joins the list with its link's key: done(your role in it). failed(404) when the link
+  // doesn't let anyone join (turned off, or changed), 403 without a Google sign-in, 409 when
+  // the list is full, 429 after joining too many lists with links today.
+  function joinByLink(hub, key, done, failed) {
+    if (!client()) return later(failed, 401);
+    whoAmI(function() {
+      answer(db.rpc('join_by_link', { l: hub, key: key }), done, failed);
+    });
+  }
+
+  // Who's in the list: done([{ id, user, name, email, role, type, photo, pending, viaLink }]), role
   // being owner, writer (an editor) or reader (a viewer), as Google Drive has them.
   // Kept, to say who changed what: see who().
   function people(listId, done, failed) {
@@ -1267,7 +1320,7 @@ var shared = (function() {
     var f = entry(hub);
     answer(db.rpc('list_people', { l: f.id }), function(rows) {
       var all = $.map(rows || [], function(p) {
-        return { id: p.email, user: p.user_id || '', name: p.name || '', email: p.email, role: p.role === 'owner' ? 'owner' : p.role === 'viewer' ? 'reader' : 'writer', type: 'user', photo: p.photo || '', pending: !p.joined };
+        return { id: p.email, user: p.user_id || '', name: p.name || '', email: p.email, role: p.role === 'owner' ? 'owner' : p.role === 'viewer' ? 'reader' : 'writer', type: 'user', photo: p.photo || '', pending: !p.joined, viaLink: !!p.via_link };
       });
       f.people = {};
       $.each(all, function(i, p) { if (p.user) f.people[p.user] = p; });
