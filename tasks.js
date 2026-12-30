@@ -1034,15 +1034,17 @@ function chosenTab(id) {
 }
 
 function showTabs() {
-  var cards = $('#cards .card'), want = chosenTab(), viewing = assignedView();
+  var cards = $('#cards .card'), want = chosenTab(), viewing = assignedView(), today = todayView();
   if (!cards.filter(function() { return this.list === want; }).length) want = cards.length ? cards[0].list : null;
   cards.each(function() { $(this).toggleClass('current', this.list === want); });
   showAssigned();
   if (listDrag && listDrag.tab) return; // the finger's on a tab: made again when it's let go
-  $('#list-tabs').empty().append(anyShared() ? $('<button type="button" role="tab" class="tab assigned-tab"></button>')
+  $('#list-tabs').empty().append(cards.length ? $('<button type="button" role="tab" class="tab today-tab"></button>')
+    .attr('aria-selected', String(today)).toggleClass('on', today).append(TODAY_TAB, $('<span class="label">Today</span>'), $('<span class="tab-count"></span>')) : null,
+  anyShared() ? $('<button type="button" role="tab" class="tab assigned-tab"></button>')
     .attr('aria-selected', String(viewing)).toggleClass('on', viewing).append(PERSON_TAB, $('<span class="label">Assigned to me</span>'), $('<span class="tab-count"></span>')) : null,
   cards.map(function() {
-    var list = findList(this.list) || {}, on = this.list === want && !viewing;
+    var list = findList(this.list) || {}, on = this.list === want && !viewing && !today;
     return $('<button type="button" role="tab" class="tab"></button>').attr({ 'data-list': this.list, 'aria-selected': String(on) })
       .toggleClass('on', on).append($('<span class="label"></span>').text(list.title || ''), list.shared ? $(PEOPLE).attr('aria-hidden', 'true') : null,
         $('<span class="tab-count"></span>'))[0];
@@ -1067,13 +1069,13 @@ function scrollToTab(tab) {
   else if (at.right > box.right) strip.scrollLeft += at.right - box.right;
 }
 
-// Assigned to me, where a page can be a list's or its: in place of a list's id (see
-// startSwipe). Not one Google would give a list.
-var ASSIGNED = '*';
+// Assigned to me and Today, where a page can be a list's or theirs: in place of a list's
+// id (see startSwipe). Not ones Google would give a list.
+var ASSIGNED = '*', TODAY = '+';
 
-// The page a tab is for, and the one whose tab is on: a list's id, or ASSIGNED
+// The page a tab is for, and the one whose tab is on: a list's id, ASSIGNED or TODAY
 function tabPage(tab) {
-  return $(tab).hasClass('assigned-tab') ? ASSIGNED : $(tab).attr('data-list');
+  return $(tab).hasClass('assigned-tab') ? ASSIGNED : $(tab).hasClass('today-tab') ? TODAY : $(tab).attr('data-list');
 }
 
 // While a swipe to another page settles, that page: the counts are as if it's chosen
@@ -1084,22 +1086,24 @@ function pageOn() {
   return tabComing || tabPage($('#list-tabs .tab.on'));
 }
 
-// How many open tasks in shared lists are yours (see showAssigned)
-var yoursOpen = 0;
+// How many open tasks in shared lists are yours, and how many are due today or before
+// (see showAssigned)
+var yoursOpen = 0, todayOpen = 0;
 
 // On a phone, each other list's tab says how many open tasks it has, as in Google's app
-// (see updateToDoCount), and Assigned to me's how many are yours; not the one shown, nor
-// one with none. One going as a swipe settles is left as it is (see settleSwipe).
+// (see updateToDoCount), Assigned to me's how many are yours, and Today's how many are
+// due today or before; not the one shown, nor one with none. One going as a swipe
+// settles is left as it is (see settleSwipe).
 function showTabCount(tab, on) {
-  var id = tabPage(tab), list = id !== ASSIGNED && findList(id), count = $(tab).find('.tab-count');
-  var n = id !== on && (id === ASSIGNED ? yoursOpen : list && list.count);
+  var id = tabPage(tab), list = id !== ASSIGNED && id !== TODAY && findList(id), count = $(tab).find('.tab-count');
+  var n = id !== on && (id === ASSIGNED ? yoursOpen : id === TODAY ? todayOpen : list && list.count);
   if (count.hasClass('leaving')) return;
   count.toggle(!!n).empty().append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
 }
 
 function showTabCounts() {
   var on = pageOn();
-  $('#list-tabs .tab').filter('.assigned-tab, [data-list]').each(function() { showTabCount(this, on); });
+  $('#list-tabs .tab').filter('.today-tab, .assigned-tab, [data-list]').each(function() { showTabCount(this, on); });
 }
 
 function chooseTab(id) {
@@ -1117,6 +1121,8 @@ function chooseTab(id) {
 var PERSON_ICON = '<svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="5.5" r="2.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M2 13.5c.5-2.4 2.3-3.7 4.5-3.7s4 1.3 4.5 3.7M12.5 4.5v4M10.5 6.5h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" fill="none"/></svg>';
 // The chevron of a dropdown, as the task page's list has (see .role-menu)
 var CHEVRON = '<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+// A calendar, for Today
+var TODAY_TAB = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
 var PERSON_TAB = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c.8-3.8 4-6 8-6s7.2 2.2 8 6"/></svg>';
 
 // Who a task is for, if it's in a shared list and they're known: their person
@@ -1223,6 +1229,13 @@ var stayInView = {}; // made in the view, but couldn't be given to you, by task 
 
 function madeForYou(todo) {
   var el = todo[0], list = el && el.card && el.card[0].list, me = shared.me();
+  if (el && $('body').hasClass('today-view')) { // in Today, it's due today: a date typed in it is read still (see takeDate)
+    if (!current(todo).due) {
+      todo.parent().find('.due').val(el.dueOfView = dayFrom(0));
+      renderMeta(todo.parent());
+    }
+    return;
+  }
   if (!list || !$('body').hasClass('assigned-view') || !shared.isShared(list) || !me || el.assignee) return; // (as this page shows it: see keydown)
   el.assignee = me;
   el.forYou = true; // until Google's made it
@@ -1289,6 +1302,7 @@ function giveToYou(id, tries, began) {
 // name, as Google's app has Starred. On a phone, a tab before the lists; on a computer,
 // above them. Chosen on this device.
 
+// (Leaving it, to a list, leaves Today too: see chooseTab)
 function assignedView(on) {
   try {
     if (on !== undefined) localStorage.setItem('tabandtick-view', on ? 'assigned' : '');
@@ -1302,15 +1316,122 @@ function anyShared() {
 
 // Swiped to, the page stays where it is (see settleSwipe); otherwise it goes to the top
 function viewAssigned(on, swiped) {
+  goToView(function() { assignedView(on); }, on && 'Assigned to me', swiped);
+}
+
+function viewToday(on, swiped) {
+  goToView(function() { todayView(on); }, on && 'Today', swiped);
+}
+
+function goToView(choose, name, swiped) {
   taskPage.close();
   closeMenu();
   var active = $(document.activeElement);
   if (active.closest('#cards ul.list').length) active.blur(); // a task being edited is left, or it'd stay (see showAssigned)
-  assignedView(on);
+  choose();
   showTabs();
   refreshRows();
   if (!swiped) window.scrollTo(0, 0);
-  announce(on ? 'Assigned to me' : $('#list-tabs .tab.on').text() || 'All lists');
+  announce(name || $('#list-tabs .tab.on').text() || 'All lists');
+}
+
+// Whether a page, a list's id, ASSIGNED or TODAY, is there to be shown (see startSwipe)
+function pageThere(id) {
+  return id === ASSIGNED ? anyShared() : id === TODAY ? lists.length > 0 && $('#cards .card').length > 0 : cardFor(id).length > 0;
+}
+
+// Which of the two is on: what the page says of what can't be done there
+function viewName() {
+  return todayView() ? 'Today' : 'Assigned to me';
+}
+
+// ---- Today: the tasks with a date that aren't done, from every list, each under its
+// list's name, as Assigned to me has them: under Overdue, Today, Tomorrow and Later, by
+// date. Google Tasks' own apps have no such view (only Starred); Microsoft To Do has My
+// Day and Planned. Dates are Google's own; a reminder time doesn't change where one goes.
+// On a phone, the first tab; on a computer, above the lists. Chosen on this device.
+
+function todayView(on) {
+  try {
+    if (on !== undefined) localStorage.setItem('tabandtick-view', on ? 'today' : '');
+    return localStorage.getItem('tabandtick-view') === 'today' && lists.length > 0;
+  } catch (e) { return !!on; }
+}
+
+// What Today shows, whether it's on or not: for each card, its rows, whether each is
+// shown, its place (a CSS order: the rows stay in the list's order, so nothing's moved
+// back on leaving), and the heading over it, if any; and how many are due today or
+// before. A task and its subtasks go together, by the first date among them; one with
+// none of its own is shown over a subtask that has one, as Assigned to me does. As a
+// search does, a task being edited there, or open on its page, stays until it's left.
+function todayPage() {
+  var today = dayFrom(0), tomorrow = dayFrom(1), n = 0, any = false, active = document.activeElement, cards = [];
+  $('#cards .card').each(function() {
+    var card = $(this), rows = card.find('.claire > li'), families = [], shown = [], order = [], group = [];
+    rows.each(function(i) {
+      var row = $(this), todo = row.children('.todo'), due = !todo.hasClass('checked') && current(todo).due || '';
+      if (!row.hasClass('subtask') || !families.length) families.push({ at: families.length, rows: [], due: '' });
+      var f = families[families.length - 1];
+      f.rows.push(i);
+      if (due && (!f.due || due < f.due)) f.due = due;
+      if (due && due <= today) n++;
+      var el = todo[0];
+      shown[i] = !!due || (!el.id && !el.arriving) || taskPage.has(el) || $.contains(this, active);
+      group[i] = null;
+    });
+    // Where each goes: by its date; but one being edited, open on its page, or new, stays
+    // where it was until it's left (see the focusout in script.js), as a sorted list's
+    // does, and a new one goes after the one it was made after
+    $.each(families, function(i, f) {
+      var first = $(rows[f.rows[0]]).children('.todo')[0], held = f.rows.some(function(at) {
+        var el = $(rows[at]).children('.todo')[0];
+        return !el.id || taskPage.has(el) || $.contains(rows[at], active);
+      });
+      if (f.due) shown[f.rows[0]] = true; // over its subtasks
+      f.key = !held ? f.due : first.todayKey !== undefined ? first.todayKey : i ? families[i - 1].key : f.due;
+      first.todayKey = f.key;
+    });
+    var sorted = families.slice().sort(function(a, b) {
+      if (a.key !== b.key) return !a.key ? 1 : !b.key ? -1 : a.key < b.key ? -1 : 1;
+      return a.at - b.at;
+    }), k = 0, heading = null;
+    $.each(sorted, function(i, f) {
+      var name = !f.key ? null : f.key < today ? 'Overdue' : f.key === today ? 'Today' : f.key === tomorrow ? 'Tomorrow' : 'Later';
+      if (name && name !== heading) group[f.rows[0]] = heading = name;
+      $.each(f.rows, function(j, at) { order[at] = k++; });
+    });
+    var some = shown.indexOf(true) >= 0;
+    any = any || some;
+    cards.push({ card: card, rows: rows, shown: shown, order: order, group: group, any: some });
+  });
+  var none = tasksLoaded && !any ? 'No tasks have a date. Give one a date, in any list, and it’s here.' : '';
+  return { cards: cards, n: n, none: none };
+}
+
+// The rows either side of this one, of those filtered, as they're seen: in Today, in its
+// order (see todayPage)
+function seenBeside(row, filter) {
+  if (!$('body').hasClass('today-view')) return { previous: row.prevAll(filter).first(), next: row.nextAll(filter).first() };
+  var seen = row.parent().children(filter).add(row).get().sort(function(a, b) { return (+a.style.order || 0) - (+b.style.order || 0); });
+  var at = seen.indexOf(row[0]);
+  return { previous: $(seen[at - 1] || []).not(row), next: $(seen[at + 1] || []).not(row) };
+}
+
+// Do today, in a task's menu (and so on its page, on a phone): its date is today, as if
+// chosen, so a repeating one's is as Google keeps it then (see keptDate). With an undo.
+function doToday(todo) {
+  var el = todo[0], row = todo.parent(), was = current(todo).due, today = dayFrom(0);
+  if (!el || cantChange(el.card) || todo.hasClass('checked') || was === today) return;
+  row.find('.due').val(today).trigger('change');
+  showAssigned(); // in Today, it goes under Today
+  var undone = false;
+  function undo() {
+    undone = true;
+    row.find('.due').val(was).trigger('change');
+    showAssigned();
+  }
+  canUndo(function() { return !undone && $.contains(document, el) && current(todo).due === today; }, undo);
+  showMessage('Due Today.', 'Undo', undo, 5000);
 }
 
 // What Assigned to me shows, whether it's on or not: for each card, its rows and whether
@@ -1344,22 +1465,34 @@ function assignedPage() {
 // Which tasks and lists it shows (see assignedPage), and how many are yours: on its tab
 // when it isn't chosen. The others are .out-of-view: the keys pass over them (see
 // keydown), and they can't be joined or moved past meanwhile.
+//
+// Today (see todayPage) is shown the same way, body.assigned-view and .out-of-view, with
+// body.today-view for what's its own: its order and headings.
 function showAssigned() {
-  var on = assignedView();
-  $('body').toggleClass('assigned-view', on);
-  if (!on) stayInView = {}; // until it's left (see giveToYou)
-  var page = assignedPage(), n = page.n, none = on ? page.none : '';
-  $.each(page.cards, function(i, c) {
-    c.rows.each(function(j) { $(this).toggleClass('out-of-view', on && !c.shown[j]); });
+  var today = todayView(), mine = assignedView(), on = mine || today;
+  $('body').toggleClass('assigned-view', on).toggleClass('today-view', today);
+  if (!mine) stayInView = {}; // until it's left (see giveToYou)
+  var page = assignedPage(), day = todayPage(), n = page.n, view = today ? day : page, none = on ? view.none : '';
+  $.each(view.cards, function(i, c) {
+    c.rows.each(function(j) {
+      $(this).toggleClass('out-of-view', on && !c.shown[j]);
+      var order = today ? String(c.order[j]) : '', heading = today ? c.group[j] : null;
+      if (this.style.order !== order) this.style.order = order;
+      if ($(this).attr('data-today') !== (heading || undefined)) $(this).attr('data-today', heading);
+    });
     c.card.find('.done-list > li.out-of-view').removeClass('out-of-view'); // ticked while it was on
+    c.card.find('.done-list > li[data-today]').removeAttr('data-today').css('order', '');
     c.card.toggleClass('in-view', on && c.any);
   });
   $('#none-assigned').text(none).css('display', none ? 'block' : 'none');
-  $('#assigned-view').prop('hidden', !anyShared()).attr('aria-pressed', String(on)).find('.count').empty()
-    .append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' open')[0]] : null);
+  function count(button, n, said) {
+    button.find('.count').empty().append(n ? [$('<span aria-hidden="true"></span>').text(n)[0], $('<span class="sr-only"></span>').text(', ' + n + ' ' + said)[0]] : null);
+  }
+  count($('#assigned-view').prop('hidden', !anyShared()).attr('aria-pressed', String(mine)), n, 'open');
+  count($('#today-view').prop('hidden', !lists.length).attr('aria-pressed', String(today)), day.n, 'due');
   yoursOpen = n;
-  var tab = $('#list-tabs .assigned-tab')[0];
-  if (tab) showTabCount(tab, pageOn());
+  todayOpen = day.n;
+  $('#list-tabs .assigned-tab, #list-tabs .today-tab').each(function() { showTabCount(this, pageOn()); });
 }
 
 function newCard(list) {
@@ -3554,7 +3687,7 @@ function taskRow(task, card) {
         '<button type="button" class="chip clear-person" aria-label="Unassign">&times;</button>')),
     sourceLinks(task.links, task.assignmentInfo),
     $('<div class="menu" role="menu"></div>').append($.map([
-      ['select', 'Select'], ['details', 'Notes and due date'], ['subtask', 'Add a subtask'], ['indent', 'Make subtask'], ['outdent', 'Move out'],
+      ['select', 'Select'], ['details', 'Notes and due date'], ['today', 'Do today'], ['subtask', 'Add a subtask'], ['indent', 'Make subtask'], ['outdent', 'Move out'],
       ['top', 'Move to top'], ['up', 'Move up'], ['down', 'Move down'], ['delete', 'Delete']
     ], function(item) {
       return $('<button type="button" role="menuitem"></button>').attr('data-move', item[0]).text(item[1]);
@@ -3935,11 +4068,12 @@ function timeCanBeKept(el) {
 function takeDate(todo) {
   var el = todo[0];
   if (!el || el.deleted || todo.hasClass('checked')) return;
-  var now = current(todo), was = el.titleWas === undefined ? el.saved && el.saved.title : el.titleWas;
-  if (now.due || now.title === was || now.title === el.keptTitle) return;
+  var now = current(todo), was = el.titleWas === undefined ? el.saved && el.saved.title : el.titleWas, given = now.due && now.due === el.dueOfView ? now.due : '';
+  if ((now.due && !given) || now.title === was || now.title === el.keptTitle) return;
   var found = (timeCanBeKept(el) && typedTime(now.title)) || typedDate(now.title);
   if (!found || !found.title) return;
   var minute = found.minute;
+  delete el.dueOfView;
   setValues(todo, $.extend({}, now, { title: found.title, due: found.due }));
   if (minute !== undefined) {
     if (el.id) setTaskTime(todo, minute);
@@ -3951,7 +4085,7 @@ function takeDate(todo) {
     el.keptTitle = now.title; // as you want it: not read again unless you change it
     delete el.pendingTime;
     if (minute !== undefined && el.id) setTaskTime(todo, null);
-    setValues(todo, $.extend(current(todo), { title: now.title, due: '' }));
+    setValues(todo, $.extend(current(todo), { title: now.title, due: given }));
     el.lastTitle = now.title;
     saveSoon(todo);
   }
@@ -3998,6 +4132,7 @@ function renderMeta(row) {
   row.find('.day-pick').toggle(canTime && timed).find('.pick-day').toggleClass('on', !!before).find('.day-label').text(remindDayName(before));
   row.find('.clear-time').toggle(canTime && timed);
   row.find('.when').text(when).toggleClass('overdue', !!overdue);
+  row.toggleClass('due-today', values.due === isoDay(new Date())); // Do today, in its menu, isn't
   // Its deadline, if it has one: red once that day has gone
   var late = values.deadline && values.deadline < isoDay(new Date()) && !completedAt;
   var until = !completedAt && values.deadline ? 'Deadline: ' + dayName(values.deadline) : '';
@@ -4265,6 +4400,7 @@ function nowMade(todo, result) {
     delete el.pendingTime;
     if (current(todo).due) setTaskTime(todo, minute);
   }
+  if ($('body').hasClass('today-view')) showAssigned(); // made there: in its place, once it's left (see todayPage)
   if (el.parentTask !== result.parent) moveTask(todo); // indented or moved out while being made
   var box = todo.siblings('input[type=checkbox]');
   if (box.prop('checked')) setCompleted(box);
@@ -4699,8 +4835,8 @@ function moveRow(todo, how) {
     showMessage('Clear the search to move or indent tasks.', null, null, 4000);
     return true;
   }
-  if (assignedView() && how !== 'subtask') { // so may they in Assigned to me
-    showMessage('Leave Assigned to me to move or indent tasks.', null, null, 4000);
+  if ($('body').hasClass('assigned-view') && how !== 'subtask') { // so may they in Assigned to me, and Today
+    showMessage('Leave ' + viewName() + ' to move or indent tasks.', null, null, 4000);
     return true;
   }
   if (/^(top|up|down)$/.test(how) && sortedHere(todo)) return true;

@@ -2652,7 +2652,9 @@ check('...and at the last list, to nothing: not New list', await onTab(), ['L2',
 await swipeAcross(200);
 check('swiping right goes back', await onTab(), ['L1', 'L1']);
 await swipeAcross(200);
-check('...and at the first list, to nothing', await onTab(), ['L1', 'L1']);
+check('...and from the first list, to Today, the first page', await js(`[todayView(), $('#list-tabs .tab.on').hasClass('today-tab'), $('#list-tabs .tab').first().hasClass('today-tab')]`), [true, true, true]);
+await js(`chooseTab('L1'); window.scrollTo(0, 0); true`);
+await wait(100);
 await swipeAcross(-80, 200);
 check('a mostly up-and-down move stays on the list', await onTab(), ['L1', 'L1']);
 await swipeAcross(-80, 0, { pause: 200 });
@@ -2745,11 +2747,13 @@ await js(`window.titlesWere = [findList('L1').title, findList('L2').title]; find
   check('(the next tab goes past the end of the tabs, as they start)', before, [true, 0]);
   check('...swiping to it, the tabs scroll along under the line, which stays in sight, from the finger moving to it settling', [inSight(there.moved), there.moved[2] > 0,
     there.frames.length > 3 && [there.letGo, ...there.frames].every(inSight), inSight(there.settled), await onTab()], [true, true, true, true, ['L2', 'L2']]);
-  check('...the tabs don’t move along as it’s let go, though the counts change', there.letGo[3] - there.moved[3], 0);
+  // (to within a pixel: where a tab starts half a pixel along, as one after Today can, the tabs
+  // scrolled a fraction of one round it either way)
+  check('...the tabs don’t move along as it’s let go, though the counts change', Math.abs(there.letGo[3] - there.moved[3]) <= 1 || there.letGo[3] - there.moved[3], true);
   check('...and it ends with its tab in the middle: nothing moves once it’s chosen', [await middle(), stillAtEnd(there, 2) || there], [true, true]);
   const back = await swipeFrames(240, look);
-  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), back.letGo[3] - back.moved[3], await onTab(), await middle(),
-    stillAtEnd(back, 2) || back], [true, 0, ['L1', 'L1'], true, true]);
+  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), Math.abs(back.letGo[3] - back.moved[3]) <= 1, await onTab(), await middle(),
+    stillAtEnd(back, 2) || back], [true, true, ['L1', 'L1'], true, true]);
   // A tab wider than the tabs: they go to its start, as when it's chosen (see scrollToTab)
   await js(`findList('L2').title = 'Presents to wrap before Christmas, and the cards to write for everyone'; chooseTab('L1'); $('#list-tabs')[0].scrollLeft = 0; true`);
   const wideFirst = await js(`tabOf('L2')[0].getBoundingClientRect().width > $('#list-tabs')[0].getBoundingClientRect().width`);
@@ -2829,7 +2833,8 @@ await js(`window.wasShared = { isShared: shared.isShared, who: shared.who, peopl
   chooseTab('L1'); true`);
 const who = () => js(`cardFor('L2').find('.claire > li').map(function() { return $(this).children('.todo').val() + ':' + $(this).find('.who > span:not(.face)').text(); }).get()`); // the name, not the face's letter
 check('in a shared list, who a task is for shows under it: their name, or You', await who(), ['Pears:Sam', 'Plums:You', 'Figs:']);
-check('...and on a phone, Assigned to me is the first tab, saying how many are yours', await js(`$('#list-tabs .tab').first().text()`), 'Assigned to me1, 1 open');
+check('...and on a phone, Assigned to me is a tab before the lists, after Today, saying how many are yours', await js(`[$('#list-tabs .assigned-tab').text(), $('#list-tabs .assigned-tab').prev().hasClass('today-tab'), $('#list-tabs .assigned-tab').next().attr('data-list')]`),
+  ['Assigned to me1, 1 open', true, 'L1']);
 await js(`$('#p3').parent().find('.pick-person').click(); true`);
 await wait(50);
 check('Assign lists the people who’ve joined the list', await js(`[$('#p3').parent().find('.assign').hasClass('menu-open'), $('#p3').parent().find('.pick-person').attr('aria-expanded'),
@@ -2850,7 +2855,7 @@ await js(`assignFails = 409; hideMessage(); assignTask($('#p3'), 'me'); true`);
 await wait(50);
 check('...and a task the server doesn’t know yet waits', [(await who())[2], await js(`$('#message span').text()`)], ['Figs:', 'Could not assign it yet. Try again in a moment.']);
 await js(`assignFails = 0; hideMessage(); showAssignee('L2', 'p1', 'me'); true`);
-check('someone else gives you one: shown at once, and counted', [(await who())[0], await js(`$('#list-tabs .tab').first().find('.tab-count').text()`)], ['Pears:You', '2, 2 open']);
+check('someone else gives you one: shown at once, and counted', [(await who())[0], await js(`$('#list-tabs .assigned-tab').find('.tab-count').text()`)], ['Pears:You', '2, 2 open']);
 await js(`$('#list-tabs .assigned-tab').click(); true`);
 await wait(100);
 const view = () => js(`[$('body').hasClass('assigned-view'), $('#cards .card:visible').map(function() { return this.list; }).get(), $('#cards .claire > li:visible .todo').map(function() { return this.value; }).get(), $('#list-tabs .tab.on').text()]`);
@@ -2883,7 +2888,9 @@ check('a list’s tab leaves it', await view(), [false, ['L1'], await js(`cardFo
   check('...and the counts are as when it’s chosen: Assigned to me’s goes, the list left gets one', await js(`$('#list-tabs .tab').filter('.assigned-tab, [data-list]').map(function() { var c = $(this).find('.tab-count'); return c.is(':visible') ? c.children().first().text() : '-'; }).get()`),
     ['-', ...await js(`[findList('L1').count, findList('L2').count].map(function(n) { return n ? String(n) : '-'; })`)]);
   await swipeAcross(200);
-  check('...and before it, there’s nothing', (await view())[0], true);
+  check('...and before it, Today', [await js('todayView()'), await js(`$('#list-tabs .tab.on').hasClass('today-tab')`)], [true, true]);
+  await js(`viewAssigned(true); true`);
+  await wait(100);
   const outOf = await swipeAcross(-200, 0, { during: `[${copied}, tabOf('L1').hasClass('coming')]` });
   check('from Assigned to me, swiping left goes to the first list, which comes in as it will be', [outOf, await view()],
     [[[l1[1], [l1[0]], tasksThen], true], [false, ['L1'], l1[1], l1[0]]]);
@@ -3132,6 +3139,131 @@ check('...until it’s clicked again', [(await view())[0], (await view())[1].len
 }
 await js(`cardFor('L2').find('.claire').empty().append(keptL2); delete findList('L2').shared; Object.assign(shared, wasShared); assignedView(false); showTabs(); refreshRows(); true`);
 check('with no shared list, there’s no Assigned to me', await js(`[$('#assigned-view').is(':visible'), $('#list-tabs .assigned-tab').length]`), [false, 0]);
+
+// ---- Today: every list's tasks with a date that aren't done, each under its list's name,
+// under Overdue, Today, Tomorrow and Later. On a phone the first tab; on a computer, above
+// the lists (see todayPage).
+{
+  await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  await wait(300);
+  await js(`window.keptToday = [cardFor('L1').find('.claire').children().detach(), cardFor('L2').find('.claire').children().detach()];
+    [['Rent', 't1', -2], ['Milk', 't2', null], ['Party', 't3', null], ['Cake', 't4', 1, 't3'], ['Trip', 't5', 9]].forEach(function(t, i) {
+      cardFor('L1').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', position: String(i), parent: t[3], due: t[2] === null ? undefined : dayFrom(t[2]) + 'T00:00:00.000Z' }, cardFor('L1')));
+    });
+    [['Pay', 't6', 0], ['Plan', 't7', null]].forEach(function(t, i) {
+      cardFor('L2').find('.claire').append(taskRow({ id: t[1], title: t[0], status: 'needsAction', position: String(i), due: t[2] === null ? undefined : dayFrom(t[2]) + 'T00:00:00.000Z' }, cardFor('L2')));
+    });
+    cardFor('L1').find('.done-list').append(taskRow({ id: 't8', title: 'Bins', status: 'completed', due: dayFrom(0) + 'T00:00:00.000Z', completed: new Date().toISOString() }, cardFor('L1')));
+    setServer([{ id: 't1' }, { id: 't2' }, { id: 't3' }, { id: 't4', parent: 't3' }, { id: 't5' }, { id: 't6' }, { id: 't7' }]);
+    chooseTab('L1'); refreshRows(); window.scrollTo(0, 0); true`);
+  // Each card shown, with its tasks as they're seen, top to bottom, and the headings over them
+  const seen = (root = 'document') => js(`$(${root}).find('#cards .card').filter(function() { return this.getClientRects().length; }).map(function() {
+    var rows = $(this).find('.claire > li').filter(function() { return this.getClientRects().length; }).get().sort(function(a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+    return this.list + ': ' + rows.map(function(li) { var h = getComputedStyle(li, '::before').content.replace(/^"|"$/g, ''); return (h && h !== 'none' ? '[' + h + '] ' : '') + ($(li).hasClass('subtask') ? '-' : '') + $(li).children('.todo').val(); }).join(' ');
+  }).get()`);
+  const all = ['L1: [Overdue] Rent [Tomorrow] Party -Cake [Later] Trip', 'L2: [Today] Pay'];
+  check('on a phone, Today is the first tab, saying how many are due today or before', await js(`$('#list-tabs .tab').first().text()`), 'Today2, 2 open');
+  await tap(...(await box(`$('#list-tabs .today-tab')[0]`)).slice(0, 2));
+  await wait(200);
+  check('Today shows every list’s tasks with a date, under its list’s name, by date under Overdue, Today, Tomorrow and Later; a task over a subtask with one; none done',
+    [await seen(), await js(`[$('body').hasClass('today-view'), $('#list-tabs .tab.on').text(), localStorage.getItem('tabandtick-view')]`)], [all, [true, 'Today', 'today']]);
+  check('...without adding or Completed', await js(`[cardFor('L1').find('.new-task').is(':visible'), cardFor('L1').find('.done').is(':visible'), $('#fab').is(':visible')]`), [false, false, false]);
+  check('...and the tasks stay in their lists’ order meanwhile, so nothing moves back on leaving', await js(`cardFor('L1').find('.claire > li > .todo').map(function() { return this.value; }).get()`),
+    ['Rent', 'Milk', 'Party', 'Cake', 'Trip']);
+  await js(`focusRow('Rent')`);
+  await key('ArrowDown');
+  check('the keys go from task to task as they’re seen', await js('document.activeElement.value'), 'Party');
+  await key('ArrowUp');
+  check('...both ways', await js('document.activeElement.value'), 'Rent');
+  await js(`document.activeElement.blur(); true`);
+  await wait(50);
+  check('Do today is in a task’s menu, but not one already due today', await js(`[$(${rowOf('Trip')}).find('[data-move=today]').css('display') !== 'none', $(${rowOf('Pay')}).find('[data-move=today]').css('display'), $(${rowOf('Trip')}).find('[data-move=today]').text()]`),
+    [true, 'none', 'Do today']);
+  await js(`$(${rowOf('Trip')}).find('[data-move=today]').click(); true`);
+  await wait(50);
+  check('...where it makes it due today, saying so, and Today puts it there', [await js(`$(${rowOf('Trip')}).find('.due').val()`), await js(`$('#message span').text()`), await seen()],
+    [await js('dayFrom(0)'), 'Due Today.', ['L1: [Overdue] Rent [Today] Trip [Tomorrow] Party -Cake', 'L2: [Today] Pay']]);
+  await js(`$('#message button').click(); true`);
+  await wait(50);
+  check('...and Undo puts its date back', [await js(`$(${rowOf('Trip')}).find('.due').val()`), await seen()], [await js('dayFrom(9)'), all]);
+  // A date changed in Today: it stays put until it's left, as in a list sorted by date
+  await js(`focusRow('Pay'); $(${rowOf('Pay')}).find('.due').val(dayFrom(3)).trigger('change'); refreshRows(); true`);
+  check('a date changed there leaves the task where it is until it’s left', (await seen())[1], 'L2: [Today] Pay');
+  await js(`document.activeElement.blur(); true`);
+  await wait(100);
+  check('...and then it goes where it belongs', (await seen())[1], 'L2: [Later] Pay');
+  await js(`$(${rowOf('Pay')}).find('.due').val(dayFrom(0)).trigger('change'); refreshRows(); true`);
+  await wait(50);
+  // A task made in Today, with Enter: due today, under the one it was made after until it's left
+  await js(`focusRow('Rent')`);
+  await key('Enter');
+  await cdp('Input.insertText', { text: 'Gas' });
+  check('Enter there makes a task due today, under the one it was made after while it’s written', [(await seen())[0], await js(`$(document.activeElement).parent().find('.due').val()`)],
+    ['L1: [Overdue] Rent Gas [Tomorrow] Party -Cake [Later] Trip', await js('dayFrom(0)')]);
+  await js(`document.activeElement.blur(); true`);
+  await wait(700); // Google's made it
+  check('...and once it’s left, it goes under Today', [(await seen())[0], await js(`!!$(${rowOf('Gas')}).children('.todo').attr('id')`)], ['L1: [Overdue] Rent [Today] Gas [Tomorrow] Party -Cake [Later] Trip', true]);
+  check('...and it’s counted', await js('todayOpen'), 3);
+  // Tapped, a task opens on its page, as in a list, where its menu has Do today
+  await js(`window.scrollTo(0, 0); true`);
+  const [tx, ty] = await box(`$(${rowOf('Trip')}).children('.todo')[0]`);
+  await tap(tx, ty);
+  await wait(400);
+  check('tapping a task there opens its page', await js(`[taskPage.shown(), $('li.on-page > .todo').val()]`), [true, 'Trip']);
+  await tap(...(await box(`$('li.on-page > .more')[0]`)).slice(0, 2));
+  await wait(200);
+  check('...whose menu has Do today', await js(`$('li.on-page > .menu [data-move=today]').is(':visible')`), true);
+  await tap(...(await box(`$('li.on-page > .menu [data-move=today]')[0]`)).slice(0, 2));
+  await wait(200);
+  check('...which makes it due today there too', [await js(`$('li.on-page .due').val()`), await js(`$('li.on-page .when').text()`)], [await js('dayFrom(0)'), 'Today']);
+  await js(`taskPage.back(); true`);
+  await wait(400);
+  check('...and back in Today, it’s under Today', (await seen())[0], 'L1: [Overdue] Rent [Today] Gas Trip [Tomorrow] Party -Cake');
+  await js(`$(${rowOf('Trip')}).find('.due').val(dayFrom(9)).trigger('change'); hideMessage(); refreshRows(); true`);
+  await wait(50);
+  // Swiping: Today is the first page; while it comes in, a copy shows it as it will be
+  await js(`chooseTab('L1'); window.scrollTo(0, 0); true`);
+  await wait(100);
+  const copy = `(function() {
+    var page = $('#cards .page-copy')[0], root = page && page.shadowRoot;
+    if (!root) return 'no copy';
+    return $(root).find('.card').filter(function() { return this.getClientRects().length; }).map(function() {
+      var rows = $(this).find('.claire > li').filter(function() { return this.getClientRects().length; }).get().sort(function(a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+      return rows.map(function(li) { var h = getComputedStyle(li, '::before').content.replace(/^"|"$/g, ''); return (h && h !== 'none' ? '[' + h + '] ' : '') + $(li).children('.todo').val(); }).join(' ');
+    }).get();
+  })()`;
+  const into = await swipeAcross(200, 0, { during: copy });
+  check('from the first list, swiping right goes to Today, which comes in as it will be', [into, await js('todayView()'), await js(`$('#announce').text()`)],
+    [['[Overdue] Rent [Today] Gas [Tomorrow] Party Cake [Later] Trip', '[Today] Pay'], true, 'Today']);
+  const back = await swipeAcross(-200, 0, { during: copy });
+  check('...and from it, swiping left goes to the first list, in its own order', [back, await onTab(), await seen()],
+    [['Rent Gas Milk Party Cake Trip'], ['L1', 'L1'], ['L1: Rent Gas Milk Party -Cake Trip']]);
+  check('...with nothing left of Today’s order or headings', await js(`$('#cards .claire > li').filter(function() { return this.style.order || this.hasAttribute('data-today'); }).length`), 0);
+  // On a computer: above the lists, with how many
+  await cdp('Emulation.setTouchEmulationEnabled', { enabled: false });
+  await cdp('Emulation.clearDeviceMetricsOverride');
+  await wait(100);
+  check('on a computer, Today is above the lists, with how many', await js(`[$('#today-view').is(':visible'), $('#today-view').text(), $('#today-view').next().is('#assigned-view')]`), [true, 'Today3, 3 due', true]);
+  await js(`$('#today-view').click(); true`);
+  await wait(100);
+  check('...and clicked, shows Today', [await seen(), await js(`$('#today-view').attr('aria-pressed')`)], [['L1: [Overdue] Rent [Today] Gas [Tomorrow] Party -Cake [Later] Trip', 'L2: [Today] Pay'], 'true']);
+  await js(`$(${rowOf('Gas')}).find('[data-move=up]').click(); true`);
+  check('...where tasks can’t be moved, saying why', await js(`$('#message span').text()`), 'Leave Today to move or indent tasks.');
+  check('...and with no task with a date, it says so', await js(`(function() {
+    var a = cardFor('L1').find('.claire').children().detach(), b = cardFor('L2').find('.claire').children().detach(), was = tasksLoaded;
+    tasksLoaded = true;
+    var none = todayPage().none;
+    tasksLoaded = was;
+    cardFor('L1').find('.claire').append(a); cardFor('L2').find('.claire').append(b);
+    return none;
+  })()`), 'No tasks have a date. Give one a date, in any list, and it’s here.');
+  await js(`$('#today-view').click(); true`);
+  check('...until it’s clicked again', [await js(`$('body').hasClass('today-view')`), await js(`localStorage.getItem('tabandtick-view')`)], [false, '']);
+  await wait(300); // saved
+  await js(`hideMessage(); cardFor('L1').find('.claire').empty(); cardFor('L2').find('.claire').empty(); $('#t8').parent().remove();
+    cardFor('L1').find('.claire').append(keptToday[0]); cardFor('L2').find('.claire').append(keptToday[1]); chooseTab('L1'); refreshRows(); true`);
+}
 check('swiping between lists: no page errors', pageErrors, []);
 
 // ---- On a phone, a tapped task opens on a page of its own, as in Google Tasks' app, and the
@@ -3291,7 +3423,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   await begin();
   await tap(...await at('Bravo'));
   await press('.on-page > .more');
-  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Make subtask', 'Delete']);
+  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Do today', 'Make subtask', 'Delete']);
   await press('.on-page [data-move=delete]');
   check('Delete goes back to the list, with no keyboard', [await pageNow(), (await s()).order, await js(`$('#message').text()`)], [['', 'BODY', 0], 'Alpha Charlie', 'Task and 2 subtasks deleted. Undo']);
   await js(`undoRemoval(); true`);
@@ -4014,7 +4146,7 @@ check('...which opens the lists, under the tabs', await js(`[$('#side').is(':vis
 await click(...(await box(`$('#lists input')[0]`)).slice(0, 2));
 await wait(300);
 check('...where ticking it shows it, on screen, and the tab goes', [await phoneTabs(), await js(`$('#list-tabs .tab.on').text()`), await js(`$('#none-shown').is(':visible')`)],
-  [['sam’s list', 'New list'], 'sam’s list', false]);
+  [['Today', 'sam’s list', 'New list'], 'sam’s list', false]);
 await click(...(await box(`$('#header h1')[0]`)).slice(0, 2));
 check('tapping outside closes them', await js(`$('#side').is(':visible')`), false);
 await click(...(await box(`$('.card.current .card-head .more')[0]`)).slice(0, 2));

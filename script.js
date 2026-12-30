@@ -188,7 +188,7 @@ function keydown(event) {
 	var completed = row.parent().is('.done-list');
 	// Not rows on their way from someone else: they can't be changed, or joined, yet. Nor
 	// those a search or Assigned to me hides.
-	var previous = row.prevAll('li:not(.no-match, .arriving, .out-of-view)').first().children('.todo'), next = row.nextAll('li:not(.no-match, .arriving, .out-of-view)').first().children('.todo');
+	var beside = seenBeside(row, 'li:not(.no-match, .arriving, .out-of-view)'), previous = beside.previous.children('.todo'), next = beside.next.children('.todo'); // as they're seen, in Today
 	var searching = $('body').hasClass('searching'), viewing = $('body').hasClass('assigned-view');
 	var wrapped = el.clientHeight > 1.5 * parseFloat($(el).css('line-height'));
 
@@ -264,7 +264,7 @@ function keydown(event) {
 			if (fixed || position !== 0 || !caret) break;
 			if (previous.length && (searching || viewing) && length) {
 				event.preventDefault();
-				showMessage(searching ? 'Clear the search to join tasks.' : 'Leave Assigned to me to join tasks.', null, null, 4000);
+				showMessage(searching ? 'Clear the search to join tasks.' : 'Leave ' + viewName() + ' to join tasks.', null, null, 4000);
 			}
 			else if (previous.length) {
 				event.preventDefault();
@@ -281,7 +281,7 @@ function keydown(event) {
 		case 46: //delete
 			if (fixed || position !== length || !caret || !next.length) break;
 			event.preventDefault();
-			if ((searching || viewing) && next.val()) showMessage(searching ? 'Clear the search to join tasks.' : 'Leave Assigned to me to join tasks.', null, null, 4000);
+			if ((searching || viewing) && next.val()) showMessage(searching ? 'Clear the search to join tasks.' : 'Leave ' + viewName() + ' to join tasks.', null, null, 4000);
 			else mergeRows(todo, next);
 		break;
 
@@ -543,9 +543,9 @@ function searchWords() {
 }
 
 function applySearch(say) {
-	var words = searchWords(), viewing = assignedView();
+	var words = searchWords(), viewing = assignedView() || todayView();
 	$('body').toggleClass('searching', words.length > 0);
-	if (viewing) showAssigned(); // what Assigned to me hides doesn't match either
+	if (viewing) showAssigned(); // what Assigned to me or Today hides doesn't match either
 	$('#cards .card').each(function() {
 		var card = $(this);
 		card.find('ul.list > li').each(function() {
@@ -776,13 +776,13 @@ var settling = null; // ends the swipe let go of at once
 // The page shown: the list's card, or Assigned to me's cards, under what it says if none
 // of the tasks are yours
 function pageNow() {
-	return assignedView() ? $('#none-assigned').filter(':visible').add('#cards .card.in-view') : $('#cards .card.current');
+	return assignedView() || todayView() ? $('#none-assigned').filter(':visible').add('#cards .card.in-view') : $('#cards .card.current');
 }
 
 function startSwipe(s) {
-	var tabs = $('#list-tabs .tab').filter('.assigned-tab, [data-list]'), at = tabs.index(tabs.filter('.on'));
+	var tabs = $('#list-tabs .tab').filter('.today-tab, .assigned-tab, [data-list]'), at = tabs.index(tabs.filter('.on'));
 	s.cur = pageNow();
-	if (at < 0 || (!s.cur.length && !assignedView())) return false;
+	if (at < 0 || (!s.cur.length && !assignedView() && !todayView())) return false;
 	s.from = tabPage(tabs[at]);
 	s.lists = { '1': at + 1 < tabs.length ? tabPage(tabs[at + 1]) : null, '-1': at > 0 ? tabPage(tabs[at - 1]) : null };
 	if (s.cur.is(function() { return $.contains(this, document.activeElement); })) document.activeElement.blur();
@@ -822,8 +822,8 @@ function moveSwipe(s, dx) {
 // The page swiped towards, beside this one: the list's own card; or for Assigned to me, or
 // a list from there, a copy of how it will look (see pageCopy)
 function beside(s, id) {
-	var copy = id === ASSIGNED || s.from === ASSIGNED;
-	if (id === ASSIGNED ? !anyShared() : !cardFor(id).length) return null; // gone meanwhile
+	var copy = id === ASSIGNED || s.from === ASSIGNED || id === TODAY || s.from === TODAY;
+	if (!pageThere(id)) return null; // gone meanwhile
 	var page = copy ? pageCopy(id).appendTo('#cards') : cardFor(id).addClass('peek');
 	page.css({ top: s.top, left: s.left, width: s.width });
 	// Its tasks as tall as their titles: they're measured only when shown
@@ -866,16 +866,18 @@ function pageCopy(id) {
 	if (typeof copySheet === 'string') root.appendChild($('<style></style>').text(copySheet)[0]);
 	else root.adoptedStyleSheets = [copySheet];
 	var html = $('<div></div>').attr('class', document.documentElement.className);
-	var body = $(document.createElement('body')).attr('class', document.body.className).toggleClass('assigned-view', id === ASSIGNED);
+	var body = $(document.createElement('body')).attr('class', document.body.className).toggleClass('assigned-view', id === ASSIGNED || id === TODAY).toggleClass('today-view', id === TODAY);
 	var main = $('<main></main>'), cards = $('<div id="cards"></div>').css('padding', 0);
 	function copy(card) { // as it is, not as it's moving: it can be on the page being swiped from
 		return $(card.cloneNode(true)).removeClass('peek').css({ transform: '', top: '', left: '', width: '' }).appendTo(cards);
 	}
-	if (id === ASSIGNED) {
-		var page = assignedPage();
+	if (id === ASSIGNED || id === TODAY) {
+		var page = id === TODAY ? todayPage() : assignedPage();
 		if (page.none) main.append($('<p id="none-assigned"></p>').text(page.none).css('display', 'block'));
 		$.each(page.cards, function(i, c) {
-			if (c.any) copy(c.card[0]).addClass('in-view').find('.claire > li').each(function(j) { $(this).toggleClass('out-of-view', !c.shown[j]); });
+			if (c.any) copy(c.card[0]).addClass('in-view').find('.claire > li').each(function(j) {
+				$(this).toggleClass('out-of-view', !c.shown[j]).css('order', id === TODAY ? c.order[j] : '').attr('data-today', id === TODAY && c.group[j] || null);
+			});
 		});
 	} else copy(cardFor(id)[0]).addClass('current').removeClass('in-view').find('.out-of-view').removeClass('out-of-view');
 	html.add(body).add(main).css('display', 'contents');
@@ -887,7 +889,7 @@ function pageCopy(id) {
 // list has gone (0 to 1), and the next tab is the one in colour once it's over halfway,
 // as in Google's app.
 function tabOf(id) {
-	return id === ASSIGNED ? $('#list-tabs .assigned-tab') : $('#list-tabs .tab[data-list]').filter(function() { return $(this).attr('data-list') === id; });
+	return id === ASSIGNED ? $('#list-tabs .assigned-tab') : id === TODAY ? $('#list-tabs .today-tab') : $('#list-tabs .tab[data-list]').filter(function() { return $(this).attr('data-list') === id; });
 }
 
 function slideLine(s, part) {
@@ -997,8 +999,9 @@ function settleSwipe(s, go) {
 		$('#list-tabs .tab-count').removeClass('leaving').css({ marginLeft: '', transform: '', transformOrigin: '', opacity: '' });
 		if (!go) return;
 		// Gone meanwhile, or another one chosen: the counts as they are
-		if ((id === ASSIGNED ? !anyShared() : !cardFor(id).length) || pageOn() !== s.from) return showTabCounts();
+		if (!pageThere(id) || pageOn() !== s.from) return showTabCounts();
 		if (id === ASSIGNED) viewAssigned(true, true); // which says so
+		else if (id === TODAY) viewToday(true, true);
 		else {
 			chooseTab(id);
 			announce($('#list-tabs .tab.on').text());
@@ -1174,7 +1177,7 @@ function draggable(row) {
 function startDrag(row, x, y) {
 	var todo = row.children('.todo'), done = row.parent().is('.done-list');
 	if ($('body').hasClass('searching')) return showMessage('Clear the search to move tasks.', null, null, 4000);
-	if ($('body').hasClass('assigned-view')) return showMessage('Leave Assigned to me to move tasks.', null, null, 4000);
+	if ($('body').hasClass('assigned-view')) return showMessage('Leave ' + viewName() + ' to move tasks.', null, null, 4000);
 	if (done && (!todo.attr('id') || hasOpenSubtasks(todo, 'moved'))) return;
 	// A completed one starts at the top level, wherever it is in Completed
 	drag = { todo: todo, card: todo[0].card, rows: row.add(subtaskRows(todo)), x: x, y: y, level: !done && row.hasClass('subtask') ? 1 : 0, done: done };
@@ -1464,6 +1467,7 @@ $(document).ready(function() {
 		else if (isPicked(row) && /^(indent|outdent)$/.test(how)) indentPicked(how);
 		else if (how === 'select') touchPick(row);
 		else if (how === 'details') openDetails(row);
+		else if (how === 'today') doToday(todo);
 		else if (how === 'delete') deleteAndMoveOn(todo);
 		else moveRow(todo, how);
 	}).on('click', '[data-to]', function() {
@@ -1491,6 +1495,7 @@ $(document).ready(function() {
 	}).on('focusout', '.claire li', function(event) { // a sorted list sorts again once you're done in it
 		var card = $(this).closest('.card');
 		if (card.hasClass('sorted') && !$.contains(card.find('.claire')[0], event.relatedTarget)) setTimeout(function() { sortRows(card); });
+		if ($('body').hasClass('today-view') && !$.contains(card.find('.claire')[0], event.relatedTarget)) setTimeout(showAssigned); // and Today puts it in its place
 	}).on('click', '.card-head .share, .card-head .sharers', function() {
 		shareList($(this).closest('.card')[0].list);
 	}).on('click', '.new-task, .empty-new', function() {
@@ -1514,6 +1519,7 @@ $(document).ready(function() {
 	$('#authorize-button, #home .log-in-button').click(handleAuthClick);
 	$('#lists').on('change', 'input', function() { showList($(this).attr('data-list'), this.checked); });
 	$('#assigned-view').on('click', function() { viewAssigned(!assignedView()); });
+	$('#today-view').on('click', function() { viewToday(!todayView()); });
 	// Dragging a list in the sidebar puts it in another place, on this device: see moveList.
 	// A line shows where, above or below the list it's over.
 	var draggedList = null;
@@ -1655,6 +1661,7 @@ $(document).ready(function() {
 	$('#new-list').click(askNewList);
 	$('#list-tabs').on('click', '.tab[data-list]', function() { if (Date.now() >= tabHeldUntil) chooseTab($(this).attr('data-list')); })
 		.on('click', '.assigned-tab', function() { if (!assignedView()) viewAssigned(true); })
+		.on('click', '.today-tab', function() { if (!todayView()) viewToday(true); })
 		.on('click', '.new-list-tab', askNewList)
 		.on('click', '.hidden-tab', function() { // on a phone: the lists' panel, to show a hidden one
 			$('body').toggleClass('side-open');

@@ -27,9 +27,12 @@ document.addEventListener('touchstart', function() { tell('touched', ''); }, tru
 document.addEventListener('pointercancel', function() { tell('log', 'the phone took the touch'); }, true);
 </script>`;
 // With ?fixes (testTheMenuSearchAndShare), My Tasks has 14 tasks, every task shows its menu
-// button, and Shopping can be shared, with made-up people.
+// button, and Shopping can be shared, with made-up people. With ?today (testToday), a task
+// in each of the first three lists has a date: yesterday, tomorrow and in five days.
 const after = `<script>addEventListener('load', function() { setTimeout(function() {
-  var FIXES = location.search === '?fixes';
+  var FIXES = location.search === '?fixes', TODAY = location.search === '?today';
+  var DUE = { L1: [-1], L2: [null, 1], L3: [null, null, 5] };
+  function dayAt(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2) + 'T00:00:00.000Z'; }
   var LONG = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen'];
   var names = ['My Tasks', 'Shopping', 'Work', 'Holiday ideas', 'Books to read'];
   var made = 0, LISTS = names.map(function(title, i) { return { id: 'L' + (i + 1), title: title }; });
@@ -38,7 +41,8 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
     if (path.indexOf('users/@me/lists?') === 0) answer = { items: LISTS };
     else if (path === 'users/@me/lists/@default') answer = LISTS[0];
     else if (m && method === 'GET') answer = { items: /showCompleted=true/.test(path) ? [] : (FIXES && m[1] === 'L1' ? LONG : ['One', 'Two', 'Three']).map(function(n, i) {
-      return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: String(i).padStart(4, '0'), updated: new Date().toISOString() };
+      var due = TODAY && DUE[m[1]] && DUE[m[1]][i] != null ? dayAt(DUE[m[1]][i]) : undefined;
+      return { id: m[1] + i, title: n + ' in ' + m[1], status: 'needsAction', position: String(i).padStart(4, '0'), updated: new Date().toISOString(), due: due };
     }) };
     if (method === 'POST') answer = $.extend({ id: 'new' + made++ }, body);
     setTimeout(function() { if (done) done(answer); }, 5);
@@ -152,7 +156,16 @@ const after = `<script>addEventListener('load', function() { setTimeout(function
         menuTop: inMenu('[data-move=top]'), menuDown: inMenu('[data-move=down]'), menuBox: spotOf(taskMenu()),
         search: spot('#search'), clear: spot('#search .search-clear'),
         listMore: spot('.card.current .card-head .more'), shareItem: spot('.card.current .card-head .menu [data-list-do=share]'),
-        email: spot('#share .share-add input'), role: spot('#share .share-add select') },
+        email: spot('#share .share-add input'), role: spot('#share .share-add select'),
+        // For testToday
+        todayTab: spot('#list-tabs .today-tab'), doToday: inMenu('[data-move=today]'),
+        todayTask: spotOf($('#cards .claire > li:not(.on-page) > .todo').filter(function() { return this.value === 'Two in L2' && this.getClientRects().length; })[0]) },
+      // In Today, each list shown, with its tasks as they're seen, top to bottom, and the headings over them
+      view: $('body').hasClass('today-view') ? 'today' : '',
+      today: !$('body').hasClass('today-view') ? [] : $('#cards .card').filter(function() { return this.getClientRects().length; }).map(function() {
+        var rows = $(this).find('.claire > li').filter(function() { return this.getClientRects().length; }).get().sort(function(a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+        return this.list + ': ' + rows.map(function(li) { var h = $(li).attr('data-today'); return (h ? '[' + h + '] ' : '') + $(li).children('.todo').val(); }).join(' ');
+      }).get(),
       line: $('#drop-line').is(':visible'), scrolled: Math.round($('#list-tabs')[0].scrollLeft), chosen: String(getSelection()), menu: $('.menu-open').length,
       // For testTheMenuSearchAndShare
       bar: bar, scrollY: Math.round(scrollY), shown: $('.card.current .claire > li:not(.no-match) > .todo').map(function() { return this.value; }).get(),
@@ -284,7 +297,7 @@ console.log('');
 const at = step => [order(step).trim(), steps[step]?.heldSeen, steps[step]?.lineSeen];
 check('the touches were all made', ran, true);
 check('(the lists, in Google’s order)', order('start').trim(), 'L1* L2 L3 L4 L5');
-check('holding a tab and moving it right puts it there, showing a line on the way', at('dragged-to-the-end'), ['L2 L3 L1* L4 L5', true, true]);
+check('holding a tab and moving it right puts it there, showing a line on the way', at('dragged-to-the-end'), ['L2 L1* L3 L4 L5', true, true]);
 check('...and left, without opening it', at('dragged-to-the-start'), ['L3 L2 L1* L4 L5', true, true]);
 check('holding a tab without moving only opens it', at('held-only'), ['L3 L2* L1 L4 L5', true, false]);
 check('a quick swipe along the tabs scrolls them, and moves none', [at('swiped-along'), steps['swiped-along']?.scrolled > 20], [['L3 L2* L1 L4 L5', false, false], true]);
@@ -338,6 +351,14 @@ check('in the share dialog the email box is on a line of its own, the whole widt
   { ownLine: true, wide: true, fits: [true, true], value: 'sam.morgan@example.com', role: 'editor', picking: false });
 check('...and tapping Editor opens the phone’s list of what they can do', [saw.picker === 'wheel' || saw.picker === 'menu', share('share-picker')?.picking], [true, true]);
 check('...where Viewer can be chosen', share('share-chose')?.role, 'viewer');
+// testToday: three lists with a task with a date (?today)
+const todayIs = new Date().toLocaleDateString('en-CA'), day = step => [steps[step]?.view, steps[step]?.today];
+check('the Today tab, the first, shows each list’s tasks with a date, under its name, under Overdue, Tomorrow and Later', day('today-tab'),
+  ['today', ['L1: [Overdue] One in L1', 'L2: [Tomorrow] Two in L2', 'L3: [Later] Three in L3']]);
+check('...where tapping a task opens its page, as in a list', task('today-task'), ['Two in L2', false]);
+check('...and Do today, in its page’s menu, makes it due today', steps['today-done']?.due, todayIs);
+check('...and back in Today, it’s under Today', day('today-back'), ['today', ['L1: [Overdue] One in L1', 'L2: [Today] Two in L2', 'L3: [Later] Three in L3']]);
+check('a list’s tab leaves Today', [steps['today-left']?.view, order('today-left').trim()], ['', 'L1* L2 L3 L4 L5']);
 // Nothing to tap or read in the room iOS keeps at the left and right, where the iPhone Duo has its clock
 const sideSteps = ['start', 'task-opened', 'task-menu', 'task-held', 'new-task', 'menu-low', 'menu-mid', 'menu-high', 'share-typed', 'share-chose'];
 check('nothing goes under a clock at the side: the tabs, +, a task’s page and its menu, the bar for picked tasks, the panel for a new one, a task’s menu, the share dialog',
