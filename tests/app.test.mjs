@@ -638,10 +638,10 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   const time = () => js(`(function() { var r = $(${bravo}); return [r.find('.time-pick').is(':visible'), r.find('.time-label').text(), r.find('.clear-time').is(':visible'), r.find('.when').text()]; })()`);
   const day = await js(`dayName('2027-03-02')`), three = await js('timeName(905)');
   check('without a session on the server, no time is offered', (await time())[0], false);
-  await js(`window.timesSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
+  await js(`window.timesSent = []; window.daysSent = []; window.realInCloud2 = shared.inCloud; window.realTimes = shared.taskTimes; window.realSetTime = shared.setTaskTime;
     shared.inCloud = function() { return true; };
     shared.taskTimes = function(done) { setTimeout(function() { done({}); }, 0); };
-    shared.setTaskTime = function(list, task, minute, done, failed) { timesSent.push(minute); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
+    shared.setTaskTime = function(list, task, minute, done, failed, days) { timesSent.push(minute); daysSent.push(days); setTimeout(function() { if (window.noTimes) failed(500); else if (done) done(); }, 0); };
     if (!$(${bravo}).children('.todo').attr('id')) $(${bravo}).children('.todo').attr('id', 'bravo-id');
     loadTaskTimes(); true`);
   await wait(100);
@@ -649,6 +649,27 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
   await wait(100);
   check('choosing one shows it on its chip and after the date, and keeps it on the server', [await time(), await js('timesSent')], [[true, three, true, day + ', ' + three], [905]]);
+  // ...on a day before the date, as the day before at 15:05 (…_remind_days_before.sql)
+  const remindDay = () => js(`(function() { var r = $(${bravo}); return [r.find('.day-pick').is(':visible'), r.find('.day-label').text(), r.find('.pick-day').hasClass('on'), r.find('.remind-day').val()]; })()`);
+  check('with a time, its day is offered beside it: on the day, to start', await remindDay(), [true, 'On the day', false, '0']);
+  check('...as the day before, two days before or a week before', await js(`$(${bravo}).find('.remind-day option').map(function() { return $(this).text(); }).get()`),
+    ['On the day', 'The day before', '2 days before', 'A week before']);
+  await js(`$(${bravo}).find('.remind-day').val('1').trigger('change'); true`);
+  await wait(100);
+  check('choosing the day before shows it, and after the date, and keeps it on the server with the time',
+    [await remindDay(), (await time())[3], (await js('timesSent')).slice(-1)[0], (await js('daysSent')).slice(-1)[0]], [[true, 'The day before', true, '1'], day + ', reminder the day before at ' + three, 905, 1]);
+  const four = await js('timeName(960)');
+  await js(`$(${bravo}).find('.remind-at').val('16:00').trigger('change'); true`);
+  await wait(100);
+  check('changing the time keeps the day', [await remindDay(), (await time())[3], (await js('daysSent')).slice(-1)[0]], [[true, 'The day before', true, '1'], day + ', reminder the day before at ' + four, null]); // left out: kept as it is
+  await js(`window.noTimes = true; $(${bravo}).find('.remind-day').val('7').trigger('change'); true`);
+  await wait(100);
+  check('a day the server couldn’t keep goes back to what it was, saying so', [await remindDay(), await js(`$('#message span').text().slice(0, 36)`)], [[true, 'The day before', true, '1'], 'Could not save the reminder time.']);
+  await js(`window.noTimes = false; hideMessage(); $(${bravo}).find('.remind-day').val('0').trigger('change'); true`);
+  await wait(100);
+  check('...and on the day again, it’s as before', [await remindDay(), (await time())[3], (await js('daysSent')).slice(-1)[0]], [[true, 'On the day', false, '0'], day + ', ' + four, 0]);
+  await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); true`);
+  await wait(100);
   await js(`window.noTimes = true; $(${bravo}).find('.remind-at').val('08:00').trigger('change'); true`);
   await wait(100);
   check('one the server couldn’t keep goes back to what it was, saying so', [await time(), await js(`$('#message span').text().slice(0, 36)`)], [[true, three, true, day + ', ' + three], 'Could not save the reminder time.']);
@@ -656,6 +677,7 @@ check('another date shows on the calendar chip', await js(`$(${bravo}).find('.pi
   await click(...(await box(`$(${bravo}).find('.clear-time')[0]`)).slice(0, 2));
   await wait(100);
   check('its cross takes it off, and the details stay', [await time(), (await js('timesSent')).pop(), await shown(`$(${bravo}).children('.details')`)], [[true, 'Add time', false, day], null, true]);
+  check('...and its day with it', (await remindDay())[0], false);
   await js(`$(${bravo}).find('.remind-at').val('15:05').trigger('change'); $(${bravo}).find('.due').val('').trigger('change'); true`);
   await wait(100);
   check('clearing the date takes the time off too, and stops offering one', [(await time())[0], (await js('timesSent')).pop()], [false, null]);

@@ -3359,6 +3359,9 @@ function taskRow(task, card) {
         // A time to be reminded at on that day, in place of the time for all tasks: see taskTimes
         $('<span class="pick time-pick"></span>').append('<button type="button" class="chip pick-time"><svg class="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" fill="none"/><path d="M8 5v3.2l2 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg><span class="time-label"></span></button>',
           '<input type="time" class="remind-at" aria-label="Reminder time"/>'),
+        // ...or on a day before it (see setTaskTime)
+        $('<span class="pick day-pick"></span>').append('<span class="chip pick-day" aria-hidden="true"><span class="day-label"></span></span>',
+          $('<select class="remind-day" aria-label="Reminder day"></select>').append($.map(REMIND_DAYS, function(n) { return $('<option></option>').val(n).text(remindDayName(n))[0]; }))),
         '<button type="button" class="chip clear-time" aria-label="Clear reminder time">&times;</button>'),
       // A second date, as in Google Tasks: when it must be done by, while the date above is when you'll do it
       $('<div class="dates deadlines"></div>').append(
@@ -3401,7 +3404,7 @@ function lockRow(row, locked) {
   if (!todo.length || todo[0].arriving) return; // so already, till it's in your Google list
   todo.prop('readOnly', locked);
   row.find('.notes').prop('readOnly', locked);
-  row.find('input[type=checkbox], .due, .deadline, .remind-at, .details button').prop('disabled', locked);
+  row.find('input[type=checkbox], .due, .deadline, .remind-at, .remind-day, .details button').prop('disabled', locked);
 }
 
 // ---- Who did what, in a shared list
@@ -3741,11 +3744,16 @@ function renderMeta(row) {
   // Its own reminder time, where the server keeps those: offered once it has a date and Google has it
   var el = row.children('.todo')[0], minute = values.due && el.id ? taskTimes[el.id] : undefined;
   var timed = minute !== undefined, canTime = !!values.due && !!el.id && timesKnown && !completedAt && el.card && !shared.isCloud(el.card[0].list) && !viewOnly(el.card);
-  if (timed && !completedAt) when += ', ' + timeName(minute);
+  var before = timed ? taskDays[el.id] || 0 : 0; // days before its date
+  if (timed && !completedAt) when += before ? ', reminder ' + remindDayName(before).toLowerCase() + ' at ' + timeName(minute) : ', ' + timeName(minute);
   row.find('.time-pick').toggle(canTime).find('.pick-time').toggleClass('on', timed)
     .attr('aria-label', timed ? 'Reminder at ' + timeName(minute) + ', pick another time' : 'Add a reminder time')
     .find('.time-label').text(timed ? timeName(minute) : 'Add time');
   row.find('.remind-at').val(timed ? ('0' + Math.floor(minute / 60)).slice(-2) + ':' + ('0' + minute % 60).slice(-2) : '');
+  var day = row.find('.remind-day');
+  if (timed && !day.children('option[value="' + before + '"]').length) day.append($('<option></option>').val(before).text(remindDayName(before))); // set elsewhere
+  day.val(String(before));
+  row.find('.day-pick').toggle(canTime && timed).find('.pick-day').toggleClass('on', !!before).find('.day-label').text(remindDayName(before));
   row.find('.clear-time').toggle(canTime && timed);
   row.find('.when').text(when).toggleClass('overdue', !!overdue);
   // Its deadline, if it has one: red once that day has gone
@@ -3809,9 +3817,19 @@ function current(todo) {
 
 // ---- A task's own reminder time: Google's API has no time for a task, so Tab & Tick's
 // server keeps one, to remind you then on the day it's due, in place of the time for
-// all tasks. Only where the account has a session there (the website and the phone apps).
+// all tasks, or on a day before. Only where the account has a session there (the website
+// and the phone apps).
 
 var taskTimes = {}, timesKnown = false; // minutes after midnight by task id; and whether the server's said
+var taskDays = {}; // by task id, how many days before its date, for those reminded of on a day before it
+
+// The days its reminder can be on, as days before its date (…_remind_days_before.sql): on
+// a day before, it's still reminded of on its day with the rest, at the time for all tasks
+var REMIND_DAYS = [0, 1, 2, 7];
+
+function remindDayName(days) {
+  return days === 0 ? 'On the day' : days === 1 ? 'The day before' : days === 7 ? 'A week before' : days + ' days before';
+}
 
 function timeName(minute) {
   return new Date(2000, 0, 1, Math.floor(minute / 60), minute % 60).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -3820,27 +3838,35 @@ function timeName(minute) {
 function loadTaskTimes() {
   if (!shared.inCloud()) return;
   var started = session;
-  shared.taskTimes(function(times) {
+  shared.taskTimes(function(times, days) {
     if (started !== session) return;
     taskTimes = times;
+    taskDays = days || {};
     timesKnown = true;
     $('#cards ul.list li').each(function() { renderMeta($(this)); });
   });
 }
 
-// Sets it (minutes after midnight), or takes it off (null): shown at once, and put back if the server can't keep it
-function setTaskTime(todo, minute) {
-  var el = todo[0], id = el.id, was = taskTimes[id], row = todo.parent();
-  if (!id || was === (minute === null ? undefined : minute) || cantChange(el.card, minute === null)) return;
+// Sets it (minutes after midnight), or takes it off (null); days: how many days before its
+// date (0 on the day), or left out to keep it as it is. Shown at once, and put back if the
+// server can't keep it.
+function setTaskTime(todo, minute, days) {
+  var el = todo[0], id = el.id, was = taskTimes[id], wasDays = taskDays[id] || 0, row = todo.parent();
+  var now = minute === null ? 0 : days === undefined ? wasDays : days;
+  if (!id || (was === (minute === null ? undefined : minute) && now === wasDays) || cantChange(el.card, minute === null)) return;
   if (minute === null) delete taskTimes[id];
   else taskTimes[id] = minute;
+  if (now) taskDays[id] = now;
+  else delete taskDays[id];
   renderMeta(row);
   shared.setTaskTime(el.card[0].list, id, minute, null, function(status) {
     if (was === undefined) delete taskTimes[id];
     else taskTimes[id] = was;
+    if (wasDays) taskDays[id] = wasDays;
+    else delete taskDays[id];
     if ($.contains(document, el)) renderMeta(todo.parent());
     showFailure('Could not save the reminder time.', status);
-  });
+  }, minute === null || days === undefined ? undefined : days);
 }
 
 // A deadline as Google has it, { date: { year, month, day } }, as a day (2026-12-24, or ''); and back

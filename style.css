@@ -1926,6 +1926,7 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
 
 .pick-date,
 .pick-time,
+.pick-day,
 .pick-deadline {
   padding: 0 9px;
 }
@@ -1949,6 +1950,29 @@ ul.list li:focus-within:not(:has(> input[type='checkbox']:focus, > .more:focus, 
 /* The date field is only there for its picker, which opens from the button */
 .pick {
   position: relative;
+}
+
+/* A reminder's day: its list opens from the chip it covers */
+.remind-day {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.day-pick:has(.remind-day:focus-visible) .pick-day {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.day-pick:hover .pick-day {
+  background: var(--hover);
+}
+
+.day-pick:hover .pick-day.on {
+  background: var(--tint);
 }
 
 .due,
@@ -2477,6 +2501,7 @@ dialog input:focus {
   ul.list .notes,
   ul.list .due,
   ul.list .remind-at,
+  ul.list .remind-day,
   ul.list .deadline,
   dialog input {
     font-size: 16px;
