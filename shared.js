@@ -493,7 +493,7 @@ var shared = (function() {
       answer(db.rpc('join_lists'), next, next);
     });
     function next() {
-      var left = 5, rows = null, mine = null, places = null, quiet = null;
+      var left = 4, rows = null, mine = null, places = null, quiet = null;
       function both() {
         if (--left) return;
         if (quiet) {
@@ -511,16 +511,12 @@ var shared = (function() {
         if (done) done();
         makeMissing();
         follow();
+        readLinks();
       }
       answer(db.from('lists').select('id,title,owner').order('created_at'), function(r) { rows = r || []; both(); }, both);
       answer(db.from('google_copies').select('list_id,tasklist,wanted,state').eq('user_id', me), function(r) { mine = r || []; both(); }, both);
       answer(db.from('list_members').select('list_id,role').eq('user_id', me), function(r) { places = r || []; both(); }, both);
       answer(db.from('list_mutes').select('list_id'), function(r) { quiet = r || []; both(); }, both);
-      answer(db.from('list_links').select('list_id,role,key'), function(r) {
-        links = {};
-        $.each(r || [], function(i, k) { links[k.list_id] = { role: k.role, key: k.key }; });
-        both();
-      }, both);
     }
   }
 
@@ -1270,6 +1266,14 @@ var shared = (function() {
     var site = location.protocol === 'chrome-extension:' ? 'https://tabandtick.com/' : location.origin + location.pathname.replace(/[^/]*$/, '');
     var hub = hubOf(listId) || '', open = links[hub];
     return site + 'join/#list=' + encodeURIComponent(hub) + (open ? '&key=' + encodeURIComponent(open.key) : '');
+  }
+
+  // Which of your lists anyone can join with their link
+  function readLinks() {
+    answer(db.from('list_links').select('list_id,role,key'), function(r) {
+      links = {};
+      $.each(r || [], function(i, k) { links[k.list_id] = { role: k.role, key: k.key }; });
+    });
   }
 
   // Whether anyone with the list's link can join it, as Google Docs' General access:
