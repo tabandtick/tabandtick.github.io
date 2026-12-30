@@ -2614,11 +2614,13 @@ await js(`window.titlesWere = [findList('L1').title, findList('L2').title]; find
   check('(the next tab goes past the end of the tabs, as they start)', before, [true, 0]);
   check('...swiping to it, the tabs scroll along under the line, which stays in sight, from the finger moving to it settling', [inSight(there.moved), there.moved[2] > 0,
     there.frames.length > 3 && [there.letGo, ...there.frames].every(inSight), inSight(there.settled), await onTab()], [true, true, true, true, ['L2', 'L2']]);
-  check('...the tabs don’t move along as it’s let go, though the counts change', there.letGo[3] - there.moved[3], 0);
+  // (to within a pixel: where a tab starts half a pixel along, as one after Today can, the tabs
+  // scrolled a fraction of one round it either way)
+  check('...the tabs don’t move along as it’s let go, though the counts change', Math.abs(there.letGo[3] - there.moved[3]) <= 1 || there.letGo[3] - there.moved[3], true);
   check('...and it ends with its tab in the middle: nothing moves once it’s chosen', [await middle(), stillAtEnd(there, 2) || there], [true, true]);
   const back = await swipeFrames(240, look);
-  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), back.letGo[3] - back.moved[3], await onTab(), await middle(),
-    stillAtEnd(back, 2) || back], [true, 0, ['L1', 'L1'], true, true]);
+  check('...and back, the same', [[back.moved, back.letGo, ...back.frames, back.settled].every(inSight), Math.abs(back.letGo[3] - back.moved[3]) <= 1, await onTab(), await middle(),
+    stillAtEnd(back, 2) || back], [true, true, ['L1', 'L1'], true, true]);
   // A tab wider than the tabs: they go to its start, as when it's chosen (see scrollToTab)
   await js(`findList('L2').title = 'Presents to wrap before Christmas, and the cards to write for everyone'; chooseTab('L1'); $('#list-tabs')[0].scrollLeft = 0; true`);
   const wideFirst = await js(`tabOf('L2')[0].getBoundingClientRect().width > $('#list-tabs')[0].getBoundingClientRect().width`);
@@ -3288,7 +3290,7 @@ check('swiping between lists: no page errors', pageErrors, []);
   await begin();
   await tap(...await at('Bravo'));
   await press('.on-page > .more');
-  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Make subtask', 'Delete']);
+  check('its menu has only what makes sense there', await js(`$('.on-page > .menu > button:visible').map(function() { return $(this).text(); }).get()`), ['Do today', 'Make subtask', 'Delete']);
   await press('.on-page [data-move=delete]');
   check('Delete goes back to the list, with no keyboard', [await pageNow(), (await s()).order, await js(`$('#message').text()`)], [['', 'BODY', 0], 'Alpha Charlie', 'Task and 2 subtasks deleted. Undo']);
   await js(`undoRemoval(); true`);
