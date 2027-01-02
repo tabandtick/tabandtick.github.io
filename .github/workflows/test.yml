@@ -39,6 +39,7 @@ jobs:
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/invite_photo.sql
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/make_owner.sql
           docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/mute_lists.sql
+          docker exec -i supabase_db_tabandtick psql -U postgres -v ON_ERROR_STOP=1 -q -o /dev/null < supabase/tests/logged_in_elsewhere.sql
       # The sync that keeps shared lists matched across everyone's Google Tasks
       - uses: denoland/setup-deno@v2
         with:

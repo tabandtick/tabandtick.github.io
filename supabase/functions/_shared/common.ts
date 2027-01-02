@@ -132,6 +132,15 @@ export async function sessionUserId(req: Request): Promise<string | null> {
   }
 }
 
+// Which session a request comes with (its ID), once caller() has said it's good
+export function sessionIdOf(req: Request): string | null {
+  try {
+    const part = (req.headers.get('Authorization') || '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const id = JSON.parse(atob(part)).session_id;
+    return typeof id === 'string' ? id : null;
+  } catch { return null; }
+}
+
 // The Supabase user calling, from their session, and their Google account's ID
 export async function caller(req: Request, db: SupabaseClient): Promise<{ user: User; sub: string } | null> {
   const jwt = (req.headers.get('Authorization') || '').replace(/^Bearer /, '');

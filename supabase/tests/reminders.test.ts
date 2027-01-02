@@ -352,7 +352,7 @@ Deno.test('an Android phone gets it through Firebase, as its service account; an
 // ---- A signed-in page saying where reminders go, and when
 
 function fakeDb() {
-  const tables: Record<string, Record<string, unknown>[]> = { reminder_devices: [], reminder_settings: [], google_tokens: [], google_copies: [], voice_keys: [] };
+  const tables: Record<string, Record<string, unknown>[]> = { reminder_devices: [], reminder_settings: [], google_tokens: [], google_copies: [], voice_keys: [], sessions: [] };
   const query = (table: string) => {
     const tests: [string, unknown][] = [];
     let deleting = false;
@@ -379,7 +379,8 @@ function fakeDb() {
     return q;
   };
   // deno-lint-ignore no-explicit-any
-  return { tables, db: { from: query, rpc: () => Promise.resolve({ data: 'g-u1', error: null }) } as any };
+  return { tables, db: { from: query, rpc: (name: string, args: Record<string, unknown>) => Promise.resolve({ error: null,
+    data: name === 'logged_in_elsewhere' ? tables.sessions.some((s) => s.user_id === args.u && s.id !== args.this) : 'g-u1' }) } as any };
 }
 
 Deno.test('a page says this device takes reminders, and the account’s choice; on at 9:00 to start; and whether the server may read its tasks', async () => {
@@ -460,6 +461,12 @@ Deno.test('logging out of one device: it takes no more reminders, and the server
   await reminderRequest(db, 'u1', { on: true });
   assertEquals(await signOut(db, 'u1', 'g-u1', { device: phone }), { kept: false }); // the last one
   assertEquals([tables.reminder_devices.length, tables.google_tokens.length], [0, 0]);
+  tables.google_tokens.push({ google_sub: 'g-u1' });
+  tables.sessions.push({ id: 's-laptop', user_id: 'u1' }, { id: 's-desk', user_id: 'u1' }, { id: 's-other', user_id: 'u2' });
+  assertEquals(await signOut(db, 'u1', 'g-u1', {}, 's-laptop'), { kept: true }); // still logged in at the desk
+  assertEquals(tables.google_tokens.length, 1);
+  tables.sessions = tables.sessions.filter((s) => s.id !== 's-laptop');
+  assertEquals(await signOut(db, 'u1', 'g-u1', {}, 's-desk'), { kept: false }); // the last; someone else's doesn't count
   tables.google_tokens.push({ google_sub: 'g-u1' });
   tables.voice_keys.push({ id: 'k', user_id: 'u1' });
   assertEquals(await signOut(db, 'u1', 'g-u1', {}), { kept: true }); // a Siri key still adds with it

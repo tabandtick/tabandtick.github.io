@@ -491,6 +491,7 @@ var kept = (function() {
     var c = copy;
     clearTimeout(timer);
     timer = setTimeout(function() {
+      if (!knownHere(c.email)) return; // logged out of in another tab, which deleted it
       c.at = Date.now();
       try { localStorage.setItem(key(c.email), JSON.stringify(c)); } catch (e) { // too big: none, rather than an old one
         try { localStorage.removeItem(key(c.email)); } catch (e2) { /* storage is blocked */ }
@@ -2710,6 +2711,21 @@ function endSession() {
   if (others.length && auth.canSwitch) return useAccount(others[0].email);
   loggedOut(true);
   showLogIn();
+}
+
+// Logged out of this account in another tab: this one mustn't go on showing its lists. It
+// loads again, which saves what it can as it goes (see flush), and then is as the other.
+window.addEventListener('storage', function(event) {
+  if (event.key && event.key !== 'tabandtick-accounts') return; // (no key: everything was cleared)
+  setTimeout(function() { // once the other tab has finished logging out
+    if (accountHere && !knownHere(accountHere)) loadAgain();
+  }, 200);
+});
+
+function loadAgain() { location.reload(); }
+
+function knownHere(email) {
+  return accounts().some(function(a) { return a.email === email; });
 }
 
 // ---- More than one Google account. Those you've added are kept in this browser, with

@@ -13,7 +13,8 @@
 //   token(email, done)    a fresh Google token: done(answer) or done(null, reason)
 //   has(email)            whether that account has a Tab & Tick session here, or is getting one
 //   signOut(email, forget)  end the session here and on the server. The server keeps its
-//                         permission while you're in a shared list, unless forget.
+//                         permission while you're in a shared list, or logged in somewhere
+//                         else, unless forget.
 //   deleteAccount(email, done)  delete the account and all the server keeps about it
 //                         (functions/delete-account): done(true), or done(false, reason)
 //   db(email)            the Supabase client for that account, for shared lists; null while
@@ -89,13 +90,14 @@ var cloud = (function() {
         // With the session, the server can renew this account's Google token later. It's
         // made while your lists load, as they need only the token. If it can't be had,
         // the token still works for its hour.
-        var waiting = making[email] = [];
+        var waiting = making[email] = [], old = cloud.jwt(email);
         function made() {
           if (making[email] === waiting) delete making[email];
           waiting.splice(0).forEach(function(f) { f(); });
         }
         c.auth.signInWithIdToken({ provider: 'google', token: answer.id_token }).then(function(result) {
           if (result.error) console.warn('Tab & Tick Cloud:', result.error.message);
+          else if (old) end(c, old); // one session here, not two
           made();
         }, made);
         done(answer, email);
@@ -188,11 +190,19 @@ var cloud = (function() {
       if (!s) return done(null, 'signed_out');
       call('google-token', {}, s.access_token, function(status, answer) {
         if (status === 200 && answer.access_token) return done(answer);
-        if (status === 401) forget(email);
+        if (status === 401) {
+          end(client(email), s.access_token); // or it would seem to be logged in here still (see …_logged_in_elsewhere.sql)
+          forget(email);
+        }
         if (again && (status === 0 || status >= 500)) return setTimeout(function() { renew(email, done, false); }, 1500);
         done(null, status === 401 ? 'signed_out' : status ? 'error ' + status : 'no connection');
       });
     });
+  }
+
+  // Ends a session on the server
+  function end(c, jwt) {
+    if (c && c.auth.admin) c.auth.admin.signOut(jwt, 'local').catch(function() {});
   }
 
   function forget(email) {

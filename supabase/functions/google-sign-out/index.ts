@@ -3,7 +3,7 @@
 // access given to the same Google Cloud project (such as publishing to the Chrome Web
 // Store). Anyone can remove Tab & Tick at myaccount.google.com.
 // POST { forget?, device? }, with the Supabase session as Authorization  →  { ok: true, kept }
-import { admin, caller, cors, reply } from '../_shared/common.ts';
+import { admin, caller, cors, reply, sessionIdOf } from '../_shared/common.ts';
 import { signOut } from '../_shared/sign_out.ts';
 
 Deno.serve(async (req) => {
@@ -14,7 +14,7 @@ Deno.serve(async (req) => {
     const who = await caller(req, db);
     if (!who) return reply(req, 200, { ok: true, kept: false }); // nothing kept for them
     const body = await req.json().catch(() => ({}));
-    const { kept } = await signOut(db, who.user.id, who.sub, body && typeof body === 'object' ? body : {});
+    const { kept } = await signOut(db, who.user.id, who.sub, body && typeof body === 'object' ? body : {}, sessionIdOf(req));
     return reply(req, 200, { ok: true, kept });
   } catch (error) {
     console.error('google-sign-out', error);

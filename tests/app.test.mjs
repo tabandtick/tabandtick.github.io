@@ -4385,8 +4385,17 @@ await js(`var outcome = []; window.outcome = outcome; window.hereNow = { kind: '
   accounts([{ email: 'a@example.com', name: 'A', picture: '' }]); currentAccount('a@example.com'); auth.hint('a@example.com');
   checkAuth(); endSession(); lateSignIn(true); true`);
 check('logging out tells the server which device, and a sign-in that answers after it shows nothing', [await js('outcome'), await js('loggedOut()')], [[{ kind: 'web', address: 'x' }], true]);
+await js(`localStorage.clear(); window.reloads = 0; window.loadAgain = function() { reloads++; };
+  accounts([{ email: 'a@example.com', name: 'A', picture: '' }, { email: 'b@example.com', name: 'B', picture: '' }]); currentAccount('a@example.com'); true`);
+// Another tab of the same site: a frame, whose changes this page hears of as another tab's
+await js(`new Promise(function(resolve) { var f = document.createElement('iframe'); f.src = 'style.css'; f.onload = function() { window.other = f.contentWindow.localStorage; resolve(true); }; document.body.append(f); })`);
+await js(`other.setItem('tabandtick-accounts', JSON.stringify([{ email: 'a@example.com', name: 'A', picture: '' }])); true`);
+await wait(500);
+check('logging out of another account in another tab leaves this one', await js('reloads'), 0);
+await js(`kept.lists([{ id: 'K1', title: 'Shopping' }]); other.setItem('tabandtick-accounts', '[]'); true`);
+await wait(1500);
+check('logging out of this one in another tab loads this tab again, and its lists aren’t kept', [await js('reloads'), await js(`localStorage.getItem('tabandtick-kept:a@example.com')`)], [1, null]);
 await js(`localStorage.clear(); true`);
-
 
 // ---- Opening with a kept copy: it shows at once, while the sign-in is slow, and what's
 // done meanwhile waits for it.

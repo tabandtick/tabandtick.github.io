@@ -241,7 +241,7 @@ signed in. Logging in gets a one-time code from Google's window; the function
 `google-sign-in` swaps it for Google's tokens and keeps the refresh token, encrypted
 (AES-GCM, with `TOKEN_KEY`, a function secret). `google-token` returns a fresh
 hour-long Google token for a signed-in Supabase session, and `google-sign-out` forgets
-it unless you're in a shared list, have a Siri key, or get reminders on another device. `delete-account` deletes an account and everything
+it unless you're in a shared list, have a Siri key, or get reminders or are logged in on another device (used in the last 30 days). `delete-account` deletes an account and everything
 kept for it, when you choose Delete account in the account menu (`forget_account`, then
 the account itself). Only tokens limited to Tab & Tick's own scopes are kept, and ones
 unused for six months are deleted daily.
