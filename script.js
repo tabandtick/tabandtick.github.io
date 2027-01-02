@@ -1806,7 +1806,7 @@ $(document).ready(function() {
 		var starts = new ResizeObserver(function() {
 			document.documentElement.style.setProperty('--main-top', (area.getBoundingClientRect().top + window.scrollY) + 'px');
 		});
-		['home', 'header', 'list-tabs'].forEach(function(id) { starts.observe(document.getElementById(id)); });
+		$('#home, #header, #list-tabs').each(function() { starts.observe(this); }); // (the extension has no #home)
 	}
 	area.addEventListener('touchstart', function(event) {
 		if (settling) settling(); // the last one, at once

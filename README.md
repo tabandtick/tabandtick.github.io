@@ -180,6 +180,7 @@ After changing a file, press reload on `chrome://extensions`.
 
     node tests/app.test.mjs
     node tests/shared.test.mjs
+    node tests/store.test.mjs
     deno test -A supabase/tests/copies.test.ts
     deno test -A supabase/tests/session.test.ts
     deno test -A supabase/tests/sign_in.test.ts

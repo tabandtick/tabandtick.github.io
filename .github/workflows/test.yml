@@ -47,4 +47,4 @@ jobs:
       - name: Test the sync, logging in, Siri, the widget, reminders and invites
         run: deno test -A supabase/tests/copies.test.ts supabase/tests/session.test.ts supabase/tests/sign_in.test.ts supabase/tests/voice.test.ts supabase/tests/widget.test.ts supabase/tests/reminders.test.ts supabase/tests/invites.test.ts
       - name: Run the tests
-        run: node tests/app.test.mjs && node tests/shared.test.mjs
+        run: node tests/store.test.mjs && node tests/app.test.mjs && node tests/shared.test.mjs
