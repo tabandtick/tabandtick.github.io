@@ -61,22 +61,6 @@ function extensionAuth() {
     });
   }
 
-  // Chrome sometimes can't give a token for a moment, such as just after it starts or the
-  // computer wakes, though you're still signed in. If its account has been used here
-  // before, it's asked again, quietly, a few times over about four seconds, before you're
-  // asked to log in.
-  var AGAIN = [300, 1000, 2500];
-  function chromeQuietly(done, tries) {
-    tries = tries || 0;
-    chromeToken(false, function(ok, reason) {
-      if (ok || using || !mainEmail || tries >= AGAIN.length || navigator.onLine === false) return done(ok, reason);
-      setTimeout(function() {
-        if (using || !mainEmail) return done(false, reason); // switched account or logged out meanwhile
-        chromeQuietly(done, tries + 1);
-      }, AGAIN[tries]);
-    });
-  }
-
   function dropChromeToken(done) {
     var old = using ? null : token;
     if (!using) token = null;
@@ -170,10 +154,10 @@ function extensionAuth() {
   }
 
   return {
-    silent: function(done) { using ? use(using, done, true) : chromeQuietly(done); },
+    silent: function(done) { using ? use(using, done, true) : chromeToken(false, done); },
     login: function(done) { use(using || mainEmail, function(ok, reason) { if (ok || using) return done(ok, reason); chromeToken(true, done); }); },
     expired: function(done) {
-      if (!using) return dropChromeToken(function() { chromeQuietly(done); });
+      if (!using) return dropChromeToken(function() { chromeToken(false, done); });
       delete tokens[using];
       webToken(using, false, done);
     },
