@@ -31,6 +31,14 @@ function extensionAuth() {
   var using = stored('tabandtick-using') || '';    // an added account in use, or '' for Chrome's
   var tokens = stored('tabandtick-tokens') || {};   // added accounts': { email: { token, until, scope } }
   var hint = '';
+  var outs = 0; // goes up on logging out
+
+  // Says whether an answer that was asked for now has come too late: you've switched
+  // account or logged out since, so it mustn't become the token in use, or be kept.
+  function lateness() {
+    var was = using, before = outs;
+    return function() { return using !== was || outs !== before; };
+  }
 
   function stored(key, value) {
     try {
@@ -41,9 +49,11 @@ function extensionAuth() {
 
   // Chrome's account
   function chromeToken(interactive, done) {
+    var late = lateness();
     chrome.identity.getAuthToken({ interactive: interactive, scopes: SCOPES.split(' ') }, function(result) {
       var reason = chrome.runtime.lastError && chrome.runtime.lastError.message;
       if (reason) console.warn('Sign-in:', reason);
+      if (late()) return done(false, 'switched');
       token = (result && result.token) || (typeof result === 'string' && result) || null;
       granted = (result && result.grantedScopes || []).join(' ');
       until = Infinity; // Chrome renews it
@@ -59,7 +69,7 @@ function extensionAuth() {
   function chromeQuietly(done, tries) {
     tries = tries || 0;
     chromeToken(false, function(ok, reason) {
-      if (ok || !mainEmail || tries >= AGAIN.length || navigator.onLine === false) return done(ok, reason);
+      if (ok || using || !mainEmail || tries >= AGAIN.length || navigator.onLine === false) return done(ok, reason);
       setTimeout(function() {
         if (using || !mainEmail) return done(false, reason); // switched account or logged out meanwhile
         chromeQuietly(done, tries + 1);
@@ -77,9 +87,10 @@ function extensionAuth() {
   // An added account, through Google's page: done(ok, reason). Not interactive, it
   // succeeds only if Google can answer without showing anything.
   function webToken(email, interactive, done, choose) {
+    var late = lateness();
     var params = {
       client_id: CLIENT_ID, response_type: 'token', redirect_uri: chrome.identity.getRedirectURL(),
-      scope: SCOPES, include_granted_scopes: 'true'
+      scope: SCOPES
     };
     if (email) params.login_hint = email;
     if (!interactive) params.prompt = 'none';
@@ -88,6 +99,7 @@ function extensionAuth() {
       var reason = chrome.runtime.lastError && chrome.runtime.lastError.message;
       var answer = new URLSearchParams(((redirect || '').split('#')[1]) || '');
       if (reason || !answer.get('access_token')) return done(false, reason || answer.get('error') || 'no token');
+      if (late()) return done(false, 'switched');
       token = answer.get('access_token');
       granted = answer.get('scope') || '';
       until = Date.now() + (Number(answer.get('expires_in')) - 60) * 1000;
@@ -121,7 +133,7 @@ function extensionAuth() {
   function allowServer(email, done) {
     if (!window.cloud) return done(false);
     var params = { client_id: CLIENT_ID, response_type: 'code', redirect_uri: chrome.identity.getRedirectURL(),
-      scope: SCOPES, access_type: 'offline', prompt: 'consent', login_hint: email || '', include_granted_scopes: 'true' };
+      scope: SCOPES, access_type: 'offline', prompt: 'consent', login_hint: email || '' };
     chrome.identity.launchWebAuthFlow({ url: 'https://accounts.google.com/o/oauth2/v2/auth?' + $.param(params), interactive: true }, function(redirect) {
       var reason = chrome.runtime.lastError && chrome.runtime.lastError.message;
       var code = new URLSearchParams(((redirect || '').split('?')[1] || '').split('#')[0]).get('code');
@@ -167,6 +179,7 @@ function extensionAuth() {
     },
     token: function() { return token && until > Date.now() ? token : null; },
     logout: function() {
+      outs++;
       if (window.cloud && hint) cloud.signOut(hint);
       if (using) token = null;
       else dropChromeToken(function() {});
@@ -360,18 +373,31 @@ function webAuth() {
   var renewing = false;
 
   // A fresh token from Tab & Tick Cloud, for the account in use
-  var fetching = null;
+  var fetching = {}; // by email: what waits for the one on its way
+  var outs = 0;      // goes up on logging out, after which one on its way isn't kept
   function fromCloud(done) {
     if (!hint || !cloud.has(hint)) return done(false, 'not kept');
-    if (fetching) return fetching.push(done);
-    fetching = [done];
-    var email = hint;
+    var email = hint, before = outs, key = before + ' ' + email;
+    if (fetching[key]) return fetching[key].push(done);
+    fetching[key] = [done];
     cloud.token(email, function(answer, reason) {
-      var waiting = fetching;
-      fetching = null;
-      if (answer && email === hint) keep({ token: answer.access_token, until: Date.now() + (answer.expires_in - 60) * 1000, scope: answer.scope || '' });
-      $.each(waiting, function(i, f) { f(!!answer && email === hint, reason); });
+      var waiting = fetching[key], ours = email === hint && before === outs;
+      delete fetching[key];
+      if (reason === 'signed_out' && before === outs) askNext(email, true);
+      if (answer && ours) keep({ token: answer.access_token, until: Date.now() + (answer.expires_in - 60) * 1000, scope: answer.scope || '' });
+      $.each(waiting, function(i, f) { f(!!answer && ours, reason); });
     });
+  }
+
+  // Accounts the server has no lasting permission for, as it's said: the next renewal in
+  // Google's window asks for it again, or each would last only an hour.
+  function askNext(email, value) {
+    var all = {};
+    try { all = JSON.parse(localStorage.getItem('tabandtick-ask')) || {}; } catch (e) { /* none */ }
+    if (value === undefined || !email) return !!all[email];
+    if (value) all[email] = true;
+    else delete all[email];
+    try { localStorage.setItem('tabandtick-ask', JSON.stringify(all)); } catch (e) { /* storage is blocked */ }
   }
 
   // ask: ask again (prompt=consent), which is what makes Google give the server lasting
@@ -386,9 +412,11 @@ function webAuth() {
     google.accounts.oauth2.initCodeClient({
       client_id: CLIENT_ID,
       scope: SCOPES,
-      // With what you've agreed to before. (The server won't keep a sign-in that has
-      // more than Tab & Tick asks for: see ALLOWED in supabase/functions/_shared/common.ts.)
-      include_granted_scopes: true,
+      // Only what Tab & Tick asks for, not what else this Google Cloud project has been
+      // given (as to publish to the Chrome Web Store): the server won't keep a sign-in with
+      // more, so you'd be logged out an hour later (see ALLOWED in
+      // supabase/functions/_shared/common.ts). Google's script adds it unless told not to.
+      include_granted_scopes: false,
       ux_mode: 'popup',
       select_account: !!choose,
       prompt: ask ? (choose ? 'select_account consent' : 'consent') : undefined,
@@ -400,6 +428,7 @@ function webAuth() {
         cloud.signIn(response.code, function(answer, email) {
           if (!answer) return done(false, email); // the reason, then
           if (email) hint = email; // whichever account was chosen in Google's window
+          askNext(hint, answer.kept === false);
           keep({ token: answer.access_token, until: Date.now() + (answer.expires_in - 60) * 1000, scope: answer.scope || '' });
           done(true, '', answer.kept);
         });
@@ -424,7 +453,7 @@ function webAuth() {
     crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)).then(function(hash) {
       var challenge = btoa(String.fromCharCode.apply(null, new Uint8Array(hash))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       var params = { client_id: CLIENT_ID, response_type: 'code', redirect_uri: APP_RETURN, scope: SCOPES, access_type: 'offline',
-        include_granted_scopes: 'true', state: state, code_challenge: challenge, code_challenge_method: 'S256' };
+        state: state, code_challenge: challenge, code_challenge_method: 'S256' };
       var prompt = $.trim((choose ? 'select_account ' : '') + (ask ? 'consent' : ''));
       if (prompt) params.prompt = prompt;
       if (!choose && hint) params.login_hint = hint;
@@ -438,6 +467,7 @@ function webAuth() {
         cloud.signIn(q.get('code'), function(answer, email) {
           if (!answer) return done(false, email);
           if (email) hint = email;
+          askNext(hint, answer.kept === false);
           keep({ token: answer.access_token, until: Date.now() + (answer.expires_in - 60) * 1000, scope: answer.scope || '' });
           done(true, '', answer.kept);
         }, { redirect: APP_RETURN, verifier: verifier });
@@ -464,6 +494,7 @@ function webAuth() {
     },
     token: token,
     logout: function() {
+      outs++;
       if (hint) cloud.signOut(hint);
       keep(null);
     },
@@ -506,6 +537,7 @@ function webAuth() {
     forget: function(email) {
       if (email !== hint) cloud.signOut(email); // logout() signed out another
       delete tokens[email];
+      askNext(email, false);
       keepTokens();
     },
     canShare: true,
@@ -522,7 +554,7 @@ function webAuth() {
       login(function(ok) {
         renewing = false;
         if (done) done(ok);
-      }, false);
+      }, false, false, askNext(hint));
     },
     hint: function(email) { hint = email || ''; }
   };

@@ -6,7 +6,10 @@ function checkAuth() {
   if (loggedOut()) return showLogIn();
   if (auth.hint) auth.hint(currentAccount()); // so renewing asks for the same one
   keptFirst();
-  auth.silent(handleAuthResult);
+  var started = session;
+  auth.silent(function(ok, reason) {
+    if (started === session) handleAuthResult(ok, reason); // not once you've logged out, or switched account
+  });
 }
 
 function handleAuthResult(ok, reason) {
@@ -2693,7 +2696,6 @@ function resetSession() {
 // Log out of this account. If you've added others, it goes to the next of them.
 function endSession() {
   var email = currentAccount(), others = $.grep(accounts(), function(a) { return a.email !== email; });
-  if (email && window.reminders) reminders.forget(email, !others.length);
   resetSession(); // which may keep what's unsaved, as the page closing does
   if (email) {
     kept.forget(email);
@@ -2702,6 +2704,7 @@ function endSession() {
   apart([]);
   auth.logout();
   if (auth.forget && email) auth.forget(email);
+  if (email && window.reminders) reminders.forget(email, !others.length); // after logout(), which tells the server this device
   accounts(others);
   currentAccount('');
   if (others.length && auth.canSwitch) return useAccount(others[0].email);

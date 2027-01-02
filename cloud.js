@@ -157,10 +157,10 @@ var cloud = (function() {
     },
 
     signOut: function(email, forgetIt) {
+      var device = window.reminders && reminders.here(); // takes no more reminders for it (now, as logging out forgets it)
       session(email, function(s) {
         // The server's told first, as it's the session that says whose sign-in to delete
         var c = client(email);
-        var device = window.reminders && reminders.here(); // takes no more reminders for it
         if (s) call('google-sign-out', { forget: !!forgetIt, device: device || undefined }, s.access_token, function() {
           c.auth.admin.signOut(s.access_token, 'local').catch(function() {});
         });

@@ -4031,7 +4031,7 @@ check('...which then opens it', [await js(`$('#message span').text()`), await js
 await js(`shared.start = realStart; shared.inCloud = realInCloud; shared.visibleId = realVisible; noCloud = false; hideMessage(); cloud.db = function() { return null; }; true`);
 const accountsNow = () => js(`({ lists: $('#lists .name').map(function() { return this.textContent; }).get().join(), others: $('#other-accounts .other-account').map(function() { return $(this).attr('data-email'); }).get(), me: $('#account-email').text(), all: accounts().map(function(a) { return a.email; }) })`);
 check('logged in as one account', await accountsNow(), { lists: 'alex’s list', others: [], me: 'alex@example.com', all: ['alex@example.com'] });
-check('logging in keeps what you agreed to before', await js('lastConfig.include_granted_scopes'), true);
+check('logging in asks only for what Tab & Tick needs, as the server won’t keep more', await js('lastConfig.include_granted_scopes'), false);
 check('...and asks Google to confirm it, so the server is given lasting permission again after logging out',
   await js('lastConfig.prompt'), 'consent');
 check('the sign-in is kept, so closing the tab doesn’t log you out', await js(`JSON.parse(localStorage.getItem('tabandtick-token')).token`), 'token-alex@example.com');
@@ -4342,7 +4342,51 @@ await js(`refuse = 99; chromeCalls = []; auth.silent(function(ok) { window.silen
 await wait(4600);
 check('...but not for ever: then it shows Log in', [await js('silentMain'), await js('chromeCalls.length')], [false, 4]);
 await js(`chrome.identity.getAuthToken = realGet; true`);
+await js(`window.chromeAnswers = []; chrome.identity.getAuthToken = function(options, done) { chromeAnswers.push(done); };
+  auth.silent(function(ok) { window.lateMain = ok; }); auth.use('work@example.com', function() {});
+  chromeAnswers[0]({ token: 'token-main@example.com', grantedScopes: [] }); true`);
+await wait(100);
+check('Chrome’s token coming after you’ve switched account isn’t used for the other one', [await js('lateMain'), await js('auth.token()')], [false, 'token-work@example.com']);
+await js(`window.flowAnswer = null; chrome.identity.launchWebAuthFlow = function(options, done) { flowAnswer = done; };
+  auth.expired(function() {}); auth.logout(); auth.forget('work@example.com');
+  flowAnswer('https://fake.chromiumapp.org/#access_token=token-work@example.com&expires_in=3600&scope='); true`);
+check('...nor is one that comes after logging out kept', [await js('auth.token()'), await js(`localStorage.getItem('tabandtick-tokens').indexOf('token-work') < 0`)], [null, true]);
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeChrome.result.identifier });
+
+// ---- The website: answers that come late, and staying logged in once the server's lost its permission
+await js(`localStorage.clear(); localStorage.setItem('tabandtick-logged-out', '1'); true`);
+await cdp('Page.navigate', { url: base + 'index.html' });
+await loaded();
+await js(`localStorage.clear(); window.prompts = []; window.keptNow = false; window.hasNow = { 'a@example.com': true, 'b@example.com': true }; window.cloudAsked = {};
+  window.google = { accounts: { oauth2: { hasGrantedAllScopes: function() { return true; },
+    initCodeClient: function(config) { return { requestCode: function() { prompts.push(config.prompt || 'none'); config.callback({ code: 'c' }); } }; } } } };
+  cloud.signIn = function(code, done) { done({ access_token: 'from-window', expires_in: 100, scope: '', kept: keptNow }, 'a@example.com'); };
+  cloud.has = function(email) { return !!hasNow[email]; };
+  cloud.signOut = function(email) { delete hasNow[email]; };
+  cloud.token = function(email, done) { cloudAsked[email] = done; };
+  true`);
+await js(`auth.hint('a@example.com'); auth.silent(function() {}); auth.use('b@example.com', function(ok) { window.switched = ok; });
+  cloudAsked['a@example.com']({ access_token: 'token-a', expires_in: 3600 });
+  if (cloudAsked['b@example.com']) cloudAsked['b@example.com']({ access_token: 'token-b', expires_in: 3600 }); true`);
+check('switching account while the other’s token is on its way gets its own, with no window', [await js('switched'), await js('auth.token()'), await js('prompts')], [true, 'token-b', []]);
+await js(`auth.expired(function() {}); auth.logout(); auth.forget('b@example.com'); if (cloudAsked['b@example.com']) cloudAsked['b@example.com']({ access_token: 'token-late', expires_in: 3600 }); true`);
+check('a token that comes after logging out isn’t kept in the browser', [await js('auth.token()'), await js(`JSON.stringify(localStorage).indexOf('token-late') < 0`)], [null, true]);
+await js(`hasNow = {}; auth.hint('a@example.com'); auth.login(function() {}); prompts = []; keptNow = true; auth.renew(); auth.renew(); true`);
+check('if the server has no lasting permission, renewing asks for it, once', await js('prompts'), ['consent', 'none']);
+await js(`localStorage.setItem('tabandtick-account', JSON.stringify('a@example.com')); prompts = [];
+  showMessage('Log in again.', 'Log in', function() { prompts.push('the button'); }); true`);
+await click(...(await box(`$('#message button')[0]`)).slice(0, 2));
+await wait(100);
+check('a Log in button opens one window, not a second to renew', await js('prompts'), ['the button']);
+await js(`var outcome = []; window.outcome = outcome; window.hereNow = { kind: 'web', address: 'x' };
+  reminders.here = function() { return hereNow; }; reminders.forget = function() { hereNow = null; };
+  cloud.signOut = function() { outcome.push(reminders.here()); };
+  auth.silent = function(done) { window.lateSignIn = done; }; window.start = function() { outcome.push('showed lists'); };
+  accounts([{ email: 'a@example.com', name: 'A', picture: '' }]); currentAccount('a@example.com'); auth.hint('a@example.com');
+  checkAuth(); endSession(); lateSignIn(true); true`);
+check('logging out tells the server which device, and a sign-in that answers after it shows nothing', [await js('outcome'), await js('loggedOut()')], [[{ kind: 'web', address: 'x' }], true]);
+await js(`localStorage.clear(); true`);
+
 
 // ---- Opening with a kept copy: it shows at once, while the sign-in is slow, and what's
 // done meanwhile waits for it.

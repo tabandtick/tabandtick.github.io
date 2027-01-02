@@ -1935,10 +1935,15 @@ $(document).ready(function() {
 			if (tasksLoaded) loggedInAgain(); // saves what couldn't be
 			else handleAuthResult(true); // loads your lists
 		};
+		// On a button that logs in itself: one window is enough
+		var logsIn = function(event) {
+			var button = $(event.target).closest('button');
+			return button.is('#authorize-button, .log-in-button') || (button.is('#message button') && button.text() === 'Log in');
+		};
 		document.addEventListener('pointerdown', function(event) {
-			if (!$(event.target).closest('#authorize-button').length) auth.renew(renewed); // that logs in itself
+			if (!logsIn(event)) auth.renew(renewed);
 		}, true);
-		document.addEventListener('keydown', function() { auth.renew(renewed); }, true);
+		document.addEventListener('keydown', function(event) { if (!logsIn(event)) auth.renew(renewed); }, true);
 	}
 
 	// Back after a while, from another tab or window: show what changed meanwhile
