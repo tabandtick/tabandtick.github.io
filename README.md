@@ -37,6 +37,9 @@ server or build step. Not made or endorsed by Google.
   "sun", "sat" and "wed", being words too, count only after "on", "by", "due", "this"
   or "next" ("Football on sat"). Undo, or Cmd/Ctrl+Z, puts the words back, and they're then left alone.
 - **Coming back** to the tab after a while shows any changes made elsewhere.
+- **Opening it** shows that account's lists as they were last time at once, from a copy kept
+  in the browser, while it signs in and asks Google for what's new. Changes made meanwhile
+  are sent once it's signed in (`keptFirst` in `tasks.js`).
 - **Without a connection,** the website still opens (`sw.js` keeps its files), says
   you're offline, and shows your lists as they were when it last had one: a copy of each
   account's lists and unfinished tasks is kept in the browser. Ticking, deleting, moving

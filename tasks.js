@@ -5,10 +5,13 @@ var session = 0; // goes up on log out or changing list, so late answers are ign
 function checkAuth() {
   if (loggedOut()) return showLogIn();
   if (auth.hint) auth.hint(currentAccount()); // so renewing asks for the same one
+  keptFirst();
   auth.silent(handleAuthResult);
 }
 
 function handleAuthResult(ok, reason) {
+  signInAnswered(ok);
+  if (!ok && keptQuiet) return keptStays(reason);
   if (!ok) return ifOffline(reason, showLogIn);
   showHome(false);
   if (tasksLoaded) { // logged in again: save what couldn't be saved, and show what's changed
@@ -165,6 +168,13 @@ function send(method, path, body, done, failed, again, tries) {
       if (started !== session) return;
       lastReason = VIEW_ONLY;
       if (failed) failed(403);
+    });
+  }
+  if (signingIn) { // until it's known whether you're signed in: see keptFirst
+    return signingIn.push(function(ok) {
+      if (started !== session) return;
+      if (ok) send(method, path, body, done, failed, again, tries);
+      else if (failed) failed(); // as without a connection, so a change waits
     });
   }
   if (/^(users\/@me\/)?lists\/cloud%3A/.test(path)) { // a shared list: see shared.js
@@ -912,6 +922,64 @@ function ifOffline(reason, orElse) {
   fetch(API, { mode: 'no-cors', cache: 'no-store' }).then(function() { orElse(); }, function() { startKept() || orElse(); });
 }
 
+// Opening Tab & Tick: the kept copy shows at once, while you're signed in and Google's
+// lists are fetched, rather than Loading. What's asked of Google meanwhile (see send)
+// waits for the sign-in, and a change is kept in the browser too (see waiting). Then
+// Google's lists replace the copy (see refreshAll), each once nothing in it is being edited.
+var signingIn = null;  // what waits for the sign-in's answer, while it's awaited
+var keptQuiet = false; // the kept copy shows, without a message, as Google's is on its way
+var toFinish = false;  // what start() does besides showing the lists is still to do
+
+function keptFirst() {
+  if (tasksLoaded || signingIn || !kept.copy()) return;
+  var started = session;
+  signingIn = [];
+  keptQuiet = toFinish = true;
+  startKept();
+  setTimeout(function() { // the sign-in sometimes never answers
+    if (started === session && signingIn) handleAuthResult(false, 'no answer');
+  }, 10000);
+}
+
+function signInAnswered(ok) {
+  var waits = signingIn || [];
+  signingIn = null;
+  $.each(waits, function(i, f) { f(ok); });
+}
+
+// Couldn't sign in, with the kept copy on screen: it stays, saying why, and signing in
+// is tried again every so often (see retrySoon).
+function keptStays(reason) {
+  var started = session;
+  function offline() {
+    if (started !== session || !keptQuiet) return;
+    keptQuiet = false;
+    sayKept();
+  }
+  function logIn() {
+    if (started !== session || !keptQuiet) return;
+    keptQuiet = false;
+    showMessage(KEPT_LOG_IN, 'Log in', handleAuthClick);
+  }
+  retrySoon();
+  if (reason === 'no connection' || navigator.onLine === false) return offline();
+  fetch(API, { mode: 'no-cors', cache: 'no-store' }).then(logIn, offline);
+}
+
+var KEPT_LOG_IN = 'To see what’s new and save changes, log in again.';
+
+// Google's tasks in place of the kept ones, in each list: those being edited are tried
+// again until they aren't.
+function freshen() {
+  var started = session;
+  if (!$('#cards .card').filter(function() { return this.keptTasks; }).length) return;
+  setTimeout(function() {
+    if (started !== session) return;
+    $('#cards .card').each(function() { if (this.keptTasks) reload($(this)); });
+    freshen();
+  }, 3000);
+}
+
 // The kept copy, as start() shows Google's: says whether there was one.
 function startKept() {
   var copy = kept.copy(), email = currentAccount();
@@ -927,6 +995,7 @@ function startKept() {
   showProfile($.grep(accounts(), function(a) { return a.email === email; })[0] || null);
   showLists(); // each list's tasks: see loadCard
   if (inApp) inApp.ready();
+  if (keptQuiet) return true;
   sayKept();
   retrySoon();
   return true;
@@ -942,7 +1011,9 @@ function sayKept() {
 function keptGone() {
   if (!keptShown) return;
   keptShown = 0;
-  if (/^No connection\./.test($('#message span').text())) hideMessage();
+  keptQuiet = false;
+  var says = $('#message span').text();
+  if (/^No connection\./.test(says) || says === KEPT_LOG_IN) hideMessage();
 }
 
 // Your Google Tasks lists, with those that are shared marked so, and then shared lists
@@ -1458,7 +1529,7 @@ function assignedPage() {
   });
   // None of yours: once that's known (see shared.started). Without a connection, who's
   // in the lists isn't, so neither is who their tasks are for.
-  var none = tasksLoaded && !n ? (keptShown ? 'Assigned to me needs a connection.' : known ? 'No tasks in your shared lists are assigned to you.' : '') : '';
+  var none = tasksLoaded && !n ? (keptShown && !keptQuiet ? 'Assigned to me needs a connection.' : known ? 'No tasks in your shared lists are assigned to you.' : '') : '';
   return { cards: cards, n: n, none: none };
 }
 
@@ -1506,6 +1577,14 @@ function newCard(list) {
 
 function loadCard(card) {
   var list = card[0].list;
+  var mine = signingIn && kept.of(list);
+  if (mine) { // as it was, until Google's are here: see keptFirst
+    card[0].loaded = card[0].keptTasks = true;
+    card.find('.note').hide();
+    showTasks(card, waiting.on(list, mine, false));
+    card.find('.done').hide();
+    return;
+  }
   card.find('.note').show().text('Loading…');
   fetchAll(list, 'showCompleted=false', function(tasks) {
     if (card[0].loaded || !$.contains(document, card[0])) return;
@@ -2419,6 +2498,14 @@ function refreshAll() {
   if (outOfDate) { // renewed without asking, if it can be; if not, on your next click (see handleAuthResult)
     return auth.silent(function(ok) { if (ok && started === session && outOfDate && signedIn()) refreshAll(); });
   }
+  if (toFinish) { // see keptFirst
+    toFinish = false;
+    openFromAddress();
+    loadProfile();
+    send('GET', 'users/@me/lists/@default', null, function(list) { defaultList = list.id; });
+    retrySoon(); // if Google's lists can't be had now
+    freshen();
+  }
   waiting.send();
   fetchLists(function(googleLists) {
     if (started !== session) return;
@@ -2429,6 +2516,10 @@ function refreshAll() {
       lists = fresh;
       showLists();
     }
+  }, function(status) {
+    if (started !== session || !keptQuiet || status) return;
+    keptQuiet = false;
+    sayKept();
   });
   $('#cards .card').each(function() {
     if (this.loaded) reload($(this));
@@ -2580,6 +2671,8 @@ function resetSession() {
   shared.reset();
   tasksLoaded = false;
   keptShown = 0;
+  signingIn = null;
+  keptQuiet = toFinish = false;
   forYou = {};
   stayInView = {};
   clearInterval(retryTimer);
@@ -2971,6 +3064,7 @@ function reload(card) {
     if (taskPage.within(open[0]) && !active.is('textarea, .page-add')) id = null; // or the keyboard would come up
     var start = active[0] && active[0].selectionStart, titleWas = active[0] && active[0].titleWas, title = active.val();
     kept.tasks(card[0].list, tasks);
+    card[0].keptTasks = false;
     keptGone();
     showTasks(card, tasks);
     open.find('.todo').each(function() {

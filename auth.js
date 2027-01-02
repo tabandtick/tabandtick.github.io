@@ -51,6 +51,22 @@ function extensionAuth() {
     });
   }
 
+  // Chrome sometimes can't give a token for a moment, such as just after it starts or the
+  // computer wakes, though you're still signed in. If its account has been used here
+  // before, it's asked again, quietly, a few times over about four seconds, before you're
+  // asked to log in.
+  var AGAIN = [300, 1000, 2500];
+  function chromeQuietly(done, tries) {
+    tries = tries || 0;
+    chromeToken(false, function(ok, reason) {
+      if (ok || !mainEmail || tries >= AGAIN.length || navigator.onLine === false) return done(ok, reason);
+      setTimeout(function() {
+        if (using || !mainEmail) return done(false, reason); // switched account or logged out meanwhile
+        chromeQuietly(done, tries + 1);
+      }, AGAIN[tries]);
+    });
+  }
+
   function dropChromeToken(done) {
     var old = using ? null : token;
     if (!using) token = null;
@@ -142,10 +158,10 @@ function extensionAuth() {
   }
 
   return {
-    silent: function(done) { using ? use(using, done, true) : chromeToken(false, done); },
+    silent: function(done) { using ? use(using, done, true) : chromeQuietly(done); },
     login: function(done) { use(using || mainEmail, function(ok, reason) { if (ok || using) return done(ok, reason); chromeToken(true, done); }); },
     expired: function(done) {
-      if (!using) return dropChromeToken(function() { chromeToken(false, done); });
+      if (!using) return dropChromeToken(function() { chromeQuietly(done); });
       delete tokens[using];
       webToken(using, false, done);
     },
@@ -164,6 +180,11 @@ function extensionAuth() {
       if (!using) {
         mainEmail = email;
         stored('tabandtick-main', email);
+      } else if (email === mainEmail) { // Chrome's own, chosen in Google's page: Chrome looks after it
+        delete tokens[using];
+        stored('tabandtick-tokens', tokens);
+        using = '';
+        stored('tabandtick-using', '');
       } else if (using !== email) { // Google's page was answered with another one
         delete tokens[using];
         using = email;

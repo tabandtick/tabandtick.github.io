@@ -4324,7 +4324,85 @@ check('...where Log in opens Google’s page for it', [await js('loginWork'), aw
   [true, ['none work@example.com', 'ask work@example.com'], 'token-work@example.com']);
 await js(`googleSession = true; switchAccount('main@example.com'); true`);
 await wait(400);
+await js(`chooseNext = 'main@example.com'; $('#add-account').click(); true`);
+await wait(500);
+check('choosing Chrome’s own account when adding one leaves it to Chrome', [(await ext()).me, await js(`stored('tabandtick-using')`), await js(`Object.keys(stored('tabandtick-tokens'))`)], ['main@example.com', '', ['work@example.com']]);
+await js(`window.realGet = chrome.identity.getAuthToken; window.refuse = 2; chromeCalls = [];
+  chrome.identity.getAuthToken = function(options, done) {
+    if (refuse-- <= 0) return realGet(options, done);
+    chromeCalls.push('refused');
+    chrome.runtime.lastError = { message: 'not now' };
+    done();
+    delete chrome.runtime.lastError;
+  };
+  auth.silent(function(ok) { window.silentMain = ok; }); true`);
+await wait(1800);
+check('if Chrome can’t give its token for a moment, it’s asked again, quietly', [await js('silentMain'), await js('chromeCalls')], [true, ['refused', 'refused', 'silent 3']]);
+await js(`refuse = 99; chromeCalls = []; auth.silent(function(ok) { window.silentMain = ok; }); true`);
+await wait(4600);
+check('...but not for ever: then it shows Log in', [await js('silentMain'), await js('chromeCalls.length')], [false, 4]);
+await js(`chrome.identity.getAuthToken = realGet; true`);
 await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeChrome.result.identifier });
+
+// ---- Opening with a kept copy: it shows at once, while the sign-in is slow, and what's
+// done meanwhile waits for it.
+async function openSlowly() {
+  await js(`localStorage.clear(); localStorage.setItem('tabandtick-logged-out', '1'); true`);
+  await cdp('Page.navigate', { url: base + 'index.html' });
+  await loaded();
+  await js(`localStorage.clear();
+    localStorage.setItem('tabandtick-account', JSON.stringify('sam@example.com'));
+    localStorage.setItem('tabandtick-accounts', JSON.stringify([{ email: 'sam@example.com', name: 'Sam', picture: '' }]));
+    localStorage.setItem('tabandtick-kept:sam@example.com', JSON.stringify({ email: 'sam@example.com', at: Date.now() - 60000,
+      lists: [{ id: 'K1', title: 'Shopping' }], tasks: { K1: [{ id: 'ka', title: 'Milk', position: '1' }, { id: 'kb', title: 'Bread', position: '2' }] } }));
+    window.asked = []; window.tokenNow = null; window.askedSignIn = 0;
+    window.google = [{ id: 'ka', title: 'Milk', position: '1', status: 'needsAction' }, { id: 'kb', title: 'Bread', position: '2', status: 'needsAction' }, { id: 'kn', title: 'New elsewhere', position: '3', status: 'needsAction' }];
+    auth.token = function() { return tokenNow; };
+    window.answerSignIn = null;
+    auth.silent = function(done) { askedSignIn++; window.answerSignIn = window.answerSignIn || done; };
+    window.fetch = function(url, options) {
+      url = String(url); options = options || {};
+      var say = function(body) { return Promise.resolve(new Response(JSON.stringify(body))); };
+      if (url.indexOf('userinfo') >= 0) return say({ email: 'sam@example.com', name: 'Sam' });
+      if (url.indexOf(API) !== 0 || url === API) return say({});
+      var path = url.slice(API.length), method = options.method || 'GET';
+      asked.push(method + ' ' + path.split('?')[0] + ' ' + options.headers.Authorization);
+      if (method === 'PATCH') {
+        var task = google.filter(function(t) { return t.id === path.split('/').pop(); })[0];
+        return say(Object.assign(task, JSON.parse(options.body)));
+      }
+      if (path.indexOf('users/@me/lists/@default') === 0) return say({ id: 'K1' });
+      if (path.indexOf('users/@me/lists') === 0) return say({ items: [{ id: 'K1', title: 'Shopping' }] });
+      return say({ items: google });
+    };
+    checkAuth(); true`);
+}
+const openTitles = () => js(`$('.claire .todo').map(function() { return this.value; }).get().join()`);
+await openSlowly();
+check('opening with a kept copy shows it at once, before the sign-in answers, with no Loading or message', [await openTitles(), await js(`$('#status').text()`), await js(`$('#message').is(':visible')`), await js('asked')],
+  ['Milk,Bread', '', false, []]);
+await js(`var milk = $('.claire .todo').first(); milk.val('Oat milk'); saveTask(milk); true`);
+await wait(200);
+check('...an edit meanwhile isn’t sent without a sign-in, and is kept in the browser', [await js('asked'), await js(`stored('tabandtick-waiting:sam@example.com').changes.map(function(c) { return c.change.title; })`)], [[], ['Oat milk']]);
+await js(`tokenNow = 'good'; answerSignIn(true); true`);
+await wait(4500);
+check('...signed in, it’s sent once, and Google’s tasks replace the copy', [await js(`asked.filter(function(a) { return a.indexOf('PATCH') === 0; })`), await openTitles(), await js('keptShown')],
+  [['PATCH lists/K1/tasks/ka Bearer good'], 'Oat milk,Bread,New elsewhere', 0]);
+check('...with nothing left waiting, and every request signed in', [await js('waiting.any()'), await js(`asked.every(function(a) { return / Bearer good$/.test(a); })`)], [false, true]);
+await openSlowly();
+await js(`answerSignIn(false, 'refused'); true`);
+await wait(300);
+check('if the sign-in fails, the lists stay, with Log in', [await openTitles(), await js(`$('#message span').text() === KEPT_LOG_IN`), await js(`$('#message button').text()`)], ['Milk,Bread', true, 'Log in']);
+await js(`tokenNow = 'good'; refreshAll(); true`);
+await wait(500);
+check('...and once it’s signed in again, Google’s replace them and the message goes', [await openTitles(), await js(`$('#message').is(':visible') && $('#message span').text() === KEPT_LOG_IN`)], ['Milk,Bread,New elsewhere', false]);
+await openSlowly();
+await js(`newTask(cardFor('K1')); tokenNow = 'good'; answerSignIn(true); true`);
+await wait(6000);
+const typing = await openTitles();
+await js(`$('.claire .todo').first().parent().remove(); true`);
+await wait(3800);
+check('a new task being typed isn’t lost to Google’s lists, which come once it’s done', [typing, await openTitles()], [',Milk,Bread', 'Milk,Bread,New elsewhere']);
 
 // ---- In Tab & Tick's iPhone and Android app (mobile/), which shows this page and sets
 // window.tabandtickApp before it loads. Google won't sign in inside the app, so the page
